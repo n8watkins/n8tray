@@ -238,24 +238,21 @@ component RowMain {
                 if root.memory != "": VerticalLayout {
                     alignment: center;
                     min-width: 50px;
-                    Text {
+                    Label {
                         text: root.memory;
                         font-size: Theme.text-small;
                         font-weight: Theme.weight-bold;
-                        color: Theme.fg;
+                        line-height: Theme.line-height-fig;
                         horizontal-alignment: right;
-                        height: 15px;
-                        vertical-alignment: center;
-                        accessible-role: none;
+                        overflow: clip;
                     }
-                    if root.sub != "": Text {
+                    if root.sub != "": Label {
                         text: root.sub;
                         font-size: Theme.text-small;
                         color: Theme.muted;
+                        line-height: Theme.line-height-fig;
                         horizontal-alignment: right;
-                        height: 15px;
-                        vertical-alignment: center;
-                        accessible-role: none;
+                        overflow: clip;
                     }
                 }
             }

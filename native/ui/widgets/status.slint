@@ -59,9 +59,12 @@ export component Tag inherits Rectangle {
         padding-top: 1px;
         padding-bottom: 1px;
 
+        // An inline `<span>`: its background is the font's content area,
+        // not a 1.4 line box (16 px tall with the padding, not 16.7).
         Label {
             text: root.text;
             font-size: Theme.text-tag;
+            line-height: Theme.content-area(self.font-size) / self.font-size;
             color: root.level == Level.off ? Theme.muted : Theme.level-color(root.level);
         }
     }

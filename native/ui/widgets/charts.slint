@@ -2,6 +2,7 @@
 // come from Rust as SVG path commands (`view::format::spark` and `chart`);
 // screen readers get the numbers from the text around them.
 import { Theme } from "../theme.slint";
+import { Label } from "base.slint";
 
 // A row's sparkline: 44 x 20, the memory of the latest run, filled.
 // Empty `line` (under a minute of data) keeps the space and draws nothing.
@@ -100,27 +101,21 @@ export component ChartLegend {
         spacing: 8px;
 
         // `justify-content: space-between`.
-        Text {
+        Label {
             text: root.memory;
             font-size: Theme.text-group;
             color: Theme.faint;
-            height: self.font-size * Theme.line-height;
-            vertical-alignment: center;
-            overflow: elide;
             horizontal-stretch: 0;
         }
         Rectangle {
             horizontal-stretch: 1;
         }
-        Text {
+        Label {
             horizontal-stretch: 0;
             text: root.cpu;
             font-size: Theme.text-group;
             color: Theme.cpu;
             horizontal-alignment: right;
-            height: self.font-size * Theme.line-height;
-            vertical-alignment: center;
-            overflow: elide;
         }
     }
 }

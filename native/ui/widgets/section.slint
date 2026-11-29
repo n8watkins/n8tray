@@ -41,12 +41,18 @@ export component SectionHeading {
     accessible-label: root.text;
     min-height: l.preferred-height;
 
+    // `align-items: baseline`: the title's and the links' baselines (a
+    // link's words 1 px down in its padded box) meet on the lower of the
+    // two; whichever is higher moves down to it.
+    property <bool> aligned: root.has-links && !root.plain;
+    property <length> title-baseline: Theme.css-baseline(Theme.text-group, Theme.text-group * Theme.line-height);
+    property <length> link-baseline: 1px + Theme.css-baseline(Theme.text-pill, Theme.text-pill * Theme.line-height);
+    property <length> baseline: max(root.title-baseline, root.link-baseline);
+
     l := HorizontalLayout {
         padding-left: 12px;
         padding-right: 12px;
-        // The links' text sits 1.5 px lower in their 1 px padded box: the
-        // row starts that much higher so both baselines meet.
-        padding-top: root.has-links && !root.plain ? 7.5px : 9px;
+        padding-top: root.aligned ? 9px + root.baseline - root.link-baseline : 9px;
         padding-bottom: 4px;
         spacing: root.plain ? 8px : 2px;
 
@@ -61,7 +67,7 @@ export component SectionHeading {
         }
         VerticalLayout {
             alignment: root.plain ? LayoutAlignment.center : LayoutAlignment.start;
-            padding-top: root.has-links && !root.plain ? 1.5px : 0px;
+            padding-top: root.aligned ? root.baseline - root.title-baseline : 0px;
             horizontal-stretch: 1;
             Label {
                 text: root.plain ? root.text : root.text.to-uppercase();
@@ -244,8 +250,6 @@ export component ToggleRow {
                 text: root.hint;
                 font-size: Theme.text-small;
                 color: Theme.muted;
-                line-height-factor: Theme.line-factor;
-                min-height: self.font-size * Theme.line-height;
             }
         }
         VerticalLayout {

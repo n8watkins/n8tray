@@ -82,14 +82,15 @@ export component ComponentRow {
             }
             if root.memory != "": VerticalLayout {
                 alignment: center;
-                Text {
+                // `.fig`: 12px, line-height 1.25, at least 50 px wide.
+                Label {
                     text: root.memory;
                     font-size: Theme.text-small;
                     font-weight: Theme.weight-bold;
-                    color: Theme.fg;
+                    line-height: Theme.line-height-fig;
                     horizontal-alignment: right;
+                    overflow: clip;
                     min-width: 50px;
-                    accessible-role: none;
                 }
             }
         }
@@ -175,14 +176,11 @@ export component KeyValues inherits VerticalLayout {
         spacing: 12px;
         // A least height, not a fixed one: a fixed height would cap the row
         // at one line and cut a long value with an ellipsis.
-        Text {
+        WrapLabel {
             text: item.key;
             width: keys.preferred-width;
             font-size: Theme.text-small;
             color: Theme.faint;
-            vertical-alignment: top;
-            line-height-factor: Theme.line-factor;
-            min-height: self.font-size * Theme.line-height;
             accessible-role: AccessibleRole.text;
             accessible-label: item.key + ": " + item.value;
         }
@@ -219,13 +217,14 @@ export component WarningList inherits VerticalLayout {
         spacing: 6px;
         accessible-role: AccessibleRole.text;
         accessible-label: (item.time != "" ? item.time + ": " : "") + item.text;
-        Text {
+        // At the top of its row, in the message's first line box.
+        WrapLabel {
             text: item.time;
             width: 40px;
             font-size: Theme.text-small;
             color: Theme.faint;
-            vertical-alignment: top;
-            accessible-role: none;
+            wrap: no-wrap;
+            overflow: clip;
         }
         WrapLabel {
             text: item.text;
@@ -259,28 +258,26 @@ export struct TableRow {
 
 // A `td`'s text: wraps at word boundaries, and inside a word only when the
 // word is wider than the column (Slint's `word-wrap`). It sits at the top
-// of its cell (`vertical-align: top`) in CSS line boxes, and sets a least
-// height, never a fixed one: a fixed height in a row would cap the row at
-// one line.
-component CellText inherits Text {
+// of its cell (`vertical-align: top`) in CSS line boxes, with a least
+// height (`WrapLabel`).
+component CellText inherits WrapLabel {
     font-size: Theme.text-pill;
-    wrap: word-wrap;
-    vertical-alignment: top;
-    line-height-factor: Theme.line-factor;
-    min-height: self.font-size * Theme.line-height;
-    accessible-role: none;
 }
 
-// `<small>` (a size smaller, in the faint colour), in its parent's line box
-// and centred on it.
+// `<small>` (a size smaller, `font-size: smaller`, in the faint colour) in
+// its parent's line boxes: on the parent's baseline, and when it wraps, a
+// line of the parent's height apart, as an inline element's lines are.
 component CellSmall inherits VerticalLayout {
     in property <string> text;
-    padding-top: Theme.text-pill * (1 - 0.833) * Theme.line-height / 2;
-    min-height: Theme.text-pill * Theme.line-height;
+    property <length> size: Theme.text-pill * 0.833;
+    property <length> line: Theme.text-pill * Theme.line-height;
+    padding-top: max(0px, Theme.css-baseline(Theme.text-pill, root.line) - Theme.css-baseline(root.size, root.line));
+    min-height: root.line;
     horizontal-stretch: 0;
     CellText {
         text: root.text;
-        font-size: Theme.text-pill * 0.833;
+        font-size: root.size;
+        line-height: root.line / root.size;
         color: Theme.faint;
     }
 }
@@ -320,7 +317,6 @@ component Cell {
     preferred-width: root.pad-x + root.wide;
     min-height: l.preferred-height;
     preferred-height: l.preferred-height;
-
     // The measures (not shown): one line each, and their longest words.
     // Placed, so their own sizes never bound the cell's.
     name := CellText {
@@ -381,8 +377,11 @@ component Cell {
                 color: root.header ? Theme.faint : root.first ? Theme.fg : Theme.muted;
                 horizontal-alignment: root.numeric ? right : left;
             }
+            // The tag's words sit on the cell's baseline, its box 1 px
+            // (its padding) around the words' content area.
             if root.tag != "": VerticalLayout {
                 alignment: start;
+                padding-top: max(0px, Theme.css-baseline(Theme.text-pill, Theme.text-pill * Theme.line-height) - round(Theme.text-tag * Theme.ascent / 1px) * 1px - 1px);
                 Tag {
                     level: root.tag-level;
                     text: root.tag;

@@ -48,7 +48,7 @@ export component Banner {
     property <length> beside: root.width - 24px - (root.glyph != GlyphName.none ? 14px + 8px : 0px) - 8px;
     property <bool> wrap-actions: root.has-actions && root.beside - root.actions-width < 170px;
     // The paragraph's line height: the watch note's 1.45, else 1.4.
-    property <float> factor: root.link != "" ? Theme.line-factor * Theme.line-height-note / Theme.line-height : Theme.line-factor;
+    property <float> line-height: root.link != "" ? Theme.line-height-note : Theme.line-height;
 
     accessible-role: groupbox;
     accessible-label: root.text;
@@ -120,8 +120,7 @@ export component Banner {
                 if root.link == "": WrapLabel {
                     text: root.text;
                     font-size: Theme.text-small;
-                    line-height-factor: root.factor;
-                    min-height: self.font-size * Theme.line-height;
+                    line-height: root.line-height;
                 }
                 // The paragraph with its link at the end of its last line,
                 // as today's inline `<button>`: the words flow and wrap at
@@ -135,7 +134,7 @@ export component Banner {
                         text: word;
                         min-width: self.preferred-width;
                         font-size: Theme.text-small;
-                        height: self.font-size * Theme.line-height-note;
+                        line-height: Theme.line-height-note;
                         overflow: clip;
                     }
                     TextLink {
@@ -155,7 +154,7 @@ export component Banner {
                         text: root.more;
                         font-size: Theme.text-small;
                         color: Theme.muted;
-                        line-height-factor: root.factor;
+                        line-height: root.line-height;
                     }
                 }
                 if root.detail != "": WrapLabel {

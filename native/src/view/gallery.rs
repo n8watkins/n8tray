@@ -171,8 +171,9 @@ fn fill(ui: &Gallery) {
 fn set_font(theme: &Theme<'_>, font: Font) {
     if font == Font::Test {
         theme.set_font_family("Inter".into());
-        // Inter's own line (ascent plus descent) is 1.21 times its size.
-        theme.set_line_factor(1.4 / 1.21);
+        // Inter's ascent and descent (`hhea`): 1984 and 494 of 2048 units.
+        theme.set_ascent(1984.0 / 2048.0);
+        theme.set_descent(494.0 / 2048.0);
     }
 }
 

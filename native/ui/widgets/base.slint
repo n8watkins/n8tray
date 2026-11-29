@@ -40,29 +40,90 @@ export component Glyph inherits Image {
     colorize: Theme.muted;
 }
 
-// One line of text in a CSS line box (font size x 1.4), elided at the end,
-// as the window's `white-space: nowrap; text-overflow: ellipsis`.
-export component Label inherits Text {
-    font-size: Theme.text-body;
-    color: Theme.fg;
-    height: self.font-size * Theme.line-height;
-    vertical-alignment: center;
-    overflow: elide;
-    wrap: no-wrap;
+// One line of text in a CSS line box (font size x `line-height`, 1.4 unless
+// set), elided at the end, as the window's `white-space: nowrap;
+// text-overflow: ellipsis`. A label taller than its line box centres the
+// box. Its baseline is exactly where today's window draws it
+// (`Theme.css-baseline`), not where Slint would centre the font's own line,
+// up to a pixel lower.
+export component Label {
+    in property <string> text;
+    in property <length> font-size: Theme.text-body;
+    in property <int> font-weight;
+    in property <brush> color: Theme.fg;
+    in property <length> letter-spacing;
+    in property <TextHorizontalAlignment> horizontal-alignment: left;
+    in property <TextOverflow> overflow: elide;
+    in property <float> line-height: Theme.line-height;
+    property <length> line: root.font-size * root.line-height;
+    height: root.line;
+    min-width: t.min-width;
+    preferred-width: t.preferred-width;
     accessible-role: none;
+
+    // The font's own line (ascent plus descent), placed so its baseline is
+    // today's.
+    t := Text {
+        x: 0;
+        y: (root.height - root.line) / 2 + Theme.css-baseline(root.font-size, root.line) - root.font-size * Theme.ascent;
+        width: root.width;
+        height: root.font-size * (Theme.ascent + Theme.descent);
+        text: root.text;
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+        color: root.color;
+        letter-spacing: root.letter-spacing;
+        horizontal-alignment: root.horizontal-alignment;
+        vertical-alignment: top;
+        overflow: root.overflow;
+        wrap: no-wrap;
+        accessible-role: none;
+    }
 }
 
-// Text that wraps (`white-space: normal`), up to `max-lines` lines, at the
-// window's line height.
-export component WrapLabel inherits Text {
-    font-size: Theme.text-body;
-    color: Theme.fg;
-    wrap: word-wrap;
-    overflow: elide;
-    vertical-alignment: top;
-    line-height-factor: Theme.line-factor;
-    min-height: self.font-size * Theme.line-height;
+// Text that wraps (`white-space: normal`), up to `max-lines` lines, in CSS
+// line boxes (font size x `line-height`, 1.4 unless set). Its first baseline
+// is today's (`Theme.css-baseline`): the text moves by the difference, and
+// the lines keep their exact pitch.
+export component WrapLabel {
+    in property <string> text;
+    in property <length> font-size: Theme.text-body;
+    in property <int> font-weight;
+    in property <brush> color: Theme.fg;
+    in property <TextHorizontalAlignment> horizontal-alignment: left;
+    in property <TextOverflow> overflow: elide;
+    in property <TextWrap> wrap: word-wrap;
+    in property <int> max-lines;
+    in property <float> line-height: Theme.line-height;
+    property <length> line: root.font-size * root.line-height;
+    min-width: t.min-width;
+    preferred-width: t.preferred-width;
+    // At least one line, never a fixed height: a fixed height in a row
+    // would cap the row at one line.
+    min-height: root.line;
+    // Its lines' exact height, as CSS's line boxes add up: Slint rounds a
+    // text's height up to a whole pixel (16.8 px became 17), which added
+    // up to a pixel per paragraph, table cell and hint.
+    preferred-height: floor(t.preferred-height / root.line) * root.line;
     accessible-role: none;
+
+    t := Text {
+        x: 0;
+        y: Theme.baseline-shift(root.font-size, root.line);
+        width: root.width;
+        height: root.height;
+        text: root.text;
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+        color: root.color;
+        horizontal-alignment: root.horizontal-alignment;
+        vertical-alignment: top;
+        line-height-factor: root.line-height / (Theme.ascent + Theme.descent);
+        overflow: root.overflow;
+        wrap: root.wrap;
+        max-lines: root.max-lines;
+        accessible-role: none;
+    }
 }
 
 // The focus ring: `outline: 2px solid var(--accent); outline-offset: -2px;

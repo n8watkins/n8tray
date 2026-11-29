@@ -329,11 +329,13 @@ export component TextLink {
             text: root.text;
             font-size: Theme.text-small;
             color: Theme.link;
-            height: self.font-size * Theme.line-height-note;
+            line-height: Theme.line-height-note;
         }
+        // The underline, as far under the text as before the label took
+        // today's baseline (it moved with it).
         Rectangle {
             x: 0;
-            y: t.height / 2 + t.font-size * 0.5;
+            y: t.height / 2 + t.font-size * 0.5 + Theme.baseline-shift(t.font-size, t.height);
             width: t.preferred-width;
             height: 1px;
             background: Theme.link;

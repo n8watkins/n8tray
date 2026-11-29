@@ -179,6 +179,8 @@ The tray menu and the logs (`tray.rs`, `shell.rs`, `main.rs`) are outside the wi
 - Gaps: `Theme.gutter` (10 px at the sides of banners and sections), `Theme.section-gap` (6 px), `Theme.banner-gap` (8 px).
   A list has padding 2px 6px 4px; rows go straight into it.
 - Single lines of text use `Label` (a CSS line box, elided); wrapping text uses `WrapLabel`.
+  Both take the CSS `line-height` (`line-height: Theme.line-height-note`, 1.4 unless set), put the baseline exactly where today's window does (`Theme.css-baseline`: Chromium rounds the font's ascent and descent and floors half the leading) and add up to exact line heights.
+  Never show words with a bare `Text`: Slint centres the font's own line, up to a pixel lower than Chromium, and rounds a text's height up to a whole pixel, which adds up down a view.
   Give a text in a row a least height (`min-height`), never a fixed `height`: a fixed height caps the whole row at one line.
 - The font stack is "Segoe UI Variable Text", then "Segoe UI" (`view::theme::font`).
   Its digits are tabular except "1", which is narrower: figures that change are right-aligned in a column at least 50 px wide (`AppRow`, `ComponentRow`), so only their left edge can move, never what is beside them.
