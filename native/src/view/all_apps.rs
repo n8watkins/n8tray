@@ -279,7 +279,7 @@ mod tests {
         // Back and Close.
         assert_eq!(stops.in_bars, 2, "{stops:?}");
         let (w, items) = filled("scroll");
-        let buttons = items.iter().filter(|i| i.row.action_id != "").count();
+        let buttons = items.iter().filter(|i| !i.row.action_id.is_empty()).count();
         assert_eq!(
             stops.in_list,
             items.len() + buttons + items.len(),
