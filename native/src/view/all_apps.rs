@@ -251,7 +251,12 @@ mod tests {
     fn a_rows_button_is_the_hubs_start_or_stop() {
         let (w, items) = filled("pinned");
         for item in &items {
-            let app = w.snapshot.apps.iter().find(|a| item.row.id == a.id).unwrap();
+            let app = w
+                .snapshot
+                .apps
+                .iter()
+                .find(|a| item.row.id == a.id)
+                .unwrap();
             let expected = format::row_action(app)
                 .map(|a| a.id.clone())
                 .unwrap_or_default();
@@ -275,7 +280,11 @@ mod tests {
         assert_eq!(stops.in_bars, 2, "{stops:?}");
         let (w, items) = filled("scroll");
         let buttons = items.iter().filter(|i| i.row.action_id != "").count();
-        assert_eq!(stops.in_list, items.len() + buttons + items.len(), "{stops:?}");
+        assert_eq!(
+            stops.in_list,
+            items.len() + buttons + items.len(),
+            "{stops:?}"
+        );
         w.ui.hide().unwrap();
     }
 }
