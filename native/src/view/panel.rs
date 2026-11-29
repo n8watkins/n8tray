@@ -355,7 +355,7 @@ pub fn memory_default(app: &AppView) -> u32 {
 pub fn memory_hint(app: &AppView) -> String {
     match app.memory_warning_mb {
         None => "Off: no warning, however much memory it uses".into(),
-        Some(_) => "It needs attention when its memory stays above this".into(),
+        Some(_) => "Needs attention when memory stays above this".into(),
     }
 }
 
@@ -945,7 +945,7 @@ mod tests {
         assert_eq!(choices[5].text, "2.9 GB");
         assert_eq!(
             memory_hint(&vd),
-            "It needs attention when its memory stays above this"
+            "Needs attention when memory stays above this"
         );
 
         // The fixture's Lead Scraper: the user's 1 GB, 2 GB suggested.
@@ -1008,15 +1008,16 @@ mod tests {
 
     /// The Memory warning row and its choices are in the section's Tab
     /// order, after Turned on, and a refill keeps the focus on the control
-    /// that had it: the host's reply to a choice (another one checked), to
-    /// turning it on, and a refresh with new figures.
+    /// that had it: the host's reply to a choice (another one checked) and
+    /// to turning it on.
     #[test]
     fn the_focus_stays_on_the_memory_warning_through_a_refill() {
         let w = memory_window(Some(2048));
         let mut stops = vec![tab(&w)];
         loop {
             let s = tab(&w);
-            if s == stops[0] || stops.len() > 80 {
+            // Past the last control the probe stays where it was.
+            if s == stops[0] || Some(&s) == stops.last() || stops.len() > 80 {
                 break;
             }
             stops.push(s);
