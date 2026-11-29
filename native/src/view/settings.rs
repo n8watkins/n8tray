@@ -1,14 +1,673 @@
-//! Settings (lane: settings and about; owns this file,
-//! `ui/views/settings.slint`, `ui/views/settings-model.slint` and
-//! `native/tests/goldens/view-settings/`). A stub until it lands.
+//! Settings (`Settings.tsx` with `UpdateBanner.tsx`; lane: settings and
+//! about, which owns this file, `ui/views/settings.slint`,
+//! `ui/views/settings-model.slint` and `native/tests/goldens/view-settings/`).
+//!
+//! `fill` words today's switches and hints from the snapshot and puts the
+//! apps of "Shown in N8 Tray" into one stable model, updated in place by app
+//! id, so a refresh keeps the keyboard focus on the switch that has it. New
+//! (D35): the Compact switch and the window height's three choices. Start at
+//! sign-in shows its state and stays disabled while the installed N8 Tray
+//! owns the entry (D33). `wire` connects what the view asks of the shell.
 #![forbid(unsafe_code)]
 
+use std::rc::Rc;
+
+use n8tray_core::model::{HostSnapshot, SettingsView};
+use slint::{Model, ModelRc, VecModel};
+
+use super::format::{self, UpdateAction};
+use super::intent::{self, HostTarget, Intent};
+use super::list;
 use super::router::{Ctx, Models};
+use crate::ui::{GlyphName, OpenItem, SettingsApp, SettingsHeight};
 
-/// The view's golden images (`router::Shot`): add a state here.
+/// The view's golden images (`router::Shot`); a shot that shows the whole
+/// view has a height no setting has (`WHOLE`), for the picture only.
 #[cfg(debug_assertions)]
-pub const SHOTS: &[super::router::Shot] = &[super::router::Shot::of("busy", "busy")];
+pub const SHOTS: &[super::router::Shot] = &[
+    // The short window cuts the view and scrolls.
+    super::router::Shot::of("busy", "busy"),
+    whole("whole", "busy"),
+    // Compact rows: the switch is on.
+    super::router::Shot {
+        compact: true,
+        ..whole("compact", "busy")
+    },
+    // The window height's other two choices.
+    super::router::Shot {
+        stage: Some(stage_medium),
+        ..whole("medium", "busy")
+    },
+    super::router::Shot {
+        stage: Some(stage_tall),
+        ..whole("tall", "busy")
+    },
+    // The sign-in entry is another program's: locked, with the reason.
+    super::router::Shot {
+        stage: Some(stage_foreign),
+        ..whole("sign-in-foreign", "busy")
+    },
+    // The checks: an update on its way, one that failed, the last check
+    // said so, updates off, beta on.
+    whole("updating", "updating"),
+    whole("update-failed", "updateFailed"),
+    super::router::Shot {
+        stage: Some(stage_checked),
+        ..whole("checked", "busy")
+    },
+    super::router::Shot {
+        stage: Some(stage_check_failed),
+        ..whole("check-failed", "busy")
+    },
+    super::router::Shot {
+        stage: Some(stage_updates_off),
+        ..whole("updates-off", "busy")
+    },
+    super::router::Shot {
+        stage: Some(stage_beta),
+        ..whole("beta", "busy")
+    },
+    // An app the tray does not show, then the file with an error.
+    super::router::Shot {
+        stage: Some(stage_hidden),
+        ..whole("not-shown", "busy")
+    },
+    super::router::Shot {
+        stage: Some(stage_error),
+        ..whole("error", "busy")
+    },
+    // No app at all: no "Shown in N8 Tray".
+    whole("empty", "empty"),
+];
 
-pub fn fill(_ui: &dyn Models, _ctx: &mut Ctx) {}
+/// The height limit of the pictures that show the whole view.
+#[cfg(debug_assertions)]
+const WHOLE: u32 = 1400;
 
-pub fn wire(_ui: &dyn Models) {}
+#[cfg(debug_assertions)]
+const fn whole(state: &'static str, fixture: &'static str) -> super::router::Shot {
+    super::router::Shot {
+        height: WHOLE,
+        ..super::router::Shot::of(state, fixture)
+    }
+}
+
+#[cfg(debug_assertions)]
+fn stage_medium(stage: &mut super::router::Stage) {
+    stage.snapshot.settings.window_height = "medium".into();
+}
+
+#[cfg(debug_assertions)]
+fn stage_tall(stage: &mut super::router::Stage) {
+    stage.snapshot.settings.window_height = "tall".into();
+}
+
+#[cfg(debug_assertions)]
+fn stage_foreign(stage: &mut super::router::Stage) {
+    stage.snapshot.settings.sign_in_foreign = true;
+}
+
+#[cfg(debug_assertions)]
+fn stage_checked(stage: &mut super::router::Stage) {
+    stage.snapshot.update.checked_at = Some("2026-11-26T16:01:00Z".into());
+}
+
+#[cfg(debug_assertions)]
+fn stage_check_failed(stage: &mut super::router::Stage) {
+    stage.snapshot.update.error = Some("could not reach github.com".into());
+}
+
+#[cfg(debug_assertions)]
+fn stage_updates_off(stage: &mut super::router::Stage) {
+    stage.snapshot.settings.check_updates = false;
+}
+
+#[cfg(debug_assertions)]
+fn stage_beta(stage: &mut super::router::Stage) {
+    stage.snapshot.settings.update_channel = "beta".into();
+}
+
+#[cfg(debug_assertions)]
+fn stage_hidden(stage: &mut super::router::Stage) {
+    if let Some(app) = stage.snapshot.apps.get_mut(1) {
+        app.hosted = false;
+    }
+}
+
+#[cfg(debug_assertions)]
+fn stage_error(stage: &mut super::router::Stage) {
+    stage.snapshot.settings.error = Some("expected a value at line 3 column 1".into());
+}
+
+/// The three choices of the window's height: the preset's name, its words
+/// and its pixels (`commands::set_window_height`).
+pub const HEIGHTS: [(&str, &str, u32); 3] = [
+    ("short", "Short", 400),
+    ("medium", "Medium", 500),
+    ("tall", "Tall", 600),
+];
+
+/// What the sign-in switch says when it cannot be changed. The installed
+/// N8 Tray, another program to this one, owns the entry until the switch
+/// (D33); today's wording for an entry another program made.
+pub fn sign_in_hint(name: &str) -> String {
+    format!("Another program made this sign-in entry; {name} leaves it alone")
+}
+
+/// Whether Start at sign-in is locked: another program made the entry, or
+/// the native build may not edit it yet (D33).
+pub fn sign_in_locked(settings: &SettingsView, editable: bool) -> bool {
+    settings.sign_in_foreign || !editable
+}
+
+/// The words under "Check for updates", from the update's state.
+pub fn check_updates_hint(snapshot: &HostSnapshot, name: &str) -> String {
+    let u = &snapshot.update;
+    if let Some(available) = &u.available {
+        format!("{name} {available} is available")
+    } else if let Some(error) = &u.error {
+        format!("Last check: {error}")
+    } else if u.checked_at.is_some() {
+        "Up to date. Checked at start and once a day; nothing installs without a click".into()
+    } else {
+        "At start and once a day; nothing installs without a click".into()
+    }
+}
+
+/// What today's banner says of a settings file that did not read.
+pub fn error_line(error: &str) -> String {
+    format!("Settings file: {error}. Defaults are in use and nothing is saved until it is fixed.")
+}
+
+/// The files links: the settings file, Reload, N8 Tray's folder and its log.
+pub fn opens() -> Vec<OpenItem> {
+    [
+        ("settings", GlyphName::File, "Settings file"),
+        ("reload", GlyphName::Restart, "Reload settings"),
+        ("folder", GlyphName::Folder, "Tray folder"),
+        ("log", GlyphName::File, "Tray log"),
+    ]
+    .into_iter()
+    .map(|(key, glyph, text)| OpenItem {
+        key: key.into(),
+        glyph,
+        text: text.into(),
+        tooltip: Default::default(),
+        enabled: true,
+    })
+    .collect()
+}
+
+pub fn heights(settings: &SettingsView) -> Vec<SettingsHeight> {
+    HEIGHTS
+        .iter()
+        .map(|(id, text, px)| SettingsHeight {
+            id: (*id).into(),
+            text: (*text).into(),
+            label: format!("Window height {text}").into(),
+            tooltip: format!("{px} px").into(),
+            checked: settings.window_height == *id,
+        })
+        .collect()
+}
+
+pub fn apps(ctx: &mut Ctx) -> Vec<SettingsApp> {
+    ctx.snapshot
+        .apps
+        .iter()
+        .map(|a| SettingsApp {
+            id: a.id.as_str().into(),
+            name: a.name.as_str().into(),
+            icon: ctx.icons.get(a.icon.as_deref()),
+            hint: if a.hosted {
+                ""
+            } else {
+                "Uses its own tray icon"
+            }
+            .into(),
+            hosted: a.hosted,
+        })
+        .collect()
+}
+
+/// Puts `items` in the model of `current` in place, or makes the first one.
+fn sync_apps(ui: &dyn Models, items: Vec<SettingsApp>) {
+    let model = ui.settings();
+    let current = model.get_apps();
+    match current.as_any().downcast_ref::<VecModel<SettingsApp>>() {
+        Some(stable) => {
+            list::sync(stable, items, |a| a.id.clone());
+        }
+        None => model.set_apps(ModelRc::from(Rc::new(VecModel::from(items)))),
+    }
+}
+
+fn sync_heights(ui: &dyn Models, items: Vec<SettingsHeight>) {
+    let model = ui.settings();
+    let current = model.get_heights();
+    match current.as_any().downcast_ref::<VecModel<SettingsHeight>>() {
+        Some(stable) => {
+            list::sync(stable, items, |h| h.id.clone());
+        }
+        None => model.set_heights(ModelRc::from(Rc::new(VecModel::from(items)))),
+    }
+}
+
+pub fn fill(ui: &dyn Models, ctx: &mut Ctx) {
+    let s = ctx.snapshot;
+    let settings = &s.settings;
+    let name = super::PRODUCT;
+    let m = ui.settings();
+    let broken = settings.error.is_some();
+
+    m.set_error(settings.error.as_deref().map(error_line).unwrap_or_default().into());
+    let locked = sign_in_locked(settings, crate::tray::SIGN_IN_EDITABLE);
+    m.set_sign_in_checked(settings.launch_at_sign_in);
+    m.set_sign_in_enabled(!(locked || broken));
+    m.set_sign_in_hint(if locked { sign_in_hint(name) } else { String::new() }.into());
+    m.set_notifications(settings.notifications);
+    m.set_notifications_enabled(!broken);
+    m.set_check_updates(settings.check_updates);
+    m.set_check_updates_enabled(!broken);
+    m.set_check_updates_hint(check_updates_hint(s, name).into());
+    m.set_beta(settings.update_channel == "beta");
+    m.set_beta_enabled(!broken && settings.check_updates);
+    m.set_check_now_shown(s.update.available.is_none());
+    m.set_check_now_enabled(!broken && settings.check_updates);
+
+    match format::update_line(&s.update) {
+        Some(line) => {
+            m.set_update_shown(true);
+            m.set_update_problem(line.problem);
+            m.set_update_text(line.text.as_str().into());
+            m.set_update_detail(line.detail.unwrap_or_default().into());
+            m.set_update_progress(line.progress.map_or(-1.0, |p| p as f32));
+            m.set_update_secondary(
+                match (&s.update.url, line.problem) {
+                    (None, _) => "",
+                    (Some(_), true) => "Release page",
+                    (Some(_), false) => "What's new",
+                }
+                .into(),
+            );
+            m.set_update_primary(
+                match line.action {
+                    None => "",
+                    Some(UpdateAction::Retry) => "Try again",
+                    Some(UpdateAction::Install) => "Install",
+                }
+                .into(),
+            );
+        }
+        None => {
+            m.set_update_shown(false);
+            m.set_update_problem(false);
+            m.set_update_text("".into());
+            m.set_update_detail("".into());
+            m.set_update_progress(-1.0);
+            m.set_update_secondary("".into());
+            m.set_update_primary("".into());
+        }
+    }
+
+    m.set_compact(settings.compact);
+    m.set_window_enabled(!broken);
+    sync_heights(ui, heights(settings));
+    sync_apps(ui, apps(ctx));
+    m.set_version_line(format!("{name} {}", s.version).into());
+}
+
+/// What the view asks for with an N8 Tray switch.
+pub fn setting_intent(key: &str, on: bool) -> Intent {
+    Intent::Setting {
+        key: key.into(),
+        on,
+        app: None,
+    }
+}
+
+/// What one of the files links asks for.
+pub fn open_intent(key: &str) -> Option<Intent> {
+    Some(match key {
+        "reload" => Intent::HostCommand("reloadSettings".into()),
+        other => Intent::OpenHost(HostTarget::from_name(other).filter(|t| {
+            matches!(
+                t,
+                HostTarget::Log | HostTarget::Folder | HostTarget::SettingsFile
+            )
+        })?),
+    })
+}
+
+pub fn wire(ui: &dyn Models) {
+    let m = ui.settings();
+    // Set once: links made anew on every fill would take the keyboard focus
+    // from them at each refresh.
+    m.set_opens(ModelRc::from(Rc::new(VecModel::from(opens()))));
+    m.on_setting(|key, on| intent::send(setting_intent(&key, on)));
+    m.on_app_hosted(|id, on| {
+        intent::send(Intent::Setting {
+            key: "hosted".into(),
+            on,
+            app: Some(id.to_string()),
+        })
+    });
+    m.on_window_height(|id| intent::send(Intent::WindowHeight(id.to_string())));
+    m.on_check_now(|| intent::send(Intent::HostCommand("checkUpdates".into())));
+    m.on_open(|key| {
+        if let Some(intent) = open_intent(&key) {
+            intent::send(intent);
+        }
+    });
+    m.on_update_secondary_clicked(|| intent::send(Intent::OpenHost(HostTarget::ReleasePage)));
+    m.on_update_primary_clicked(|| intent::send(Intent::InstallUpdate));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::fixture;
+    use crate::view::gallery::tests::tab_through;
+    use crate::view::gallery::{Font, Look, ViewWindow, view_window};
+    use crate::view::router::Shot;
+    use slint::ComponentHandle;
+
+    fn shot(state: &str) -> &'static Shot {
+        SHOTS.iter().find(|s| s.state == state).unwrap()
+    }
+
+    fn window(state: &str) -> ViewWindow {
+        let w = view_window(crate::ui::View::Settings, shot(state), Look::Light, Font::Test)
+            .unwrap();
+        w.draw().unwrap();
+        w
+    }
+
+    #[test]
+    fn the_hints_say_todays_words() {
+        let mut s = fixture("busy");
+        let name = "N8 Tray";
+        assert_eq!(
+            check_updates_hint(&s, name),
+            "At start and once a day; nothing installs without a click"
+        );
+        s.update.checked_at = Some("x".into());
+        assert_eq!(
+            check_updates_hint(&s, name),
+            "Up to date. Checked at start and once a day; nothing installs without a click"
+        );
+        s.update.error = Some("offline".into());
+        assert_eq!(check_updates_hint(&s, name), "Last check: offline");
+        s.update.available = Some("0.3.0".into());
+        assert_eq!(check_updates_hint(&s, name), "N8 Tray 0.3.0 is available");
+        assert_eq!(
+            sign_in_hint(name),
+            "Another program made this sign-in entry; N8 Tray leaves it alone"
+        );
+        assert_eq!(
+            error_line("bad"),
+            "Settings file: bad. Defaults are in use and nothing is saved until it is fixed."
+        );
+    }
+
+    #[test]
+    fn start_at_sign_in_is_locked_while_the_installed_app_owns_it() {
+        let mut s = fixture("busy").settings;
+        assert!(sign_in_locked(&s, false));
+        assert!(!sign_in_locked(&s, true));
+        s.sign_in_foreign = true;
+        assert!(sign_in_locked(&s, true));
+        // In the pictures: shown on, disabled, with the reason.
+        let w = window("whole");
+        let m = w.ui.settings();
+        assert!(m.get_sign_in_checked());
+        assert!(!m.get_sign_in_enabled());
+        assert_eq!(m.get_sign_in_hint(), sign_in_hint("N8 Tray"));
+        w.ui.hide().unwrap();
+    }
+
+    #[test]
+    fn the_new_window_settings_follow_the_snapshot() {
+        let w = window("whole");
+        let m = w.ui.settings();
+        assert!(!m.get_compact());
+        let choice: Vec<(String, bool)> = m
+            .get_heights()
+            .iter()
+            .map(|h| (h.id.to_string(), h.checked))
+            .collect();
+        assert_eq!(
+            choice,
+            [
+                ("short".to_string(), true),
+                ("medium".to_string(), false),
+                ("tall".to_string(), false)
+            ]
+        );
+        w.ui.hide().unwrap();
+        for (state, id) in [("medium", "medium"), ("tall", "tall")] {
+            let w = window(state);
+            let on: Vec<String> = w
+                .ui
+                .settings()
+                .get_heights()
+                .iter()
+                .filter(|h| h.checked)
+                .map(|h| h.id.to_string())
+                .collect();
+            assert_eq!(on, [id]);
+            w.ui.hide().unwrap();
+        }
+        let w = window("compact");
+        assert!(w.ui.settings().get_compact());
+        w.ui.hide().unwrap();
+    }
+
+    #[test]
+    fn an_error_disables_the_switches_and_says_why() {
+        let w = window("error");
+        let m = w.ui.settings();
+        assert!(m.get_error().starts_with("Settings file: expected a value"));
+        assert!(!m.get_notifications_enabled());
+        assert!(!m.get_check_updates_enabled());
+        assert!(!m.get_beta_enabled());
+        assert!(!m.get_window_enabled());
+        w.ui.hide().unwrap();
+        // Updates off: Beta and Check now follow.
+        let w = window("updates-off");
+        let m = w.ui.settings();
+        assert!(!m.get_beta_enabled() && !m.get_check_now_enabled());
+        assert!(m.get_check_updates_enabled());
+        w.ui.hide().unwrap();
+    }
+
+    #[test]
+    fn shown_in_the_tray_lists_every_app_and_leaves_out_none_when_there_are_none() {
+        let w = window("not-shown");
+        let apps: Vec<SettingsApp> = w.ui.settings().get_apps().iter().collect();
+        assert_eq!(apps.len(), w.snapshot.apps.len());
+        assert!(apps[0].hosted && apps[0].hint.is_empty());
+        assert!(!apps[1].hosted);
+        assert_eq!(apps[1].hint, "Uses its own tray icon");
+        w.ui.hide().unwrap();
+        let w = window("empty");
+        assert_eq!(w.ui.settings().get_apps().row_count(), 0);
+        w.ui.hide().unwrap();
+    }
+
+    #[test]
+    fn what_the_callbacks_ask_for_is_an_intent_by_keys() {
+        assert_eq!(
+            setting_intent("compact", true),
+            Intent::Setting {
+                key: "compact".into(),
+                on: true,
+                app: None
+            }
+        );
+        assert_eq!(
+            open_intent("reload"),
+            Some(Intent::HostCommand("reloadSettings".into()))
+        );
+        assert_eq!(
+            open_intent("settings"),
+            Some(Intent::OpenHost(HostTarget::SettingsFile))
+        );
+        assert_eq!(
+            open_intent("folder"),
+            Some(Intent::OpenHost(HostTarget::Folder))
+        );
+        assert_eq!(open_intent("log"), Some(Intent::OpenHost(HostTarget::Log)));
+        // Not a file link: the release page has its own button.
+        assert_eq!(open_intent("release"), None);
+        assert_eq!(open_intent("nonsense"), None);
+    }
+
+    #[test]
+    fn the_update_banner_follows_the_updates_state() {
+        let w = window("updating");
+        let m = w.ui.settings();
+        assert!(m.get_update_shown() && !m.get_update_problem());
+        assert_eq!(m.get_update_text(), "Downloading N8 Tray 0.3.0: 42%");
+        assert_eq!(m.get_update_secondary(), "What's new");
+        assert!(!m.get_check_now_shown());
+        w.ui.hide().unwrap();
+        let w = window("update-failed");
+        let m = w.ui.settings();
+        assert!(m.get_update_problem());
+        assert_eq!(m.get_update_primary(), "Try again");
+        assert_eq!(m.get_update_secondary(), "Release page");
+        w.ui.hide().unwrap();
+    }
+
+    /// Presses Tab and says where the focus went: (x, top, in the list).
+    fn tab(w: &ViewWindow) -> (f32, f32, bool) {
+        use slint::platform::{Key, WindowEvent};
+        let text: slint::SharedString = Key::Tab.into();
+        w.window
+            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        w.window.dispatch_event(WindowEvent::KeyReleased { text });
+        w.draw().unwrap();
+        let r = w.ui.focus_probe();
+        (
+            r.get_focused_x(),
+            r.get_focused_top(),
+            !r.get_focused_in_bar(),
+        )
+    }
+
+    /// A refresh keeps the keyboard focus on the control that had it, a
+    /// switch among them: toggling one, then the next snapshot, leaves Tab
+    /// going on to the next control as it would have.
+    #[test]
+    fn the_focus_stays_on_a_switch_through_a_refresh() {
+        let probe = window("whole");
+        let stops: Vec<_> = (0..16).map(|_| tab(&probe)).collect();
+        probe.ui.hide().unwrap();
+        let first_in_list = stops.iter().position(|s| s.2).unwrap();
+        // Every control of the list but the last: sign-in (locked, still a stop),
+        // Notifications, Check for updates, Beta, Check now, Compact, the
+        // heights, the apps' switches.
+        for k in first_in_list..first_in_list + 12 {
+            let mut w = window("whole");
+            for _ in 0..=k {
+                tab(&w);
+            }
+            // The toggle that changed what the snapshot says, and a refresh
+            // with the next snapshot.
+            w.snapshot.settings.notifications = !w.snapshot.settings.notifications;
+            w.snapshot.settings.compact = !w.snapshot.settings.compact;
+            w.snapshot.settings.window_height = "tall".into();
+            w.router.fill(&w.ui, &w.snapshot);
+            w.draw().unwrap();
+            let next = tab(&w);
+            w.ui.hide().unwrap();
+            assert_eq!(
+                next,
+                stops[k + 1],
+                "after stop {k} ({:?}) the focus was lost",
+                stops[k]
+            );
+        }
+    }
+
+    /// Clicking a switch, then the refresh its change brings, keeps the
+    /// focus on that very switch (Space, then the next snapshot).
+    #[test]
+    fn a_toggled_switch_keeps_the_focus_through_the_refresh() {
+        use slint::platform::WindowEvent;
+        let mut w = window("whole");
+        // Tab to Notifications, the first switch that takes the focus.
+        let mut at = tab(&w);
+        while at.1 < 0.0 || !at.2 {
+            at = tab(&w);
+        }
+        let notifications = at;
+        let space: slint::SharedString = " ".into();
+        w.window
+            .dispatch_event(WindowEvent::KeyPressed { text: space.clone() });
+        w.window.dispatch_event(WindowEvent::KeyReleased { text: space });
+        w.draw().unwrap();
+        // The host saved it: the next snapshot says so.
+        w.snapshot.settings.notifications = !w.snapshot.settings.notifications;
+        w.router.fill(&w.ui, &w.snapshot);
+        w.draw().unwrap();
+        let probe = w.ui.focus_probe();
+        assert_eq!(
+            (probe.get_focused_x(), probe.get_focused_top()),
+            (notifications.0, notifications.1),
+            "the focus left the switch"
+        );
+        w.ui.hide().unwrap();
+    }
+
+    /// An app's own switch keeps the focus when the host saves it: the row's
+    /// hint appears or goes (so the row's height changes), and Tab goes on to
+    /// the next app's switch.
+    #[test]
+    fn an_apps_switch_keeps_the_focus_when_its_hint_changes() {
+        use slint::platform::WindowEvent;
+        let mut w = window("whole");
+        let mut w = window("whole");
+        // Start at sign-in (locked, and still a stop), Notifications, Check
+        // for updates, Beta, Check now, Compact, Short, Medium, Tall: the
+        // tenth stop in the list is the first app's switch.
+        let mut n = 0;
+        // Tab on until the focus is on the first app's switch: the ninth
+        // stop in the list.
+        let mut at = (0.0, 0.0, false);
+        let mut in_list = 0;
+        while in_list < 10 {
+            at = tab(&w);
+            n += 1;
+            assert!(n < 40, "no tenth stop in the list");
+            if at.2 {
+                in_list += 1;
+            }
+        }
+        let space: slint::SharedString = " ".into();
+        w.window
+            .dispatch_event(WindowEvent::KeyPressed { text: space.clone() });
+        w.window.dispatch_event(WindowEvent::KeyReleased { text: space });
+        w.draw().unwrap();
+        w.snapshot.apps[0].hosted = !w.snapshot.apps[0].hosted;
+        w.router.fill(&w.ui, &w.snapshot);
+        w.draw().unwrap();
+        let probe = w.ui.focus_probe();
+        assert_eq!(probe.get_focused_x(), at.0);
+        assert!(!probe.get_focused_in_bar());
+        let next = tab(&w);
+        assert!(next.2 && next.1 > at.1, "{next:?} {at:?}");
+        w.ui.hide().unwrap();
+    }
+
+    /// The bars never move the list, and its controls scroll into view (a
+    /// low window, so the list scrolls).
+    #[test]
+    fn tab_through_settings() {
+        let stops = tab_through(crate::ui::View::Settings, shot("busy"));
+        assert!(stops.bottom > 0.0, "the list scrolled: {stops:?}");
+        assert!(stops.in_bars >= 2, "{stops:?}");
+        assert!(stops.in_list >= 10, "{stops:?}");
+    }
+}

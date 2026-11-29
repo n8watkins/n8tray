@@ -5,6 +5,77 @@
 // The kit's export chain: keep this line as it is.
 export * from "about-model.slint";
 
+import { OpenItem } from "../widgets.slint";
+
+// One app's "Shown in N8 Tray" switch, matched by `id` when the model is
+// updated in place.
+export struct SettingsApp {
+    id: string,
+    name: string,
+    icon: image,
+    // "Uses its own tray icon" while the app is not shown, else "".
+    hint: string,
+    hosted: bool,
+}
+
+// One of the window height's three choices (`short`, `medium`, `tall`).
+export struct SettingsHeight {
+    id: string,
+    text: string,
+    // What a screen reader says ("Window height Short").
+    label: string,
+    // The height in pixels ("400 px").
+    tooltip: string,
+    checked: bool,
+}
+
 export global SettingsModel {
-    in-out property <string> note: "Settings come with their own lane.";
+    // The settings file's error as today's banner says it, "" when it reads.
+    in-out property <string> error;
+    // Start at sign-in: shown, never changed here while the installed
+    // N8 Tray owns the entry (D33); `sign-in-hint` says why.
+    in-out property <bool> sign-in-checked;
+    in-out property <bool> sign-in-enabled;
+    in-out property <string> sign-in-hint;
+    in-out property <bool> notifications;
+    in-out property <bool> notifications-enabled: true;
+    in-out property <bool> check-updates;
+    in-out property <bool> check-updates-enabled: true;
+    // Under "Check for updates": the state of the last check.
+    in-out property <string> check-updates-hint;
+    in-out property <bool> beta;
+    in-out property <bool> beta-enabled: true;
+    // "Check now" shows while no update is available.
+    in-out property <bool> check-now-shown: true;
+    in-out property <bool> check-now-enabled: true;
+    // The update banner (`format::update_line`), as the hub's.
+    in-out property <bool> update-shown;
+    in-out property <bool> update-problem;
+    in-out property <string> update-text;
+    in-out property <string> update-detail;
+    // From 0 to 1; below 0, no bar.
+    in-out property <float> update-progress: -1;
+    in-out property <string> update-secondary;
+    in-out property <string> update-primary;
+    // The window (D35): Compact rows, and the height limit's three choices.
+    in-out property <bool> compact;
+    in-out property <bool> window-enabled: true;
+    in-out property <[SettingsHeight]> heights;
+    // "Shown in N8 Tray": one stable model updated in place by app id.
+    in-out property <[SettingsApp]> apps;
+    // The settings file, Reload, the tray folder and its log.
+    in-out property <[OpenItem]> opens;
+    // "N8 Tray 0.2.0", the end of today's view.
+    in-out property <string> version-line;
+
+    // An N8 Tray setting's key (`notifications`, `checkUpdates`,
+    // `betaUpdates`, `compact`, `launchAtSignIn`) and the state it asks for.
+    callback setting(key: string, on: bool);
+    callback app-hosted(id: string, on: bool);
+    callback window-height(id: string);
+    callback check-now();
+    // `settings`, `reload`, `folder` or `log`.
+    callback open(key: string);
+    callback update-secondary-clicked();
+    callback update-primary-clicked();
 }

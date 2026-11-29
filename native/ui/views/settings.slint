@@ -1,6 +1,11 @@
-// Settings (lane: settings and about). A stub until that lane lands; it
-// owns this file, `settings-model.slint` and `src/view/settings.rs`.
-import { TitleBar, ScrollArea, Say, SayLine } from "../widgets.slint";
+// N8 Tray's settings (`Settings.tsx` with `UpdateBanner.tsx`): the switches
+// that change how it runs, the update banner, the window's density and
+// height (D35), which apps it shows, and the files. Lane: settings and
+// about; owns this file, `settings-model.slint` and `src/view/settings.rs`.
+import {
+    Theme, TitleBar, ScrollArea, Section, SectionHeading, ToggleRow, ActionsRow,
+    SmallButton, Banner, BannerKind, GlyphName, OpenLinks, SayLine, Label, WrapLabel, Product
+} from "../widgets.slint";
 import { Nav } from "../nav.slint";
 import { SettingsModel } from "settings-model.slint";
 
@@ -16,9 +21,191 @@ export component SettingsView inherits VerticalLayout {
         }
     }
     ScrollArea {
-        Say {
+        // `.flyout-inner`: sections 6 px apart with 10 px at the sides; a
+        // banner's 8 px margin below it wins over the next section's 6 px;
+        // the last section's 6 px margin and the flyout's 6 px below.
+        VerticalLayout {
+            padding-left: Theme.gutter;
+            padding-right: Theme.gutter;
+            padding-top: SettingsModel.error != "" ? 0px : Theme.section-gap;
+            padding-bottom: Theme.section-gap;
+            spacing: Theme.section-gap;
+
+            // `<div class="banner problem" role="alert">`, with no glyph.
+            if SettingsModel.error != "": VerticalLayout {
+                padding-bottom: Theme.banner-gap - Theme.section-gap;
+                Banner {
+                    kind: BannerKind.problem;
+                    text: SettingsModel.error;
+                }
+            }
+
+            Section {
+                label: Product.name;
+                SectionHeading {
+                    text: Product.name;
+                }
+                ToggleRow {
+                    first: true;
+                    text: "Start at sign-in";
+                    hint: SettingsModel.sign-in-hint;
+                    checked: SettingsModel.sign-in-checked;
+                    enabled: SettingsModel.sign-in-enabled;
+                    toggled => {
+                        SettingsModel.setting("launchAtSignIn", !SettingsModel.sign-in-checked);
+                    }
+                }
+                ToggleRow {
+                    text: "Notifications";
+                    hint: "Only for problems, once each";
+                    checked: SettingsModel.notifications;
+                    enabled: SettingsModel.notifications-enabled;
+                    toggled => {
+                        SettingsModel.setting("notifications", !SettingsModel.notifications);
+                    }
+                }
+                ToggleRow {
+                    text: "Check for updates";
+                    hint: SettingsModel.check-updates-hint;
+                    checked: SettingsModel.check-updates;
+                    enabled: SettingsModel.check-updates-enabled;
+                    toggled => {
+                        SettingsModel.setting("checkUpdates", !SettingsModel.check-updates);
+                    }
+                }
+                ToggleRow {
+                    text: "Beta versions";
+                    hint: "Pre-releases, for trying what comes next";
+                    checked: SettingsModel.beta;
+                    enabled: SettingsModel.beta-enabled;
+                    toggled => {
+                        SettingsModel.setting("betaUpdates", !SettingsModel.beta);
+                    }
+                }
+                if SettingsModel.check-now-shown: ActionsRow {
+                    SmallButton {
+                        text: "Check now";
+                        enabled: SettingsModel.check-now-enabled;
+                        clicked => {
+                            SettingsModel.check-now();
+                        }
+                    }
+                }
+            }
+
+            // `<UpdateBanner>`: 6 px below the section (its margin), 8 above
+            // the next.
+            if SettingsModel.update-shown: VerticalLayout {
+                padding-bottom: Theme.banner-gap - Theme.section-gap;
+                Banner {
+                    kind: SettingsModel.update-problem ? BannerKind.problem : BannerKind.info;
+                    glyph: GlyphName.update;
+                    text: SettingsModel.update-text;
+                    detail: SettingsModel.update-detail;
+                    progress: SettingsModel.update-progress;
+                    secondary: SettingsModel.update-secondary;
+                    primary: SettingsModel.update-primary;
+                    secondary-clicked => {
+                        SettingsModel.update-secondary-clicked();
+                    }
+                    primary-clicked => {
+                        SettingsModel.update-primary-clicked();
+                    }
+                }
+            }
+
+            // New (D35): the window's density and height.
+            Section {
+                label: "Window";
+                SectionHeading {
+                    text: "Window";
+                }
+                ToggleRow {
+                    first: true;
+                    text: "Compact";
+                    hint: "One line for each app";
+                    checked: SettingsModel.compact;
+                    enabled: SettingsModel.window-enabled;
+                    toggled => {
+                        SettingsModel.setting("compact", !SettingsModel.compact);
+                    }
+                }
+                // A row like a switch's, with its three choices under the
+                // words (the History range buttons' toggles).
+                Rectangle {
+                    height: 1px;
+                    background: Theme.line;
+                }
+                VerticalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    padding-top: 7px;
+                    Label {
+                        text: "Window height";
+                    }
+                    WrapLabel {
+                        text: "How tall the window grows before the list scrolls";
+                        font-size: Theme.text-small;
+                        color: Theme.muted;
+                    }
+                }
+                ActionsRow {
+                    for height in SettingsModel.heights: SmallButton {
+                        text: height.text;
+                        label: height.label;
+                        tooltip: height.tooltip;
+                        checkable: true;
+                        checked: height.checked;
+                        enabled: SettingsModel.window-enabled;
+                        clicked => {
+                            SettingsModel.window-height(height.id);
+                        }
+                    }
+                }
+            }
+
+            if SettingsModel.apps.length > 0: Section {
+                label: "Shown in " + Product.name;
+                SectionHeading {
+                    text: "Shown in " + Product.name;
+                }
+                for app[i] in SettingsModel.apps: ToggleRow {
+                    first: i == 0;
+                    show-icon: true;
+                    icon: app.icon;
+                    text: app.name;
+                    hint: app.hint;
+                    checked: app.hosted;
+                    toggled => {
+                        SettingsModel.app-hosted(app.id, !app.hosted);
+                    }
+                }
+                // `<p class="say" style="padding-top: 6px">`
+                VerticalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    padding-top: 6px;
+                    padding-bottom: 10px;
+                    SayLine {
+                        text: "Each app's panel has its other settings.";
+                    }
+                }
+            }
+
+            Section {
+                label: "Files";
+                OpenLinks {
+                    items: SettingsModel.opens;
+                    open(key) => {
+                        SettingsModel.open(key);
+                    }
+                }
+            }
+
+            // `<p class="say" style="margin: 4px 10px 0; padding: 0">`: it
+            // sits at the section's left edge.
             SayLine {
-                text: SettingsModel.note;
+                text: SettingsModel.version-line;
             }
         }
     }
