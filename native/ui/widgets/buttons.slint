@@ -105,11 +105,21 @@ export component SmallButton {
     // A toggle (`aria-pressed`): `checked` draws it as primary.
     in property <bool> checkable;
     in property <bool> checked;
+    // The longest text this button shows in any state or row ("Unpin" for
+    // Pin and Unpin): it is at least as wide as that, so buttons in a column
+    // keep one width and what is beside them does not move.
+    in property <string> widest;
     in property <bool> demo-hover;
     in property <bool> demo-pressed;
     in property <bool> demo-focus;
     property <bool> filled: root.primary || (root.checkable && root.checked);
     callback clicked();
+    callback navigate(event: KeyEvent) -> EventResult;
+    callback focus-changed(has-focus: bool);
+
+    public function focus-me() {
+        p.focus-me();
+    }
 
     forward-focus: p;
     accessible-role: button;
@@ -124,10 +134,19 @@ export component SmallButton {
         }
     }
     horizontal-stretch: 0;
-    min-width: l.preferred-width;
+    // The label's room plus the 11 px at each side.
+    property <length> widest-width: root.widest == "" ? 0px : widest-text.preferred-width + 22px;
+    min-width: max(l.preferred-width, root.widest-width);
     min-height: l.preferred-height;
-    preferred-width: l.preferred-width;
+    preferred-width: self.min-width;
     preferred-height: l.preferred-height;
+
+    // Measures `widest`; never drawn.
+    widest-text := Label {
+        visible: false;
+        text: root.widest;
+        font-size: Theme.text-small;
+    }
 
     p := Pressable {
         width: 100%;
@@ -139,6 +158,12 @@ export component SmallButton {
         demo-focus: root.demo-focus;
         clicked => {
             root.clicked();
+        }
+        navigate(event) => {
+            root.navigate(event)
+        }
+        focus-changed(has) => {
+            root.focus-changed(has);
         }
 
         Rectangle {

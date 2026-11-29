@@ -5,6 +5,33 @@
 // The kit's export chain: keep this line as it is.
 export * from "panel-model.slint";
 
+import { RowData } from "../widgets.slint";
+
+// One row of the list: the app's row as the hub draws it, its Pin or Unpin
+// button, and the group heading when it is the first of its group.
+export struct AllAppsItem {
+    row: RowData,
+    // "In the main view" or "Not in the main view" on a group's first row,
+    // "" on the others.
+    heading: string,
+    // The app is pinned: its button says Unpin, and presses to unpin.
+    pinned: bool,
+    pin-text: string,
+    // What a screen reader says ("Unpin VoiceDock") and the mouse shows.
+    pin-label: string,
+    pin-tooltip: string,
+}
+
 export global AllAppsModel {
-    in-out property <string> note: "All apps comes with its own lane.";
+    // Both groups in one stable model, updated in place by app id.
+    in-out property <[AllAppsItem]> items;
+    // Shown while no app is in the hub at all.
+    in-out property <string> empty;
+    // The longer of Pin and Unpin: every row's button is as wide, so the
+    // figures line up.
+    in-out property <string> pin-widest;
+    // A row's button: the app and the action it shows, by their ids.
+    callback act(id: string, action: string);
+    // A row's Pin or Unpin: the app, and whether it should be pinned.
+    callback pin(id: string, on: bool);
 }
