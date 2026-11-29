@@ -536,12 +536,14 @@ export component Table inherits VerticalLayout {
     // Today's `<div class="table-end">` after the table (the panel's).
     in property <bool> end: true;
     // The width it has: a section's, inside the window's gutters and the
-    // card's border. Not the table's own width, which its least width sets.
-    in property <length> card-width: Theme.window-width - 2 * Theme.gutter - 2px;
+    // card's border, and under High Contrast inside the window's 1 px border
+    // too (`shell.slint`). Not the table's own width, which its least width
+    // sets: its columns fill exactly this, so a wrong one puts the row lines
+    // through the card's border.
+    in property <length> card-width: Theme.window-width - (Theme.contrast ? 2px : 0px) - 2 * Theme.gutter - 2px;
     out property <int> max-columns: 6;
     accessible-role: table;
     accessible-label: root.label;
-
     pure function column-title(j: int) -> string {
         return root.columns[j].title;
     }
