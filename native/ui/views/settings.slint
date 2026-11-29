@@ -180,12 +180,13 @@ export component SettingsView inherits VerticalLayout {
                         SettingsModel.app-hosted(app.id, !app.hosted);
                     }
                 }
-                // `<p class="say" style="padding-top: 6px">`
+                // `<p class="say" style="padding-top: 6px">`: with the
+                // browser's 1em (12 px) margin above and below the paragraph.
                 VerticalLayout {
                     padding-left: 12px;
                     padding-right: 12px;
-                    padding-top: 6px;
-                    padding-bottom: 10px;
+                    padding-top: 12px + 6px;
+                    padding-bottom: 10px + 12px;
                     SayLine {
                         text: "Each app's panel has its other settings.";
                     }

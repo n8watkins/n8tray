@@ -64,7 +64,10 @@ mod tests {
         )
         .unwrap();
         let m = w.ui.about();
-        assert_eq!(m.get_version_line(), format!("N8 Tray {}", w.snapshot.version));
+        assert_eq!(
+            m.get_version_line(),
+            format!("N8 Tray {}", w.snapshot.version)
+        );
         assert_eq!(m.get_release_text(), "");
         w.ui.hide().unwrap();
         let w = view_window(

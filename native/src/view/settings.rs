@@ -260,11 +260,25 @@ pub fn fill(ui: &dyn Models, ctx: &mut Ctx) {
     let m = ui.settings();
     let broken = settings.error.is_some();
 
-    m.set_error(settings.error.as_deref().map(error_line).unwrap_or_default().into());
+    m.set_error(
+        settings
+            .error
+            .as_deref()
+            .map(error_line)
+            .unwrap_or_default()
+            .into(),
+    );
     let locked = sign_in_locked(settings, crate::tray::SIGN_IN_EDITABLE);
     m.set_sign_in_checked(settings.launch_at_sign_in);
     m.set_sign_in_enabled(!(locked || broken));
-    m.set_sign_in_hint(if locked { sign_in_hint(name) } else { String::new() }.into());
+    m.set_sign_in_hint(
+        if locked {
+            sign_in_hint(name)
+        } else {
+            String::new()
+        }
+        .into(),
+    );
     m.set_notifications(settings.notifications);
     m.set_notifications_enabled(!broken);
     m.set_check_updates(settings.check_updates);
@@ -377,8 +391,13 @@ mod tests {
     }
 
     fn window(state: &str) -> ViewWindow {
-        let w = view_window(crate::ui::View::Settings, shot(state), Look::Light, Font::Test)
-            .unwrap();
+        let w = view_window(
+            crate::ui::View::Settings,
+            shot(state),
+            Look::Light,
+            Font::Test,
+        )
+        .unwrap();
         w.draw().unwrap();
         w
     }
@@ -447,14 +466,13 @@ mod tests {
         w.ui.hide().unwrap();
         for (state, id) in [("medium", "medium"), ("tall", "tall")] {
             let w = window(state);
-            let on: Vec<String> = w
-                .ui
-                .settings()
-                .get_heights()
-                .iter()
-                .filter(|h| h.checked)
-                .map(|h| h.id.to_string())
-                .collect();
+            let on: Vec<String> =
+                w.ui.settings()
+                    .get_heights()
+                    .iter()
+                    .filter(|h| h.checked)
+                    .map(|h| h.id.to_string())
+                    .collect();
             assert_eq!(on, [id]);
             w.ui.hide().unwrap();
         }
@@ -597,16 +615,21 @@ mod tests {
     fn a_toggled_switch_keeps_the_focus_through_the_refresh() {
         use slint::platform::WindowEvent;
         let mut w = window("whole");
-        // Tab to Notifications, the first switch that takes the focus.
-        let mut at = tab(&w);
-        while at.1 < 0.0 || !at.2 {
+        // Tab to Notifications: the second stop in the list, after Start at
+        // sign-in (locked, and still a stop).
+        let mut at = (0.0, 0.0, false);
+        let mut in_list = 0;
+        while in_list < 2 {
             at = tab(&w);
+            in_list += usize::from(at.2);
         }
         let notifications = at;
         let space: slint::SharedString = " ".into();
+        w.window.dispatch_event(WindowEvent::KeyPressed {
+            text: space.clone(),
+        });
         w.window
-            .dispatch_event(WindowEvent::KeyPressed { text: space.clone() });
-        w.window.dispatch_event(WindowEvent::KeyReleased { text: space });
+            .dispatch_event(WindowEvent::KeyReleased { text: space });
         w.draw().unwrap();
         // The host saved it: the next snapshot says so.
         w.snapshot.settings.notifications = !w.snapshot.settings.notifications;
@@ -628,13 +651,10 @@ mod tests {
     fn an_apps_switch_keeps_the_focus_when_its_hint_changes() {
         use slint::platform::WindowEvent;
         let mut w = window("whole");
-        let mut w = window("whole");
         // Start at sign-in (locked, and still a stop), Notifications, Check
         // for updates, Beta, Check now, Compact, Short, Medium, Tall: the
         // tenth stop in the list is the first app's switch.
         let mut n = 0;
-        // Tab on until the focus is on the first app's switch: the ninth
-        // stop in the list.
         let mut at = (0.0, 0.0, false);
         let mut in_list = 0;
         while in_list < 10 {
@@ -646,9 +666,11 @@ mod tests {
             }
         }
         let space: slint::SharedString = " ".into();
+        w.window.dispatch_event(WindowEvent::KeyPressed {
+            text: space.clone(),
+        });
         w.window
-            .dispatch_event(WindowEvent::KeyPressed { text: space.clone() });
-        w.window.dispatch_event(WindowEvent::KeyReleased { text: space });
+            .dispatch_event(WindowEvent::KeyReleased { text: space });
         w.draw().unwrap();
         w.snapshot.apps[0].hosted = !w.snapshot.apps[0].hosted;
         w.router.fill(&w.ui, &w.snapshot);
