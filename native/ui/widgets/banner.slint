@@ -117,7 +117,9 @@ export component Banner {
                 horizontal-stretch: 1;
                 alignment: center;
 
-                if root.link == "": WrapLabel {
+                // Without `words` the paragraph still shows, the link on
+                // its own line under it (no words are ever lost).
+                if root.link == "" || root.words.length == 0: WrapLabel {
                     text: root.text;
                     font-size: Theme.text-small;
                     line-height: root.line-height;

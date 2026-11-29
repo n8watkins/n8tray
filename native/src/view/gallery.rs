@@ -799,7 +799,7 @@ pub mod tests {
         at_top: &dyn Fn() -> bool,
     ) -> Stops {
         use slint::platform::{Key, WindowEvent};
-        let reveal = models.focus_probe();
+        let probe = models.focus_probe();
         // Every smooth scroll has ended after this long.
         let settle = || {
             advance(std::time::Duration::from_secs(3));
@@ -812,7 +812,7 @@ pub mod tests {
         });
         draw();
         settle();
-        let bottom = reveal.get_scrolled();
+        let bottom = probe.get_scrolled();
         let tab = || {
             let text: SharedString = Key::Tab.into();
             window.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
@@ -827,10 +827,10 @@ pub mod tests {
         };
         let mut first = None;
         for _ in 0..200 {
-            let before = reveal.get_scrolled();
-            let serial = reveal.get_focused_serial();
+            let before = probe.get_scrolled();
+            let serial = probe.get_focused_serial();
             tab();
-            if reveal.get_focused_serial() == serial {
+            if probe.get_focused_serial() == serial {
                 // No kit control took the focus. Only the shell window's top
                 // (`focus-top`), where the round started, may: anything else
                 // is a focusable thing that is not a kit control (a bare
@@ -841,29 +841,29 @@ pub mod tests {
                 );
                 assert!(first.is_some(), "Tab found no control to focus");
                 assert_eq!(
-                    reveal.get_scrolled(),
+                    probe.get_scrolled(),
                     before,
                     "the view's top moved the list"
                 );
                 return stops;
             }
             let spot = (
-                reveal.get_focused_x(),
-                reveal.get_focused_top(),
-                reveal.get_focused_bottom(),
+                probe.get_focused_x(),
+                probe.get_focused_top(),
+                probe.get_focused_bottom(),
             );
-            if !reveal.get_focused_in_bar() {
+            if !probe.get_focused_in_bar() {
                 stops.in_list += 1;
                 if bottom > 0.0 {
-                    let (top, end) = (reveal.get_now_top(), reveal.get_now_bottom());
-                    let (view_top, view_bottom) = (reveal.get_view_top(), reveal.get_view_bottom());
+                    let (top, end) = (probe.get_now_top(), probe.get_now_bottom());
+                    let (view_top, view_bottom) = (probe.get_view_top(), probe.get_view_bottom());
                     assert!(
                         top >= view_top - 0.5 && end <= view_bottom + 0.5,
                         "the control at {spot:?} is at {top}..{end}, outside the list's {view_top}..{view_bottom}"
                     );
                     // It moved only as far as it had to: the control now
                     // touches the edge it came in by.
-                    if reveal.get_scrolled() != before {
+                    if probe.get_scrolled() != before {
                         assert!(
                             (top - view_top).abs() < 0.5 || (end - view_bottom).abs() < 0.5,
                             "the list moved past the control at {spot:?}: it is at {top}..{end} in {view_top}..{view_bottom}"
@@ -872,7 +872,7 @@ pub mod tests {
                 }
             } else {
                 assert_eq!(
-                    reveal.get_scrolled(),
+                    probe.get_scrolled(),
                     before,
                     "the bar control at {spot:?} moved the list"
                 );
@@ -1112,7 +1112,7 @@ pub mod tests {
         set_live_rows(&headed.ui, &model);
         draw(&headed, 1.0).unwrap();
         let focus = headed.ui.global::<RowFocus>();
-        let reveal = headed.ui.global::<crate::ui::FocusProbe>();
+        let probe = headed.ui.global::<crate::ui::FocusProbe>();
         let gone = all[all.len() - 1].id.clone();
         focus.invoke_to_id(gone.as_str().into(), 0);
         draw(&headed, 1.0).unwrap();
@@ -1133,11 +1133,11 @@ pub mod tests {
         assert!(!focus.get_pending());
         draw(&headed, 1.0).unwrap();
         // The row comes back: it does not take the focus.
-        let serial = reveal.get_focused_serial();
+        let serial = probe.get_focused_serial();
         list::sync(&model, rows_of(&all), |r| r.id.clone());
         draw(&headed, 1.0).unwrap();
         assert_eq!(
-            reveal.get_focused_serial(),
+            probe.get_focused_serial(),
             serial,
             "no control took the focus when the row came back"
         );
@@ -1155,10 +1155,10 @@ pub mod tests {
         advance(std::time::Duration::from_millis(100));
         draw(&headed, 1.0).unwrap();
         assert!(!focus.get_pending(), "the request expired");
-        let serial = reveal.get_focused_serial();
+        let serial = probe.get_focused_serial();
         list::sync(&model, rows_of(&all), |r| r.id.clone());
         draw(&headed, 1.0).unwrap();
-        assert_eq!(reveal.get_focused_serial(), serial, "nothing jumps later");
+        assert_eq!(probe.get_focused_serial(), serial, "nothing jumps later");
         headed.ui.hide().unwrap();
     }
 

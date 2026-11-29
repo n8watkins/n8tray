@@ -508,8 +508,14 @@ mod tests {
         let mut found = Vec::new();
         for path in files {
             let text = std::fs::read_to_string(&path).unwrap();
-            // A Rust file's tests may name it.
-            let code = text.split("#[cfg(test)]").next().unwrap();
+            // A Rust file's tests may name it: everything before its
+            // `mod tests`, test-only helpers above it included (a
+            // `#[cfg(test)]` item can sit amid the window's code).
+            let code = ["\nmod tests {", "\npub mod tests {"]
+                .iter()
+                .filter_map(|m| text.find(m))
+                .min()
+                .map_or(text.as_str(), |end| &text[..end]);
             for (n, line) in code.lines().enumerate() {
                 let line = line.trim();
                 let comment = line.starts_with("//");

@@ -568,7 +568,7 @@ mod tests {
         let mut w = view_window(View::Hub, shot, Look::Light, Font::Test).unwrap();
         w.draw().unwrap();
         let height = w.window.size().height as f32;
-        let reveal = w.ui.focus_probe();
+        let probe = w.ui.focus_probe();
         let tab = |w: &super::super::gallery::ViewWindow| {
             let text: SharedString = Key::Tab.into();
             w.window
@@ -580,7 +580,7 @@ mod tests {
         let mut in_foot = 0;
         for _ in 0..40 {
             tab(&w);
-            if reveal.get_focused_in_bar() && reveal.get_focused_top() > height - 40.0 {
+            if probe.get_focused_in_bar() && probe.get_focused_top() > height - 40.0 {
                 in_foot += 1;
                 if in_foot == 2 {
                     break;
@@ -588,21 +588,21 @@ mod tests {
             }
         }
         assert_eq!(in_foot, 2, "Tab reached History");
-        let history_x = reveal.get_focused_x();
+        let history_x = probe.get_focused_x();
         // A new snapshot arrives while History has the focus.
         let snapshot = w.snapshot.clone();
         w.router.fill(&w.ui, &snapshot);
         w.draw().unwrap();
-        let serial = reveal.get_focused_serial();
+        let serial = probe.get_focused_serial();
         tab(&w);
         // A Tab that lands on the view's top reports nothing (the serial
         // stays): the focus had gone back to the top with the old links.
-        assert_ne!(reveal.get_focused_serial(), serial, "Tab reached a control");
+        assert_ne!(probe.get_focused_serial(), serial, "Tab reached a control");
         assert!(
-            reveal.get_focused_top() > height - 40.0 && reveal.get_focused_x() > history_x,
+            probe.get_focused_top() > height - 40.0 && probe.get_focused_x() > history_x,
             "Tab after a refresh goes on from History to Log, not from the top: at {}, {}",
-            reveal.get_focused_x(),
-            reveal.get_focused_top()
+            probe.get_focused_x(),
+            probe.get_focused_top()
         );
         w.ui.hide().unwrap();
     }
