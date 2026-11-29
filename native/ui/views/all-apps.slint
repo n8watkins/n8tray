@@ -1,10 +1,10 @@
 // All apps (no counterpart in today's window; approved 2026-11-25, D32):
 // every app the hub keeps, in two groups, "In the main view" and "Not in the
-// main view". Each row is the hub's `AppRow` with its Start or Stop, and a
-// Pin or Unpin button after it (the kit's row has room for one button, so
-// this view's own row component adds the second). A row opens the app's
-// panel. Words come from Rust (`view::all_apps`).
-import { Theme, TitleBar, ScrollArea, AppRow, GroupHeading, SmallButton, WrapLabel } from "../widgets.slint";
+// main view". Each row is the hub's `AppRow` with its Start or Stop, and its
+// Pin or Unpin as the row's extra button (the row's third part, so the arrow
+// keys, the hover and a refocus after a reorder include it). A row opens the
+// app's panel. Words come from Rust (`view::all_apps`).
+import { Theme, TitleBar, ScrollArea, AppRow, GroupHeading, WrapLabel } from "../widgets.slint";
 import { Nav, View } from "../nav.slint";
 import { AllAppsModel } from "all-apps-model.slint";
 
@@ -44,47 +44,38 @@ export component AllAppsView inherits VerticalLayout {
                 if item.heading != "": GroupHeading {
                     text: item.heading;
                 }
-                HorizontalLayout {
-                    spacing: 2px;
-                    AppRow {
-                        horizontal-stretch: 1;
-                        app-id: item.row.id;
-                        index: i;
-                        total: AllAppsModel.items.length;
-                        name: item.row.name;
-                        line: item.row.line;
-                        tone: item.row.tone;
-                        memory: item.row.memory;
-                        sub: item.row.sub;
-                        spark-line: item.row.spark-line;
-                        spark-fill: item.row.spark-fill;
-                        level: item.row.level;
-                        icon: item.row.icon;
-                        tooltip: item.row.tooltip;
-                        label: item.row.label;
-                        action: item.row.action;
-                        action-label: item.row.action-label;
-                        action-tooltip: item.row.action-tooltip;
-                        action-enabled: item.row.action-enabled;
-                        armed: item.row.armed;
-                        clicked => {
-                            Nav.go(View.panel, item.row.id);
-                        }
-                        action-clicked => {
-                            AllAppsModel.act(item.row.id, item.row.action-id);
-                        }
+                AppRow {
+                    app-id: item.row.id;
+                    index: i;
+                    total: AllAppsModel.items.length;
+                    name: item.row.name;
+                    line: item.row.line;
+                    tone: item.row.tone;
+                    memory: item.row.memory;
+                    sub: item.row.sub;
+                    spark-line: item.row.spark-line;
+                    spark-fill: item.row.spark-fill;
+                    level: item.row.level;
+                    icon: item.row.icon;
+                    tooltip: item.row.tooltip;
+                    label: item.row.label;
+                    action: item.row.action;
+                    action-label: item.row.action-label;
+                    action-tooltip: item.row.action-tooltip;
+                    action-enabled: item.row.action-enabled;
+                    armed: item.row.armed;
+                    extra: item.pin-text;
+                    extra-label: item.pin-label;
+                    extra-tooltip: item.pin-tooltip;
+                    extra-widest: AllAppsModel.pin-widest;
+                    clicked => {
+                        Nav.go(View.panel, item.row.id);
                     }
-                    VerticalLayout {
-                        alignment: center;
-                        padding-right: 4px;
-                        SmallButton {
-                            text: item.pin-text;
-                            label: item.pin-label;
-                            tooltip: item.pin-tooltip;
-                            clicked => {
-                                AllAppsModel.pin(item.row.id, !item.pinned);
-                            }
-                        }
+                    action-clicked => {
+                        AllAppsModel.act(item.row.id, item.row.action-id);
+                    }
+                    extra-clicked => {
+                        AllAppsModel.pin(item.row.id, !item.pinned);
                     }
                 }
             }

@@ -24,6 +24,8 @@ use crate::ui::AllAppsItem;
 /// The view's golden images (`router::Shot`): add a state here.
 #[cfg(debug_assertions)]
 pub const SHOTS: &[super::router::Shot] = &[
+    // Both groups; Lead Scraper is over its warning outside the pins, so it
+    // is pulled into the first group, with Pin.
     super::router::Shot::of("pinned", "pinned"),
     super::router::Shot {
         compact: true,
@@ -31,9 +33,9 @@ pub const SHOTS: &[super::router::Shot] = &[
     },
     // Every app in the main view: one group.
     super::router::Shot::of("healthy", "healthy"),
-    // An app in trouble outside the pins (in the first group, with Pin).
+    // Pinned apps in trouble: a restart, a failed start on two lines, Start.
     super::router::Shot::of("trouble", "trouble"),
-    // The same, with a Stop pressed once: its button says Confirm.
+    // `pinned` with VoiceDock's Stop pressed once: its button says Confirm.
     super::router::Shot {
         stage: Some(stage_armed),
         ..super::router::Shot::of("armed", "pinned")
@@ -56,18 +58,21 @@ fn stage_armed(stage: &mut super::router::Stage) {
 /// Shown while no app is in the hub at all.
 const EMPTY: &str = "No apps yet. An app appears here once it installs its manifest.";
 
+const PIN: &str = "Pin";
+const UNPIN: &str = "Unpin";
+
 /// What the Pin or Unpin button of `app` says, shows and reads.
 fn pin_words(app: &AppView) -> (&'static str, String, String) {
     if app.pinned {
         (
-            "Unpin",
-            format!("Unpin {}", app.name),
+            UNPIN,
+            format!("{UNPIN} {}", app.name),
             "Leave the main view. The app keeps running.".into(),
         )
     } else {
         (
-            "Pin",
-            format!("Pin {}", app.name),
+            PIN,
+            format!("{PIN} {}", app.name),
             "Show it in the main view".into(),
         )
     }
@@ -116,11 +121,13 @@ fn pin_intent(app: &str, on: bool) -> Option<Intent> {
 }
 
 pub fn fill(ui: &dyn Models, ctx: &mut Ctx) {
-    let s = ctx.snapshot;
     let model = ui.all_apps();
     let items = items(ctx);
-    let none = items.is_empty() && s.problems.is_empty();
-    model.set_empty(if none { EMPTY } else { "" }.into());
+    // A manifest that could not be read shows in the hub only: here the
+    // list would be blank without this line.
+    model.set_empty(if items.is_empty() { EMPTY } else { "" }.into());
+    // Every row's button is as wide as the longer word.
+    model.set_pin_widest(UNPIN.into());
 
     let current = model.get_items();
     let Some(stable) = current.as_any().downcast_ref::<VecModel<AllAppsItem>>() else {
@@ -262,6 +269,110 @@ mod tests {
                 .unwrap_or_default();
             assert_eq!(item.row.action_id, expected, "{}", app.id);
         }
+        w.ui.hide().unwrap();
+    }
+
+    /// Pin pressed from the keyboard moves its row into the first group: the
+    /// focus stays on that app's button, and Tab goes on from there, not
+    /// from the top of the view.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn pinning_keeps_the_focus_on_the_apps_button() {
+        use super::super::gallery::{Font, Look, view_window};
+        use crate::ui::View;
+        use slint::SharedString;
+        use slint::platform::{Key, WindowEvent};
+        let shot = SHOTS.iter().find(|s| s.state == "pinned").unwrap();
+        let mut w = view_window(View::AllApps, shot, Look::Light, Font::Test).unwrap();
+        w.draw().unwrap();
+        crate::window::arrived(&w.ui);
+        let probe = w.ui.focus_probe();
+        let tab = |w: &super::super::gallery::ViewWindow| {
+            let text: SharedString = Key::Tab.into();
+            w.window
+                .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+            w.window.dispatch_event(WindowEvent::KeyReleased { text });
+            w.draw().unwrap();
+        };
+        // N8 Hotkeys is the first of "Not in the main view": its Pin is the
+        // third in-list stop at the right edge (after Lead Scraper's Pin and
+        // VoiceDock's Unpin).
+        let hotkeys = w.snapshot.apps.iter().position(|a| a.id == "n8hotkeys");
+        let hotkeys = hotkeys.unwrap();
+        let mut at_right = 0;
+        for _ in 0..40 {
+            tab(&w);
+            if !probe.get_focused_in_bar() && probe.get_focused_x() > 300.0 {
+                at_right += 1;
+                if at_right == 3 {
+                    break;
+                }
+            }
+        }
+        assert_eq!(at_right, 3, "Tab reached N8 Hotkeys' Pin");
+        let pin_x = probe.get_focused_x();
+        let pin_top = probe.get_focused_top();
+        // The shell pins it: it moves into the first group, above VoiceDock.
+        let mut snapshot = w.snapshot.clone();
+        snapshot.apps[hotkeys].pinned = true;
+        snapshot.apps[hotkeys].in_main_view = true;
+        w.router.fill(&w.ui, &snapshot);
+        w.draw().unwrap();
+        let items: Vec<AllAppsItem> = w.ui.all_apps().get_items().iter().collect();
+        assert_eq!(items[1].row.id, "n8hotkeys", "it moved up");
+        assert_eq!(items[1].pin_text, "Unpin");
+        // Tab goes on from its button to VoiceDock's row, the next stop.
+        let serial = probe.get_focused_serial();
+        tab(&w);
+        assert_ne!(probe.get_focused_serial(), serial, "Tab reached a control");
+        assert!(
+            !probe.get_focused_in_bar()
+                && probe.get_focused_x() < pin_x
+                && probe.get_focused_top() > pin_top - 60.0
+                && probe.get_focused_top() < pin_top + 60.0,
+            "Tab after the pin goes on from N8 Hotkeys' button to the next row, not from the top: at {}, {}",
+            probe.get_focused_x(),
+            probe.get_focused_top()
+        );
+        w.ui.hide().unwrap();
+    }
+
+    /// The arrow keys reach Pin and Unpin as the row's third part: Right from
+    /// the action, Left back to it, Up and Down to the same button of the
+    /// next row.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn the_arrow_keys_reach_pin_and_unpin() {
+        use slint::SharedString;
+        use slint::platform::{Key, WindowEvent};
+        let (w, items) = filled("pinned");
+        w.draw().unwrap();
+        let focus = w.ui.row_focus();
+        let press = |k: Key| {
+            let text: SharedString = k.into();
+            w.window
+                .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+            w.window.dispatch_event(WindowEvent::KeyReleased { text });
+            w.draw().unwrap();
+        };
+        let at = || (focus.get_focused_id().to_string(), focus.get_focused_part());
+        let first = items[0].row.id.to_string();
+        let second = items[1].row.id.to_string();
+        focus.invoke_to_id(first.as_str().into(), 1);
+        w.draw().unwrap();
+        assert_eq!(at(), (first.clone(), 1));
+        press(Key::RightArrow);
+        assert_eq!(at(), (first.clone(), 2), "Right from the action: Pin");
+        press(Key::DownArrow);
+        assert_eq!(at(), (second.clone(), 2), "Down: the next row's button");
+        press(Key::LeftArrow);
+        assert_eq!(at(), (second.clone(), 1), "Left: its action");
+        press(Key::LeftArrow);
+        press(Key::RightArrow);
+        press(Key::RightArrow);
+        assert_eq!(at(), (second, 2), "Right, Right from the row: its button");
+        press(Key::Home);
+        assert_eq!(at(), (first, 2), "Home: the first row's button");
         w.ui.hide().unwrap();
     }
 

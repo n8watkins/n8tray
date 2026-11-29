@@ -27,6 +27,9 @@ export global AllAppsModel {
     in-out property <[AllAppsItem]> items;
     // Shown while no app is in the hub at all.
     in-out property <string> empty;
+    // The longer of Pin and Unpin: every row's button is as wide, so the
+    // figures line up.
+    in-out property <string> pin-widest;
     // A row's button: the app and the action it shows, by their ids.
     callback act(id: string, action: string);
     // A row's Pin or Unpin: the app, and whether it should be pinned.

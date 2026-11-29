@@ -3,7 +3,7 @@
 // note, and the quiet line that leads to the apps outside the main view.
 import { Theme, Level, Tone } from "../theme.slint";
 import { Glyph, GlyphName, Label, Pressable, WrapLabel } from "base.slint";
-import { IconButton } from "buttons.slint";
+import { IconButton, SmallButton } from "buttons.slint";
 import { AppIcon } from "status.slint";
 import { Spark } from "charts.slint";
 
@@ -318,6 +318,13 @@ export component AppRow {
     in property <bool> armed;
     // Keep the action's room when there is no action, so figures line up.
     in property <bool> reserve-action: true;
+    // A text button after the action, the row's third part (All apps' Pin
+    // or Unpin); "" for none. `extra-widest` is the longest text it shows in
+    // any row, so every row's is as wide and the figures line up.
+    in property <string> extra;
+    in property <string> extra-label: root.extra;
+    in property <string> extra-tooltip;
+    in property <string> extra-widest;
     in property <bool> compact: Theme.compact;
     in property <bool> demo-hover;
     in property <bool> demo-focus;
@@ -325,8 +332,10 @@ export component AppRow {
     out property <bool> hovered: row-ta.has-hover || main.hovered || root.demo-hover;
     property <bool> has-action: root.action != RowAction.none;
     property <bool> can-act: root.has-action && root.action-enabled;
+    property <bool> has-extra: root.extra != "";
     callback clicked();
     callback action-clicked();
+    callback extra-clicked();
 
     forward-focus: main;
     accessible-role: none;
@@ -350,8 +359,13 @@ export component AppRow {
         }
         let mine = RowFocus.id != "" ? RowFocus.id == root.app-id : RowFocus.index == root.index;
         if mine {
+            // The extra button takes its own requests (it is made with the
+            // row, and may be made after it).
+            if RowFocus.part == 2 && root.has-extra {
+                return;
+            }
             RowFocus.pending = false;
-            if RowFocus.part == 1 && root.can-act {
+            if RowFocus.part >= 1 && root.can-act {
                 act.focus-me();
             } else {
                 main.focus-me();
@@ -408,6 +422,10 @@ export component AppRow {
                     act.focus-me();
                     return accept;
                 }
+                if event.text == Key.RightArrow && root.has-extra {
+                    root.to-extra();
+                    return accept;
+                }
                 RowFocus.key(event, root.index, root.total, 0) ? EventResult.accept : EventResult.reject
             }
             focus-changed(has) => {
@@ -447,6 +465,10 @@ export component AppRow {
                             main.focus-me();
                             return accept;
                         }
+                        if event.text == Key.RightArrow && root.has-extra {
+                            root.to-extra();
+                            return accept;
+                        }
                         RowFocus.key(event, root.index, root.total, 1) ? EventResult.accept : EventResult.reject
                     }
                     focus-changed(has) => {
@@ -454,6 +476,66 @@ export component AppRow {
                     }
                 }
             }
+        }
+
+        // The extra button, 8 px after the action's room (its 4 px margin
+        // and the row's gap), with the same 4 px from the row's edge. It
+        // takes focus requests for part 2 itself: it is made after the row
+        // when the row is (a reorder made the row anew).
+        if root.has-extra: HorizontalLayout {
+            padding-right: 4px;
+            property <int> wanted: RowFocus.serial;
+            changed wanted => {
+                self.take-focus();
+            }
+            init => {
+                self.take-focus();
+            }
+            function take-focus() {
+                if !RowFocus.pending || RowFocus.part != 2 || (root.app-id == "" && root.index < 0) {
+                    return;
+                }
+                if RowFocus.id != "" ? RowFocus.id == root.app-id : RowFocus.index == root.index {
+                    RowFocus.pending = false;
+                    extra-button.focus-me();
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                extra-button := SmallButton {
+                    text: root.extra;
+                    label: root.extra-label;
+                    tooltip: root.extra-tooltip;
+                    widest: root.extra-widest;
+                    clicked => {
+                        root.extra-clicked();
+                    }
+                    navigate(event) => {
+                        if event.text == Key.LeftArrow {
+                            if root.can-act {
+                                act.focus-me();
+                            } else {
+                                main.focus-me();
+                            }
+                            return accept;
+                        }
+                        RowFocus.key(event, root.index, root.total, 2) ? EventResult.accept : EventResult.reject
+                    }
+                    focus-changed(has) => {
+                        root.focus-changed(has, 2);
+                    }
+                }
+            }
+        }
+    }
+
+    // Right from the row or its action: the extra button, by a request it
+    // takes itself (`root` cannot reach into the `if` that makes it).
+    function to-extra() {
+        if root.app-id != "" {
+            RowFocus.to-id(root.app-id, 2);
+        } else {
+            RowFocus.to-index(root.index, 2);
         }
     }
 }
