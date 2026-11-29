@@ -110,7 +110,7 @@ Their app icons are relative to the spec's examples (`icons/voicedock.svg`, as t
 
 ### Hub (copies `Hub.tsx`, the `HubHead` and `HubFoot` parts and `components/UpdateBanner.tsx`)
 
-- Title bar: logo, "N8 Tray", the level pill (`format::level_words(level)`), the summary (`format::title_summary(pinnedRunning, pinnedTotal, memory.n8Mb)`, "3/4 · 1.9 GB", the owner's short form of 2026-11-27, read in full by a screen reader from `format::title_summary_label`), Settings, Close.
+- Title bar: logo, "N8 Tray", the level pill (`format::level_words(level)`), the summary (`format::title_summary(memory.n8Mb)`, "1.9 GB" only, the owner's choice of 2026-11-29; hovering it shows `format::title_summary_label`, "3 of 4 running · N8 1.9 GB in all", which a screen reader reads too), Settings, Close.
   The hub's bar is tighter than a crumb's (6 px between its parts, 8 px from the logo to the title) and the summary takes the room before the buttons, so it fits on one line beside "Needs attention"; `hub::tests::the_summary_fits_beside_the_pill_on_one_line` checks every shot (`TitleProbe.summary-cut`), with Segoe UI too on Windows.
 - Under it, when something is wrong, the amber line with the reason only (`AlertLine`, `reason`); the summary stays in the title bar.
 - The watching note (`legacyTray`) with its own "Learn more" link, the update banner (`format::update_line(update)`), then the apps.
@@ -187,7 +187,7 @@ The tray menu and the logs (`tray.rs`, `shell.rs`, `main.rs`) are outside the wi
 
 ## Widgets
 
-- `TitleBar`: the hub's (logo, "N8 Tray", level pill, summary from `view::format::title_summary`, Settings, Close) and the crumbs' (`back`, an optional small app icon, the title elided, a pill, `actions` as `BarAction`s from `view::action`).
+- `TitleBar`: the hub's (logo, "N8 Tray", level pill, summary from `view::format::title_summary` (the memory), Settings, Close) and the crumbs' (`back`, an optional small app icon, the title elided, a pill, `actions` as `BarAction`s from `view::action`).
 - `BottomBar`: the sign-in box (`switch-*`) and `links` as `BarLink`s.
 - `AlertLine`: the one amber line under the title bar when something is wrong; only what is wrong.
 - `RowList` (a stable `[RowData]` model, rows built by `view::rows::row_data`), `AppRow`, `ProblemRow` (a manifest that could not be read; one line in Compact), `MoreLine`.

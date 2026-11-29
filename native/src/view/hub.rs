@@ -243,9 +243,7 @@ pub fn fill(ui: &dyn Models, ctx: &mut Ctx) {
     let model = ui.hub();
     model.set_level(rows::level(s.level));
     model.set_level_text(format::level_words(s.level).into());
-    model.set_summary(
-        format::title_summary(s.pinned_running, s.pinned_total, s.memory.n8_mb).into(),
-    );
+    model.set_summary(format::title_summary(s.memory.n8_mb).into());
     model.set_summary_label(format::title_summary_label(s).into());
     // The reason only: the summary stays in the title bar.
     model.set_alert(s.reason.as_deref().unwrap_or_default().into());

@@ -478,6 +478,9 @@ This entry records what was decided while fixing them; `native/ui/README.md` has
   Today's WebView scrolls a focused control into view at once; the native window scrolls smoothly, as Windows' own lists do, and at once when animations are off.
   The headless platform of the tests has a clock that moves only when a test advances it (`gallery::advance`), so a smooth scroll or a timer ends exactly when the test says, on any machine.
 - **The hub's summary is "3/4 · 1.9 GB"** (the owner, 2026-11-27), read in full by a screen reader ("3 of 4 running · N8 1.9 GB in all"), with "0 pinned · 1.9 GB" when nothing is pinned.
+  Replaced on 2026-11-29 (the owner's choice, as "3/4" was confusing): the summary is the memory only ("1.9 GB", also with nothing pinned), and hovering it shows the full words ("3 of 4 running · N8 1.9 GB in all"), the text a screen reader already gets.
+- **All apps rows have no sparkline** (the owner, 2026-11-29): each row also carries Start or Stop and Pin, and the chart cut the status line short ("Over its 1 GB war…").
+  The hub keeps its sparklines.
   The hub's bar is 6 px between its parts and 8 px from the logo to the title, and the summary takes the room before the buttons instead of a spacer with a gap on either side; crumb bars keep today's 10 px and their spacer.
 - **Fixture icons** are made absolute by `gallery::fixture`, as the host gives the real window absolute paths, so no view rewrites them.
 - **Table cells**: `<small>` follows the name while both fit on one line and goes under it when not (the owner's choice over today's word-by-word flow); the first column's least width is the longer of the two longest words, capped by the room the other columns leave in a section, so a table never runs past its card.
