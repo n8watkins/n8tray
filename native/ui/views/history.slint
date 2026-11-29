@@ -24,28 +24,36 @@ export component HistoryView inherits VerticalLayout {
         // the sections 6 px apart with 10 px at the sides, a section's
         // 6 px margin and the flyout's 6 px below the last one.
         VerticalLayout {
-            ActionsRow {
-                // `style="padding-top: 2px"`.
-                padding-top: 2px;
-                SmallButton {
-                    text: "24 hours";
-                    checkable: true;
-                    checked: !HistoryModel.week;
-                    clicked => {
-                        if (HistoryModel.week) {
-                            HistoryModel.week = false;
-                            HistoryModel.range-chosen(HistoryModel.app-id, false);
+            // `role="group" aria-label="Range"` around the two toggles.
+            Rectangle {
+                accessible-role: groupbox;
+                accessible-label: "Range";
+                min-height: range-row.preferred-height;
+                range-row := ActionsRow {
+                    // `style="padding-top: 2px"`.
+                    padding-top: 2px;
+                    // Each a toggle (`aria-pressed`): `checkable` and
+                    // `checked` reach the screen reader.
+                    SmallButton {
+                        text: "24 hours";
+                        checkable: true;
+                        checked: !HistoryModel.week;
+                        clicked => {
+                            if (HistoryModel.week) {
+                                HistoryModel.week = false;
+                                HistoryModel.range-chosen(HistoryModel.app-id, false);
+                            }
                         }
                     }
-                }
-                SmallButton {
-                    text: "7 days";
-                    checkable: true;
-                    checked: HistoryModel.week;
-                    clicked => {
-                        if (!HistoryModel.week) {
-                            HistoryModel.week = true;
-                            HistoryModel.range-chosen(HistoryModel.app-id, true);
+                    SmallButton {
+                        text: "7 days";
+                        checkable: true;
+                        checked: HistoryModel.week;
+                        clicked => {
+                            if (!HistoryModel.week) {
+                                HistoryModel.week = true;
+                                HistoryModel.range-chosen(HistoryModel.app-id, true);
+                            }
                         }
                     }
                 }

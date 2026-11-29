@@ -203,6 +203,12 @@ fn apply(ui: &dyn Models, reply: HistoryReply) {
             .iter()
             .find(|(id, _)| *id == section.id.as_str())
             .map(|(_, h)| h);
+        // An app that joined after this read began is not in it: it keeps
+        // reading until the read its arrival asked for. A reply with no items
+        // (nothing to read) answers every section.
+        if read.is_none() && !reply.items.is_empty() {
+            continue;
+        }
         let next = answered(&section, read, reply.range);
         if next != section {
             model.set_row_data(i, next);
@@ -287,7 +293,7 @@ mod fake {
 
     #[derive(Default)]
     struct Host {
-        /// `Some` once a stage or a test installed the stand-in.
+        /// True once a stage or a test installed the stand-in.
         on: bool,
         answer: Option<Answer>,
         week: bool,
@@ -302,7 +308,14 @@ mod fake {
 
     /// Installs the stand-in for this thread: `answer` for every read (none:
     /// it never replies), starting on 7 days when `week`.
+    ///
+    /// Only on the pictures' headless platform: Slint's platform is set once
+    /// per thread, so a thread that draws a real window can never take it
+    /// (and a thread that took it never draws a real window).
     pub fn install(answer: Option<Answer>, week: bool) {
+        if let Err(e) = crate::view::gallery::headless() {
+            panic!("the history's stand-in is for the headless pictures only: {e}");
+        }
         HOST.with(|h| {
             *h.borrow_mut() = Host {
                 on: true,
@@ -645,6 +658,44 @@ mod tests {
             assert!(s.week);
             assert!(s.chart_label.contains("over the last 7 days"));
         }
+        refill(&mut w);
+    }
+
+    #[test]
+    fn an_app_missing_from_a_reply_keeps_reading_and_an_empty_reply_says_nothing() {
+        let mut w = open("reading");
+        let ids: Vec<String> = sections_of(&w).iter().map(|s| s.id.to_string()).collect();
+        // A read that began before the first app joined: it names the rest.
+        let items = ids
+            .iter()
+            .skip(1)
+            .map(|id| (id.clone(), fake::preview_answer(id, Range::Day)))
+            .collect();
+        apply(
+            &w.ui,
+            HistoryReply {
+                of: HistoryOf::All,
+                range: Range::Day,
+                items,
+            },
+        );
+        let s = sections_of(&w);
+        assert_eq!(s[0].state, HistoryState::Reading, "{}", s[0].name);
+        assert!(s[1..].iter().all(|s| s.state == HistoryState::Chart));
+        // Nothing to read at all: every section says so.
+        apply(
+            &w.ui,
+            HistoryReply {
+                of: HistoryOf::All,
+                range: Range::Day,
+                items: Vec::new(),
+            },
+        );
+        assert!(
+            sections_of(&w)
+                .iter()
+                .all(|s| s.state == HistoryState::Nothing)
+        );
         refill(&mut w);
     }
 
