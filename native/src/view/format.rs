@@ -444,26 +444,43 @@ thread_local! {
     static PICTURE_CLOCK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Times on this thread show in UTC on a 24-hour clock from now on, the
-/// same on every PC and runner whatever its time zone and clock setting:
-/// the golden pictures' thread (`gallery::view_window`) calls it.
+/// Times on this thread show on the picture clock from now on, the same on
+/// every PC and runner whatever its time zone and clock setting: the golden
+/// pictures' thread (`gallery::view_window`) calls it.
 #[cfg(debug_assertions)]
 pub fn fix_clock_for_pictures() {
     PICTURE_CLOCK.with(|fixed| fixed.set(true));
 }
 
-fn picture_clock() -> bool {
-    #[cfg(debug_assertions)]
-    {
-        PICTURE_CLOCK.with(std::cell::Cell::get)
-    }
-    #[cfg(not(debug_assertions))]
-    {
-        false
-    }
+/// The picture clock: the owner's, so a picture shows what his window
+/// shows and lines up with today's window rendered on his PC. Pacific
+/// Standard Time (UTC-8, the fixtures' November) on an American 12-hour
+/// clock, "08:01 AM". A fixed offset, not a time zone rule, so it needs no
+/// time zone data and never moves.
+#[cfg(debug_assertions)]
+const PICTURE_OFFSET_HOURS: i32 = -8;
+
+#[cfg(debug_assertions)]
+fn picture_time(at: chrono::DateTime<chrono::FixedOffset>) -> String {
+    use chrono::Timelike;
+    let zone = chrono::FixedOffset::east_opt(PICTURE_OFFSET_HOURS * 3600).expect("a valid offset");
+    let at = at.with_timezone(&zone);
+    let clock = n8tray_platform::locale::Clock {
+        twelve_hour: true,
+        am: "AM".into(),
+        pm: "PM".into(),
+        marker_first: false,
+    };
+    clock_time(at.hour(), at.minute(), &clock)
 }
 
-/// A start time as the local hour and minute ("14:05"), or "-".
+#[cfg(debug_assertions)]
+fn picture_clock() -> bool {
+    PICTURE_CLOCK.with(std::cell::Cell::get)
+}
+
+/// A start time as the hour and minute in the PC's time zone, on the
+/// user's clock ("14:05", or "02:05 PM" on a 12-hour clock), or "-".
 pub fn since(started_at: Option<&str>) -> String {
     let Some(text) = started_at else {
         return "-".into();
@@ -471,13 +488,9 @@ pub fn since(started_at: Option<&str>) -> String {
     match chrono::DateTime::parse_from_rfc3339(text) {
         Ok(at) => {
             use chrono::Timelike;
+            #[cfg(debug_assertions)]
             if picture_clock() {
-                let utc = at.with_timezone(&chrono::Utc);
-                return clock_time(
-                    utc.hour(),
-                    utc.minute(),
-                    &n8tray_platform::locale::Clock::twenty_four(),
-                );
+                return picture_time(at);
             }
             let local = at.with_timezone(&chrono::Local);
             clock_time(
@@ -1060,11 +1073,30 @@ mod tests {
         // A thread of its own: the clock of golden pictures stays on it.
         std::thread::spawn(|| {
             fix_clock_for_pictures();
-            assert_eq!(since(Some("2026-11-25T10:05:00+02:00")), "08:05");
-            assert_eq!(since(Some("2026-11-25T23:59:00Z")), "23:59");
+            // The fixtures' start, as today's window shows it on the
+            // owner's PC.
+            assert_eq!(since(Some("2026-11-09T16:01:40.000Z")), "08:01 AM");
+            assert_eq!(since(Some("2026-11-25T10:05:00+02:00")), "12:05 AM");
+            assert_eq!(since(Some("2026-11-25T23:59:00Z")), "03:59 PM");
+            assert_eq!(since(Some("2026-11-25T20:00:00Z")), "12:00 PM");
         })
         .join()
         .unwrap();
+        // Outside the pictures, the window's clock: the PC's time zone and
+        // the user's 12- or 24-hour setting, never the picture clock.
+        {
+            use chrono::Timelike;
+            let at = chrono::DateTime::parse_from_rfc3339("2026-11-09T16:01:40.000Z").unwrap();
+            let local = at.with_timezone(&chrono::Local);
+            assert_eq!(
+                since(Some("2026-11-09T16:01:40.000Z")),
+                clock_time(
+                    local.hour(),
+                    local.minute(),
+                    &n8tray_platform::locale::clock()
+                )
+            );
+        }
         assert_eq!(duration(1), "1 second");
         assert_eq!(duration(59), "59 seconds");
         assert_eq!(duration(60), "1 minute");

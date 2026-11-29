@@ -204,9 +204,10 @@ pub fn fixture(name: &str) -> Result<HostSnapshot, String> {
 
 /// The shell's window on the headless platform, showing `view` filled from
 /// `shot`'s fixture by the router (so by the view's own `fill`), with the
-/// shot's density, height limit and stage, in `look`. Times show in UTC on
-/// a 24-hour clock (`format::fix_clock_for_pictures`), so the picture is
-/// the same on every PC and runner.
+/// shot's density, height limit and stage, in `look`. Times show on the
+/// picture clock, Pacific Standard Time on a 12-hour clock
+/// (`format::fix_clock_for_pictures`), so the picture is the same on every
+/// PC and runner.
 pub struct ViewWindow {
     pub ui: FlyoutWindow,
     pub window: Rc<MinimalSoftwareWindow>,

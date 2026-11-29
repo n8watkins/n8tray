@@ -45,7 +45,7 @@ A view lane adds nothing to a shared file.
 - `SHOTS` in the same module lists the view's golden pictures (`router::Shot`: a state name, a fixture, an app id, Compact or not, the height limit, and an optional `stage`).
   Add a state by adding a line; the golden test renders each in the shell's window, in light, dark and High Contrast.
   A state no fixture has comes from `stage`, a function in your module that changes the shot's copy of the snapshot, adds recent warnings or arms an action (`router::Stage`) before the fill; the fixtures stay as they are.
-  Times in the pictures show in UTC on a 24-hour clock, so they match on every PC and runner.
+  Times in the pictures show as the owner's window shows them, Pacific Standard Time (a fixed UTC-8) on an American 12-hour clock ("08:01 AM"), so they match on every PC and runner and line up with today's window rendered there; the window itself uses the PC's time zone and the user's clock setting (`format::since`).
 - Its tests go in its module; helpers only one view needs go in its module too, not in `format.rs`.
 
 ### Your types reach Rust
@@ -198,7 +198,7 @@ The tray menu and the logs (`tray.rs`, `shell.rs`, `main.rs`) are outside the wi
 - `Banner` (`BannerKind` info, attention or problem; glyph, text, detail, progress, two buttons, a link that opens more text).
   With a `link`, pass the paragraph's `words` too (`format::words(text)`, set once, not on every fill): the words flow in 1.45 line boxes and the link follows the last one on its line, as today's inline "Learn more" (without `words` the paragraph wraps as usual and the link goes under it).
 - `Section` (a labelled region), `SectionHeading` (with `has-links` for links at the right, or `plain` with an app icon for the history), `GroupHeading`, `Divider`, `Switch`, `ToggleRow`.
-- `Say` with `SayLine`s, `ActionsRow`, `ComponentRow`, `OpenLinks`, `KeyValues` (values wrap), `WarningList`, `Table` (text cells wrap, number columns keep their width; row labels from `view::format::table_row_label`).
+- `Say` with `SayLine`s, `ActionsRow`, `ComponentRow`, `OpenLinks`, `KeyValues` (values wrap), `WarningList`, `Table` (text cells wrap, number columns keep their width; row labels from `view::format::table_row_label`; `end: false` leaves out the 6 px of `.table-end` after the last row, for a table today's view ends without it).
   A first cell's `small` follows the name on its line while both fit, as today's inline `<small>`, and goes under the name when not; the first column's least width is the longer of the two longest words, never more than the room the other columns leave in a section (`card-width`), so the table never runs past its card (a word wider than that breaks inside).
 - `Spark`, `Chart` and `ChartLegend`: path commands from `view::format::spark` and `chart`, words from `chart_words`.
 - `ScrollArea`: the one scrolling part of a view.
