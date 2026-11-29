@@ -138,6 +138,12 @@ component RowMain {
     in property <bool> compact;
     in property <bool> demo-hover;
     in property <bool> demo-focus;
+    // The sparkline's slot: at least the sparkline wide (`AppRow` makes it
+    // as wide as its extra button when that takes the slot), and hidden while
+    // the extra button is drawn there. `slot-x` is its left edge in the row.
+    in property <length> slot-width: 44px;
+    in property <bool> slot-hidden;
+    in-out property <length> slot-x;
     out property <bool> hovered: p.hovered;
     callback clicked();
     callback navigate(event: KeyEvent) -> EventResult;
@@ -226,9 +232,21 @@ component RowMain {
                 horizontal-stretch: 0;
                 if root.show-spark: VerticalLayout {
                     alignment: center;
-                    Spark {
-                        line: root.spark-line;
-                        fill: root.spark-fill;
+                    min-width: root.slot-width;
+                    HorizontalLayout {
+                        alignment: end;
+                        Spark {
+                            line: root.spark-line;
+                            fill: root.spark-fill;
+                            visible: !root.slot-hidden;
+                            // Tells the row where the slot is.
+                            init => {
+                                root.slot-x = self.absolute-position.x - root.absolute-position.x;
+                            }
+                            changed absolute-position => {
+                                root.slot-x = self.absolute-position.x - root.absolute-position.x;
+                            }
+                        }
                     }
                 }
                 // `.fig`: 12px, line-height 1.25, at least 50 px wide and
@@ -284,6 +302,68 @@ component RowMain {
     }
 }
 
+// An app row's extra button, the row's third part: in the row's layout after
+// the action, or (`overlay`) placed by the row over the sparkline's slot.
+// It takes focus requests for part 2 itself: it is made after the row when
+// the row is (a reorder made the row anew). `shown: false` draws nothing and
+// takes no mouse, but the button stays: the keyboard and a screen reader
+// reach it as ever.
+component ExtraPart inherits HorizontalLayout {
+    in property <string> app-id;
+    in property <int> index;
+    in property <int> total;
+    in property <string> text;
+    in property <string> label;
+    in property <string> tooltip;
+    in property <string> widest;
+    in property <bool> overlay;
+    in property <bool> shown: true;
+    callback clicked();
+    callback to-left();
+    callback focus-changed(has-focus: bool);
+
+    padding-right: root.overlay ? 0px : 4px;
+    property <int> wanted: RowFocus.serial;
+    changed wanted => {
+        root.take-focus();
+    }
+    init => {
+        root.take-focus();
+    }
+    function take-focus() {
+        if !RowFocus.pending || RowFocus.part != 2 || (root.app-id == "" && root.index < 0) {
+            return;
+        }
+        if RowFocus.id != "" ? RowFocus.id == root.app-id : RowFocus.index == root.index {
+            RowFocus.pending = false;
+            button.focus-me();
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+        button := SmallButton {
+            text: root.text;
+            label: root.label;
+            tooltip: root.tooltip;
+            widest: root.widest;
+            opacity: root.shown ? 1 : 0;
+            clicked => {
+                root.clicked();
+            }
+            navigate(event) => {
+                if event.text == Key.LeftArrow {
+                    root.to-left();
+                    return accept;
+                }
+                RowFocus.key(event, root.index, root.total, 2) ? EventResult.accept : EventResult.reject
+            }
+            focus-changed(has) => {
+                root.focus-changed(has);
+            }
+        }
+    }
+}
+
 // An app's row: icon with level dot, name, what it is doing (coloured by
 // tone, one line), its figures and sparkline, and its one action. Clicking
 // the row opens the app's panel; the action button runs the action. Give it
@@ -325,11 +405,23 @@ export component AppRow {
     in property <string> extra-label: root.extra;
     in property <string> extra-tooltip;
     in property <string> extra-widest;
+    // All apps: the extra button shows only while the row is hovered or has
+    // the focus (on the row or any of its parts), in the sparkline's slot, so
+    // nothing else in the row moves; the rest of the time the row looks like
+    // the hub's. It stays reachable by the keyboard and a screen reader. A
+    // Compact row has no sparkline, so there the button stays drawn.
+    in property <bool> extra-on-hover: false;
     in property <bool> compact: Theme.compact;
     in property <bool> demo-hover;
     in property <bool> demo-focus;
     in property <bool> demo-action-focus;
+    in property <bool> demo-extra-focus;
     out property <bool> hovered: row-ta.has-hover || main.hovered || root.demo-hover;
+    property <bool> hover-mode: root.extra-on-hover && !root.compact;
+    property <bool> shows-extra: root.hovered || root.demo-focus || root.demo-action-focus
+        || root.demo-extra-focus
+        || (root.app-id != "" && RowFocus.focused-id == root.app-id);
+    property <length> slot-width: root.hover-mode ? max(44px, slot-measure.preferred-width + 22px) : 44px;
     property <bool> has-action: root.action != RowAction.none;
     property <bool> can-act: root.has-action && root.action-enabled;
     property <bool> has-extra: root.extra != "";
@@ -406,7 +498,9 @@ export component AppRow {
             sub: root.sub;
             spark-line: root.spark-line;
             spark-fill: root.spark-fill;
-            show-spark: root.show-spark;
+            show-spark: root.show-spark || root.hover-mode;
+            slot-width: root.slot-width;
+            slot-hidden: root.hover-mode && root.shows-extra;
             level: root.level;
             icon: root.icon;
             show-dot: root.show-dot;
@@ -479,53 +573,67 @@ export component AppRow {
         }
 
         // The extra button, 8 px after the action's room (its 4 px margin
-        // and the row's gap), with the same 4 px from the row's edge. It
-        // takes focus requests for part 2 itself: it is made after the row
-        // when the row is (a reorder made the row anew).
-        if root.has-extra: HorizontalLayout {
-            padding-right: 4px;
-            property <int> wanted: RowFocus.serial;
-            changed wanted => {
-                self.take-focus();
+        // and the row's gap), with the same 4 px from the row's edge.
+        if root.has-extra && !root.hover-mode: ExtraPart {
+            app-id: root.app-id;
+            index: root.index;
+            total: root.total;
+            text: root.extra;
+            label: root.extra-label;
+            tooltip: root.extra-tooltip;
+            widest: root.extra-widest;
+            clicked => {
+                root.extra-clicked();
             }
-            init => {
-                self.take-focus();
+            to-left => {
+                root.to-action-or-main();
             }
-            function take-focus() {
-                if !RowFocus.pending || RowFocus.part != 2 || (root.app-id == "" && root.index < 0) {
-                    return;
-                }
-                if RowFocus.id != "" ? RowFocus.id == root.app-id : RowFocus.index == root.index {
-                    RowFocus.pending = false;
-                    extra-button.focus-me();
-                }
+            focus-changed(has) => {
+                root.focus-changed(has, 2);
             }
-            VerticalLayout {
-                alignment: center;
-                extra-button := SmallButton {
-                    text: root.extra;
-                    label: root.extra-label;
-                    tooltip: root.extra-tooltip;
-                    widest: root.extra-widest;
-                    clicked => {
-                        root.extra-clicked();
-                    }
-                    navigate(event) => {
-                        if event.text == Key.LeftArrow {
-                            if root.can-act {
-                                act.focus-me();
-                            } else {
-                                main.focus-me();
-                            }
-                            return accept;
-                        }
-                        RowFocus.key(event, root.index, root.total, 2) ? EventResult.accept : EventResult.reject
-                    }
-                    focus-changed(has) => {
-                        root.focus-changed(has, 2);
-                    }
-                }
-            }
+        }
+    }
+
+    // `extra-on-hover`: the extra button over the sparkline's slot, drawn
+    // while the row is hovered or has the focus.
+    if root.has-extra && root.hover-mode: ExtraPart {
+        // `slot-x` is the sparkline's, at the slot's right end.
+        x: main.x + main.slot-x + 44px - root.slot-width;
+        y: main.y;
+        width: main.slot-width;
+        height: main.height;
+        overlay: true;
+        shown: root.shows-extra;
+        app-id: root.app-id;
+        index: root.index;
+        total: root.total;
+        text: root.extra;
+        label: root.extra-label;
+        tooltip: root.extra-tooltip;
+        widest: root.extra-widest;
+        clicked => {
+            root.extra-clicked();
+        }
+        to-left => {
+            root.to-action-or-main();
+        }
+        focus-changed(has) => {
+            root.focus-changed(has, 2);
+        }
+    }
+
+    // Measures the extra button's width for the slot; never drawn.
+    slot-measure := Label {
+        visible: false;
+        text: root.extra-widest != "" ? root.extra-widest : root.extra;
+        font-size: Theme.text-small;
+    }
+
+    function to-action-or-main() {
+        if root.can-act {
+            act.focus-me();
+        } else {
+            main.focus-me();
         }
     }
 

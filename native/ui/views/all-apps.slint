@@ -53,10 +53,11 @@ export component AllAppsView inherits VerticalLayout {
                     tone: item.row.tone;
                     memory: item.row.memory;
                     sub: item.row.sub;
-                    // No sparkline here: the row also carries Start or Stop
-                    // and Pin, and the chart took the room its line needs
-                    // (the owner, 2026-11-29). The hub keeps it.
-                    show-spark: false;
+                    spark-line: item.row.spark-line;
+                    spark-fill: item.row.spark-fill;
+                    // Pin or Unpin takes the sparkline's slot while the row
+                    // is hovered or has the focus (the owner, 2026-11-29).
+                    extra-on-hover: true;
                     level: item.row.level;
                     icon: item.row.icon;
                     tooltip: item.row.tooltip;

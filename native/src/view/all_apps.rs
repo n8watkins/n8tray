@@ -294,22 +294,23 @@ mod tests {
             w.window.dispatch_event(WindowEvent::KeyReleased { text });
             w.draw().unwrap();
         };
-        // N8 Hotkeys is the first of "Not in the main view": its Pin is the
-        // third in-list stop at the right edge (after Lead Scraper's Pin and
-        // VoiceDock's Unpin).
+        // N8 Hotkeys is the first of "Not in the main view". In each row the
+        // button and Pin or Unpin (drawn over the sparkline's slot, right of
+        // the row's text) are the stops right of x = 150, so its Pin is the
+        // sixth (after two stops in each of the two rows above).
         let hotkeys = w.snapshot.apps.iter().position(|a| a.id == "n8hotkeys");
         let hotkeys = hotkeys.unwrap();
         let mut at_right = 0;
         for _ in 0..40 {
             tab(&w);
-            if !probe.get_focused_in_bar() && probe.get_focused_x() > 300.0 {
+            if !probe.get_focused_in_bar() && probe.get_focused_x() > 150.0 {
                 at_right += 1;
-                if at_right == 3 {
+                if at_right == 6 {
                     break;
                 }
             }
         }
-        assert_eq!(at_right, 3, "Tab reached N8 Hotkeys' Pin");
+        assert_eq!(at_right, 6, "Tab reached N8 Hotkeys' Pin");
         let pin_x = probe.get_focused_x();
         let pin_top = probe.get_focused_top();
         // The shell pins it: it moves into the first group, above VoiceDock.
