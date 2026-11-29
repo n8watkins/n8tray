@@ -334,6 +334,7 @@ mod tests {
     use crate::tests::fixture;
     use crate::view::gallery::tests::tab_through;
     use crate::view::router::Shot;
+    use slint::ComponentHandle;
 
     fn texts(items: &[KeyValue]) -> Vec<(String, String)> {
         items
@@ -444,6 +445,97 @@ mod tests {
         );
         assert_eq!(open_intent("settings"), None);
         assert_eq!(open_intent("release"), None);
+    }
+
+    /// "Copied" (or "Could not copy") goes back to "Copy status" after
+    /// 2.5 s, as today's `setTimeout`.
+    #[test]
+    fn copied_goes_back_to_copy_status_after_two_and_a_half_seconds() {
+        use super::super::gallery::{Font, Look, advance, view_window};
+        use std::time::Duration;
+        let shot = SHOTS.iter().find(|s| s.state == "healthy").unwrap();
+        let w = view_window(crate::ui::View::Details, shot, Look::Light, Font::Test).unwrap();
+        w.draw().unwrap();
+        let m = w.ui.details();
+        assert_eq!(m.get_copied(), "");
+        m.set_copied("Copied".into());
+        w.draw().unwrap();
+        advance(Duration::from_millis(2400));
+        w.draw().unwrap();
+        assert_eq!(m.get_copied(), "Copied", "still shown before 2.5 s");
+        advance(Duration::from_millis(200));
+        w.draw().unwrap();
+        assert_eq!(m.get_copied(), "", "back to Copy status");
+        w.ui.hide().unwrap();
+    }
+
+    /// A refresh keeps the keyboard focus where it is: on Copy status while
+    /// the figures and the warnings change, and on the files' links while
+    /// the warnings come and go above them.
+    #[test]
+    fn a_refresh_keeps_the_focus() {
+        use super::super::gallery::{Font, Look, ViewWindow, view_window};
+        use slint::SharedString;
+        use slint::platform::{Key, WindowEvent};
+        let shot = SHOTS.iter().find(|s| s.state == "busy-whole").unwrap();
+        let mut w = view_window(crate::ui::View::Details, shot, Look::Light, Font::Test).unwrap();
+        w.draw().unwrap();
+        crate::window::arrived(&w.ui);
+        // Whether the focused control is in a bar, and where it is.
+        let focus = |w: &ViewWindow| {
+            let probe = w.ui.focus_probe();
+            (
+                probe.get_focused_in_bar(),
+                probe.get_focused_x(),
+                probe.get_focused_top(),
+            )
+        };
+        let tab = |w: &ViewWindow| {
+            let text: SharedString = Key::Tab.into();
+            w.window
+                .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+            w.window.dispatch_event(WindowEvent::KeyReleased { text });
+            w.draw().unwrap();
+        };
+        let refresh = |w: &mut ViewWindow, change: &dyn Fn(&mut HostSnapshot)| {
+            change(&mut w.snapshot);
+            let snapshot = w.snapshot.clone();
+            w.router.fill(&w.ui, &snapshot);
+            w.draw().unwrap();
+        };
+        // Back and Close in the title bar, then Copy status in the list.
+        for _ in 0..10 {
+            tab(&w);
+            if !focus(&w).0 {
+                break;
+            }
+        }
+        let (in_bar, _, copy_top) = focus(&w);
+        assert!(!in_bar, "Tab reached Copy status");
+        refresh(&mut w, &|s| {
+            s.memory.n8_mb += 300.0;
+            s.tray.rss_mb += 5.0;
+            s.apps[0].cpu_percent = Some(41.0);
+            s.apps[0].state = "busy".into();
+        });
+        w.router.warnings = Some(vec![warning("18:30", "error", "A new one", 1)]);
+        refresh(&mut w, &|_| {});
+        tab(&w);
+        let log = focus(&w);
+        assert!(
+            !log.0 && log.2 > copy_top,
+            "Tab after a refresh goes on from Copy status to Open tray log, not from the top: {log:?}"
+        );
+        // The warnings go: "None since ..." takes their place above.
+        w.router.warnings = Some(Vec::new());
+        refresh(&mut w, &|s| s.memory.n8_mb -= 300.0);
+        tab(&w);
+        let folder = focus(&w);
+        assert!(
+            !folder.0 && folder.1 > log.1,
+            "Tab after a refresh goes on from Open tray log to Open tray folder: {folder:?}"
+        );
+        w.ui.hide().unwrap();
     }
 
     /// The bars never move the list; the list's controls (Copy status and

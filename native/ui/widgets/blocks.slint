@@ -412,12 +412,14 @@ component Cell {
 }
 
 // A table (`table`: 11.5px, the header faint and bold, a line above each
-// row, numbers right-aligned, 6 px after the last row). The first column
-// takes the room left over, and never asks for more than that.
+// row, numbers right-aligned, and with `end` 6 px after the last row). The
+// first column takes the room left over, and never asks for more than that.
 export component Table inherits VerticalLayout {
     in property <[TableColumn]> columns;
     in property <[TableRow]> rows;
     in property <string> label;
+    // Today's `<div class="table-end">` after the table (the panel's).
+    in property <bool> end: true;
     // The width it has: a section's, inside the window's gutters and the
     // card's border. Not the table's own width, which its least width sets.
     in property <length> card-width: Theme.window-width - 2 * Theme.gutter - 2px;
@@ -477,8 +479,8 @@ export component Table inherits VerticalLayout {
             }
         }
     }
-    // `.table-end`
-    Rectangle {
+    // `.table-end`, which the panel's table has and the details' has not.
+    if root.end: Rectangle {
         height: 6px;
     }
 }
