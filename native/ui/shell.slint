@@ -4,7 +4,7 @@
 // height-limit setting (the view's scroll area then scrolls), places it,
 // applies the theme, Compact and the height limit on every fill and reveal,
 // and drops it 10 s after it hides.
-import { Theme, TooltipLayer, RowFocusExpiry } from "widgets.slint";
+import { Theme, Product, TooltipLayer, RowFocusExpiry } from "widgets.slint";
 import { Nav, View } from "nav.slint";
 import { HubView } from "views/hub.slint";
 import { AllAppsView } from "views/all-apps.slint";
@@ -20,7 +20,7 @@ export component FlyoutWindow inherits Window {
     // The view's top has the keyboard focus (tests read it).
     out property <bool> top-focused: top.has-focus;
 
-    title: "N8 Tray";
+    title: Product.name;
     no-frame: true;
     always-on-top: true;
     background: Theme.bg;
@@ -43,7 +43,15 @@ export component FlyoutWindow inherits Window {
         accessible-label: Nav.title;
     }
 
+    // Under High Contrast the window has today's `.flyout` border, 1 px of
+    // CanvasText inside its edge, the view within it.
+    if Theme.contrast: Rectangle {
+        border-width: 1px;
+        border-color: Theme.frame;
+    }
+
     frame := VerticalLayout {
+        padding: Theme.contrast ? 1px : 0px;
         if Nav.view == View.hub: HubView { }
         if Nav.view == View.all-apps: AllAppsView { }
         if Nav.view == View.panel: PanelView { }

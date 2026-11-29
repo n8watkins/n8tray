@@ -1,7 +1,7 @@
 // The pieces every widget is made of: glyphs, text in CSS line boxes, the
 // focus ring, the press-and-focus behaviour of every control, and the
-// window-wide hand-offs (scrolling the focused control into view,
-// tooltips).
+// window-wide hand-offs (tooltips, and where the focus is for the keyboard
+// test).
 import { Theme } from "../theme.slint";
 
 // The window's own small glyphs (app/ui/src/components/Glyph.tsx), 16 x 16,
@@ -40,29 +40,90 @@ export component Glyph inherits Image {
     colorize: Theme.muted;
 }
 
-// One line of text in a CSS line box (font size x 1.4), elided at the end,
-// as the window's `white-space: nowrap; text-overflow: ellipsis`.
-export component Label inherits Text {
-    font-size: Theme.text-body;
-    color: Theme.fg;
-    height: self.font-size * Theme.line-height;
-    vertical-alignment: center;
-    overflow: elide;
-    wrap: no-wrap;
+// One line of text in a CSS line box (font size x `line-height`, 1.4 unless
+// set), elided at the end, as the window's `white-space: nowrap;
+// text-overflow: ellipsis`. A label taller than its line box centres the
+// box. Its baseline is exactly where today's window draws it
+// (`Theme.css-baseline`), not where Slint would centre the font's own line,
+// up to a pixel lower.
+export component Label {
+    in property <string> text;
+    in property <length> font-size: Theme.text-body;
+    in property <int> font-weight;
+    in property <brush> color: Theme.fg;
+    in property <length> letter-spacing;
+    in property <TextHorizontalAlignment> horizontal-alignment: left;
+    in property <TextOverflow> overflow: elide;
+    in property <float> line-height: Theme.line-height;
+    property <length> line: root.font-size * root.line-height;
+    height: root.line;
+    min-width: t.min-width;
+    preferred-width: t.preferred-width;
     accessible-role: none;
+
+    // The font's own line (ascent plus descent), placed so its baseline is
+    // today's.
+    t := Text {
+        x: 0;
+        y: (root.height - root.line) / 2 + Theme.css-baseline(root.font-size, root.line) - root.font-size * Theme.ascent;
+        width: root.width;
+        height: root.font-size * (Theme.ascent + Theme.descent);
+        text: root.text;
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+        color: root.color;
+        letter-spacing: root.letter-spacing;
+        horizontal-alignment: root.horizontal-alignment;
+        vertical-alignment: top;
+        overflow: root.overflow;
+        wrap: no-wrap;
+        accessible-role: none;
+    }
 }
 
-// Text that wraps (`white-space: normal`), up to `max-lines` lines, at the
-// window's line height.
-export component WrapLabel inherits Text {
-    font-size: Theme.text-body;
-    color: Theme.fg;
-    wrap: word-wrap;
-    overflow: elide;
-    vertical-alignment: top;
-    line-height-factor: Theme.line-factor;
-    min-height: self.font-size * Theme.line-height;
+// Text that wraps (`white-space: normal`), up to `max-lines` lines, in CSS
+// line boxes (font size x `line-height`, 1.4 unless set). Its first baseline
+// is today's (`Theme.css-baseline`): the text moves by the difference, and
+// the lines keep their exact pitch.
+export component WrapLabel {
+    in property <string> text;
+    in property <length> font-size: Theme.text-body;
+    in property <int> font-weight;
+    in property <brush> color: Theme.fg;
+    in property <TextHorizontalAlignment> horizontal-alignment: left;
+    in property <TextOverflow> overflow: elide;
+    in property <TextWrap> wrap: word-wrap;
+    in property <int> max-lines;
+    in property <float> line-height: Theme.line-height;
+    property <length> line: root.font-size * root.line-height;
+    min-width: t.min-width;
+    preferred-width: t.preferred-width;
+    // At least one line, never a fixed height: a fixed height in a row
+    // would cap the row at one line.
+    min-height: root.line;
+    // Its lines' exact height, as CSS's line boxes add up: Slint rounds a
+    // text's height up to a whole pixel (16.8 px became 17), which added
+    // up to a pixel per paragraph, table cell and hint.
+    preferred-height: floor(t.preferred-height / root.line) * root.line;
     accessible-role: none;
+
+    t := Text {
+        x: 0;
+        y: Theme.baseline-shift(root.font-size, root.line);
+        width: root.width;
+        height: root.height;
+        text: root.text;
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+        color: root.color;
+        horizontal-alignment: root.horizontal-alignment;
+        vertical-alignment: top;
+        line-height-factor: root.line-height / (Theme.ascent + Theme.descent);
+        overflow: root.overflow;
+        wrap: root.wrap;
+        max-lines: root.max-lines;
+        accessible-role: none;
+    }
 }
 
 // The focus ring: `outline: 2px solid var(--accent); outline-offset: -2px;
@@ -75,32 +136,31 @@ export component FocusRing inherits Rectangle {
     background: transparent;
 }
 
-// Where the control that last took the keyboard focus is, so the window's
-// scroll area can bring it into view (Slint does not scroll a Flickable to
-// a focused child by itself). Controls in the title bar and the bottom bar
-// never report (`reveal: false`), so focusing them never scrolls the list.
+// Where the control with the keyboard focus is, for the kit's keyboard test
+// (`view::gallery::tests::tab_through`); nothing in the window reads it.
 //
-// The rest is for the kit's keyboard test (`view::gallery::tests::
-// tab_through`): every control says where it is when it takes the focus,
-// whether it reveals itself, and the scroll area says its visible part and
-// how far it is scrolled.
-export global Reveal {
-    in-out property <length> top;
-    in-out property <length> bottom;
-    in-out property <int> serial;
+// Scrolling a focused control into view is Slint's own: when an item takes
+// the focus, the window scrolls every Flickable around it so it shows
+// (`publish_focus_item`, smooth unless Windows' animations are off). The
+// kit adds no scrolling of its own, so there is one scroll, never two. The
+// title bar and the bottom bar are outside the view's `ScrollArea`, so
+// their controls never move the list.
+//
+// Every control says where it was when it took the focus, whether it is in
+// a bar (`in-bar`), and where it is now while it keeps the focus (after the
+// list scrolled for it); the scroll area says its visible part and how far
+// it is scrolled.
+export global FocusProbe {
     in-out property <length> focused-x;
     in-out property <length> focused-top;
     in-out property <length> focused-bottom;
-    in-out property <bool> focused-reveals;
+    in-out property <bool> focused-in-bar;
     in-out property <int> focused-serial;
+    in-out property <length> now-top;
+    in-out property <length> now-bottom;
     in-out property <length> view-top;
     in-out property <length> view-bottom;
     in-out property <length> scrolled;
-    // Where the last revealed control is after the scroll area moved for
-    // it, and the `serial` it answered.
-    in-out property <length> revealed-top;
-    in-out property <length> revealed-bottom;
-    in-out property <int> revealed-serial;
 }
 
 // The tooltip the window shows: set by a hovered control after a pause,
@@ -145,10 +205,10 @@ export component TipArea inherits TouchArea {
 }
 
 // What every control does: hover, press, a click from the mouse or from
-// Enter or Space, keyboard focus with the ring, being scrolled into view
-// when it takes the focus, and its tooltip. A control puts this inside
-// itself (`width: 100%; height: 100%`), sets its own accessible role and
-// label, and forwards its focus here (`forward-focus: p;`).
+// Enter or Space, keyboard focus with the ring (Slint scrolls it into view),
+// and its tooltip. A control puts this inside itself (`width: 100%; height:
+// 100%`), sets its own accessible role and label, and forwards its focus
+// here (`forward-focus: p;`).
 //
 // A disabled control takes no clicks and no focus, but still shows its
 // tooltip ("Stop: not possible now"), as a disabled button's `title` does.
@@ -157,9 +217,9 @@ export component Pressable {
     // False: the keyboard only (the mouse goes through to what is under it).
     in property <bool> mouse: true;
     in property <string> tooltip;
-    // False for the title bar's and the bottom bar's controls: focusing
-    // them never scrolls the list.
-    in property <bool> reveal: true;
+    // True for the title bar's and the bottom bar's controls (outside the
+    // view's `ScrollArea`), for the keyboard test.
+    in property <bool> in-bar;
     in property <length> ring-radius: Theme.focus-radius;
     // A ring around the control (`outline-offset: 2px`, the switch) rather
     // than inside its edge.
@@ -230,21 +290,29 @@ export component Pressable {
             reject
         }
         focus-gained(reason) => {
-            Reveal.focused-x = root.absolute-position.x;
-            Reveal.focused-top = root.absolute-position.y;
-            Reveal.focused-bottom = root.absolute-position.y + root.height;
-            Reveal.focused-reveals = root.reveal;
-            Reveal.focused-serial += 1;
-            if root.reveal {
-                Reveal.top = root.absolute-position.y;
-                Reveal.bottom = root.absolute-position.y + root.height;
-                Reveal.serial += 1;
-            }
+            FocusProbe.focused-x = root.absolute-position.x;
+            FocusProbe.focused-top = root.absolute-position.y;
+            FocusProbe.focused-bottom = root.absolute-position.y + root.height;
+            FocusProbe.focused-in-bar = root.in-bar;
+            FocusProbe.focused-serial += 1;
+            root.probe();
             root.focus-changed(true);
         }
         focus-lost(reason) => {
             root.focus-changed(false);
         }
+    }
+
+    // Where it is now, while it has the focus (the list scrolls it).
+    property <length> top-now: root.absolute-position.y;
+    changed top-now => {
+        if fs.has-focus {
+            root.probe();
+        }
+    }
+    function probe() {
+        FocusProbe.now-top = root.absolute-position.y;
+        FocusProbe.now-bottom = root.absolute-position.y + root.height;
     }
 
     // Once per hover, where the mouse was when it showed; it does not follow

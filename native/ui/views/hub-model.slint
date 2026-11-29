@@ -19,10 +19,16 @@ export global HubModel {
     in-out property <Level> level: Level.off;
     in-out property <string> level-text: "Idle";
     in-out property <string> summary;
+    // The summary's words for a screen reader, in full.
+    in-out property <string> summary-label;
     // The amber line under it: the reason, "" when nothing is wrong.
     in-out property <string> alert;
     // The PowerShell tray manages the apps: the watching note shows.
     in-out property <bool> watching;
+    // Its words (set once: the link flows after them), and what it opens.
+    in-out property <string> watch-text;
+    in-out property <[string]> watch-words;
+    in-out property <string> watch-more;
     // The update banner (`format::update_line`).
     in-out property <bool> update-shown;
     in-out property <bool> update-problem;
@@ -48,8 +54,8 @@ export global HubModel {
     in-out property <string> sign-in-tooltip;
     in-out property <[BarLink]> links;
 
-    // An app row's Start or Stop.
-    callback act(id: string);
+    // An app row's Start or Stop: the app's id and the action's.
+    callback act(id: string, action: string);
     callback update-secondary-clicked();
     callback update-primary-clicked();
     callback toggle-sign-in();

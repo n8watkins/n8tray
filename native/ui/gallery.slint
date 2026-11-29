@@ -84,6 +84,7 @@ component GalleryPage inherits VerticalLayout {
     in property <string> chart-memory-fill;
     in property <string> chart-cpu-line;
     in property <[RowData]> live-rows;
+    in property <[string]> watch-words;
     property <bool> all: root.only == "";
     alignment: start;
 
@@ -137,7 +138,7 @@ component GalleryPage inherits VerticalLayout {
                     show-pill: true;
                     level: Level.ok;
                     level-text: "Healthy";
-                    summary: "3 of 3 · 1.9 GB";
+                    summary: "3/3 · 1.9 GB";
                     show-settings: true;
                 }
                 State { text: "Nothing pinned"; }
@@ -155,7 +156,7 @@ component GalleryPage inherits VerticalLayout {
                     show-pill: true;
                     level: Level.attention;
                     level-text: "Needs attention";
-                    summary: "2 of 3 · 1.9 GB";
+                    summary: "2/3 · 1.9 GB";
                     show-settings: true;
                     demo-summary-hover: true;
                 }
@@ -207,7 +208,7 @@ component GalleryPage inherits VerticalLayout {
                     show-pill: true;
                     level: Level.problem;
                     level-text: "Problem";
-                    summary: "1 of 3 · 806 MB";
+                    summary: "1/3 · 806 MB";
                     show-settings: true;
                 }
             }
@@ -262,7 +263,7 @@ component GalleryPage inherits VerticalLayout {
                         action-tooltip: "Restarting";
                         action-enabled: false;
                     }
-                    State { text: "A failed start, one line with an ellipsis; keyboard focus"; }
+                    State { text: "A failed start, up to two lines; keyboard focus"; }
                     AppRow {
                         compact: false;
                         name: "VoiceDock";
@@ -596,6 +597,7 @@ component GalleryPage inherits VerticalLayout {
                     Banner {
                         glyph: GlyphName.info;
                         text: "Your PowerShell N8 Tray is managing these apps. This app is watching only; nothing here starts or stops apps.";
+                        words: root.watch-words;
                         link: "Learn more";
                         link-open: "Show less";
                         more: "Both trays read the same apps. Until this one replaces the PowerShell tray, it only shows their state and memory, so the two never fight over an app. Exit the PowerShell N8 Tray and this one manages them.";
@@ -603,6 +605,7 @@ component GalleryPage inherits VerticalLayout {
                     Banner {
                         glyph: GlyphName.info;
                         text: "Your PowerShell N8 Tray is managing these apps. This app is watching only; nothing here starts or stops apps.";
+                        words: root.watch-words;
                         link: "Learn more";
                         link-open: "Show less";
                         more: "Both trays read the same apps. Until this one replaces the PowerShell tray, it only shows their state and memory, so the two never fight over an app. Exit the PowerShell N8 Tray and this one manages them.";
@@ -795,6 +798,8 @@ component GalleryPage inherits VerticalLayout {
                                 { cells: ["voicedock-hub", "643 MB", "598 MB", "12%", ""], small: "4120 · hub", tag: "verified", tag-level: Level.ok, tooltip: "", label: "Process voicedock-hub 4120 hub, Memory 643 MB, Private 598 MB, CPU 12%, verified" },
                                 { cells: ["python", "-", "-", "-", ""], small: "5532 · kokoro", tag: "unverified", tag-level: Level.attention, tooltip: "Started by the hub; not checked yet", label: "Process python 5532 kokoro, Memory -, Private -, CPU -, unverified" },
                                 { cells: ["n8-commentary-transcription-worker", "1.2 GB", "1.1 GB", "37%", ""], small: "7712 · whisper", tag: "verified", tag-level: Level.ok, tooltip: "", label: "Process n8-commentary-transcription-worker 7712 whisper, Memory 1.2 GB, Private 1.1 GB, CPU 37%, verified" },
+                                // One word wider than the room the other columns leave: it breaks inside, and the table stays in its card.
+                                { cells: ["speechtranscriptionservicehost.exe", "88 MB", "80 MB", "1%", ""], small: "9001 · service", tag: "unverified", tag-level: Level.attention, tooltip: "", label: "Process speechtranscriptionservicehost.exe 9001 service, Memory 88 MB, Private 80 MB, CPU 1%, unverified" },
                             ];
                         }
                     }
@@ -876,6 +881,8 @@ export component Gallery inherits Window {
     in property <string> chart-memory-fill;
     in property <string> chart-cpu-line;
     in property <[RowData]> live-rows;
+    // The watching note's words (`hub::WATCH_NOTE`).
+    in property <[string]> watch-words;
 
     // Its full size: a headless render uses it, a window scrolls to it.
     out property <length> content-width: page.preferred-width;
@@ -900,6 +907,7 @@ export component Gallery inherits Window {
             chart-memory-fill: root.chart-memory-fill;
             chart-cpu-line: root.chart-cpu-line;
             live-rows: root.live-rows;
+            watch-words: root.watch-words;
         }
     }
 

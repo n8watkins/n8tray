@@ -9,8 +9,6 @@
 //! view asks of the shell.
 #![forbid(unsafe_code)]
 
-use std::cell::RefCell;
-use std::collections::HashMap;
 use std::rc::Rc;
 
 use n8tray_core::model::{HostSnapshot, TrayUsage};
@@ -46,6 +44,13 @@ pub const SHOTS: &[super::router::Shot] = &[
         stage: Some(stage_armed),
         ..shot("armed", "busy")
     },
+    // A failure too long for one line: two lines, then an ellipsis, as
+    // today's `.app .line.problem`; the text stops where today's grid
+    // keeps its empty figures column.
+    super::router::Shot {
+        stage: Some(stage_long_failure),
+        ..shot("long-failure", "trouble")
+    },
     super::router::Shot {
         stage: Some(stage_sign_in_foreign),
         ..shot("sign-in-foreign", "healthy")
@@ -69,35 +74,15 @@ pub const SHOTS: &[super::router::Shot] = &[
     },
 ];
 
-/// A shot in Normal rows with the real app icons.
+/// A shot in Normal rows, in the short window.
 #[cfg(debug_assertions)]
 const fn shot(state: &'static str, fixture: &'static str) -> super::router::Shot {
-    super::router::Shot {
-        stage: Some(stage_icons),
-        ..super::router::Shot::of(state, fixture)
-    }
-}
-
-/// The fixtures name their icons relative to the spec's examples; a picture
-/// reads them from there, as the real window reads an absolute path.
-#[cfg(debug_assertions)]
-fn stage_icons(stage: &mut super::router::Stage) {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../spec/examples/icons");
-    for app in &mut stage.snapshot.apps {
-        let file = app
-            .icon
-            .as_deref()
-            .and_then(|p| std::path::Path::new(p).file_name());
-        if let Some(file) = file {
-            app.icon = Some(dir.join(file).to_string_lossy().into_owned());
-        }
-    }
+    super::router::Shot::of(state, fixture)
 }
 
 /// Stop pressed once on VoiceDock: its button says Confirm.
 #[cfg(debug_assertions)]
 fn stage_armed(stage: &mut super::router::Stage) {
-    stage_icons(stage);
     stage.confirms.press(
         super::confirm::key("voicedock", "stop", None),
         true,
@@ -105,10 +90,28 @@ fn stage_armed(stage: &mut super::router::Stage) {
     );
 }
 
+/// VoiceDock's start failed with a long message.
+#[cfg(debug_assertions)]
+fn stage_long_failure(stage: &mut super::router::Stage) {
+    let app = stage
+        .snapshot
+        .apps
+        .iter_mut()
+        .find(|a| a.id == "voicedock")
+        .expect("the trouble fixture has VoiceDock");
+    let outcome = app
+        .last_outcome
+        .as_mut()
+        .expect("VoiceDock's start failed in the trouble fixture");
+    outcome.message = Some(
+        "Start failed: bin/voicedock-hub.exe is missing from the app's folder, so the engines cannot load either"
+            .into(),
+    );
+}
+
 /// A sign-in entry that another program made: the box is disabled.
 #[cfg(debug_assertions)]
 fn stage_sign_in_foreign(stage: &mut super::router::Stage) {
-    stage_icons(stage);
     stage.snapshot.settings.sign_in_foreign = true;
 }
 
@@ -121,14 +124,13 @@ fn sign_in_foreign(name: &str) -> String {
     format!("Another program made the sign-in entry; {name} leaves it alone")
 }
 
+/// The watching note (`legacyTray`), as today's `WatchNote`, and what its
+/// "Learn more" opens. Both name the old PowerShell tray, not this product.
+pub const WATCH_NOTE: &str = "Your PowerShell N8 Tray is managing these apps. This app is watching only; nothing here starts or stops apps.";
+pub const WATCH_MORE: &str = "Both trays read the same apps. Until this one replaces the PowerShell tray, it only shows their state and memory, so the two never fight over an app. Exit the PowerShell N8 Tray and this one manages them.";
+
 /// Shown while the hub has no app at all.
 const EMPTY: &str = "No apps yet. An app appears here once it installs its manifest.";
-
-thread_local! {
-    /// The id of the action each row's button runs, as the last fill drew
-    /// it (none while watching): a button press carries only the app's id.
-    static ACTIONS: RefCell<HashMap<String, String>> = RefCell::new(HashMap::new());
-}
 
 /// N8 Tray's own row: "This app", its private memory and its window's, as
 /// today's `TrayRow`. `name` is the product's name as the shell shows it.
@@ -165,23 +167,27 @@ pub fn tray_row(t: &TrayUsage, name: &str) -> RowData {
 
 /// The main view's rows: the apps `format::main_view_apps` keeps, each as
 /// today's `Row`, without an action while the PowerShell tray manages them.
-/// With each row, the id of the action its button runs, the same one
-/// `rows::row_data` drew and armed.
-fn app_rows(ctx: &mut Ctx) -> Vec<(RowData, Option<String>)> {
+/// Each row carries the id of the action its button runs (`action_id`), the
+/// one `rows::row_data` drew and armed.
+fn app_rows(ctx: &mut Ctx) -> Vec<RowData> {
     let s = ctx.snapshot;
     format::main_view_apps(&s.apps)
         .into_iter()
         .map(|a| {
             let icon = ctx.icons.get(a.icon.as_deref());
-            let row = rows::row_data(a, icon, ctx.confirms, s.legacy_tray, ctx.now);
-            let action = if s.legacy_tray {
-                None
-            } else {
-                format::row_action(a).map(|x| x.id.clone())
-            };
-            (row, action)
+            rows::row_data(a, icon, ctx.confirms, s.legacy_tray, ctx.now)
         })
         .collect()
+}
+
+/// What a row's button asks for: the app's action by both ids; nothing for
+/// a row without one.
+fn act_intent(app: &str, action: &str) -> Option<Intent> {
+    (!app.is_empty() && !action.is_empty()).then(|| Intent::Action {
+        app: app.into(),
+        action: action.into(),
+        component: None,
+    })
 }
 
 /// The manifests that could not be read, after the apps.
@@ -240,6 +246,7 @@ pub fn fill(ui: &dyn Models, ctx: &mut Ctx) {
     model.set_summary(
         format::title_summary(s.pinned_running, s.pinned_total, s.memory.n8_mb).into(),
     );
+    model.set_summary_label(format::title_summary_label(s).into());
     // The reason only: the summary stays in the title bar.
     model.set_alert(s.reason.as_deref().unwrap_or_default().into());
     model.set_watching(s.legacy_tray);
@@ -279,16 +286,7 @@ pub fn fill(ui: &dyn Models, ctx: &mut Ctx) {
         }
     }
 
-    let (items, actions): (Vec<RowData>, Vec<Option<String>>) = app_rows(ctx).into_iter().unzip();
-    ACTIONS.with_borrow_mut(|map| {
-        map.clear();
-        for (row, action) in items.iter().zip(actions) {
-            if let Some(action) = action {
-                map.insert(row.id.to_string(), action);
-            }
-        }
-    });
-    sync_rows(ui, items);
+    sync_rows(ui, app_rows(ctx));
     model.set_problems(ModelRc::from(Rc::new(VecModel::from(problems(s)))));
     model.set_more(
         s.more
@@ -299,16 +297,15 @@ pub fn fill(ui: &dyn Models, ctx: &mut Ctx) {
     );
     let none_at_all = s.more.is_none() && format::main_view_apps(&s.apps).is_empty();
     model.set_empty(if none_at_all { EMPTY } else { "" }.into());
-    // The product's name is the shell's: the hub's title (`Nav.title`).
-    let name = ui.nav().get_title();
-    model.set_tray(tray_row(&s.tray, &name));
+    let name = super::PRODUCT;
+    model.set_tray(tray_row(&s.tray, name));
 
     let settings = &s.settings;
     model.set_sign_in_text("Start at sign-in".into());
     model.set_sign_in_checked(settings.launch_at_sign_in);
     model.set_sign_in_enabled(!(settings.sign_in_foreign || settings.error.is_some()));
     model.set_sign_in_tooltip(if settings.sign_in_foreign {
-        sign_in_foreign(&name).into()
+        sign_in_foreign(name).into()
     } else {
         SharedString::default()
     });
@@ -316,19 +313,19 @@ pub fn fill(ui: &dyn Models, ctx: &mut Ctx) {
 
 pub fn wire(ui: &dyn Models) {
     let model = ui.hub();
-    model.on_act(|id| {
-        let action = ACTIONS.with_borrow(|actions| actions.get(id.as_str()).cloned());
-        if let Some(action) = action {
-            intent::send(Intent::Action {
-                app: id.to_string(),
-                action,
-                component: None,
-            });
+    model.on_act(|id, action| {
+        if let Some(intent) = act_intent(&id, &action) {
+            intent::send(intent);
         }
     });
     // History then Log, set once: links made anew on every fill would take
     // the keyboard focus from them at each refresh.
     model.set_links(ModelRc::from(Rc::new(VecModel::from(links()))));
+    // The note's words, set once too: made anew, its link would lose the
+    // focus at each refresh.
+    model.set_watch_text(WATCH_NOTE.into());
+    model.set_watch_words(format::words(WATCH_NOTE));
+    model.set_watch_more(WATCH_MORE.into());
     model.on_update_secondary_clicked(|| intent::send(Intent::OpenHost(HostTarget::ReleasePage)));
     model.on_update_primary_clicked(|| intent::send(Intent::InstallUpdate));
     model.on_toggle_sign_in(|| intent::send(Intent::ToggleSignIn));
@@ -410,6 +407,66 @@ mod tests {
         assert_eq!(stops.in_list, 25, "{stops:?}");
     }
 
+    /// The watching note's "Learn more", now inline at the end of its last
+    /// line, still takes the focus in the list, before the rows (which have
+    /// no button while watching) and N8 Tray's own row.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn the_watching_notes_link_takes_the_focus() {
+        use super::super::gallery::tests::tab_through;
+        use crate::ui::View;
+        let shot = super::super::router::Shot {
+            height: 200,
+            ..shot("watching-low", "watching")
+        };
+        let stops = tab_through(View::Hub, &shot);
+        assert!(stops.bottom > 0.0, "{stops:?}");
+        let rows = format::main_view_apps(&fixture("watching").apps).len();
+        assert_eq!(stops.in_list, 1 + rows + 1, "{stops:?}");
+    }
+
+    /// The summary is never cut beside the pill ("Needs attention" is the
+    /// widest), in every shot, with the test font and, on Windows, with the
+    /// real Segoe UI; nor with two-digit counts and a two-digit memory.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn the_summary_fits_beside_the_pill_on_one_line() {
+        use super::super::gallery::{Font, Look, view_window};
+        use crate::ui::{TitleProbe, View};
+        use slint::ComponentHandle;
+        fn wide(stage: &mut super::super::router::Stage) {
+            let s = &mut stage.snapshot;
+            s.level = n8tray_core::model::LevelName::Attention;
+            s.pinned_running = 12;
+            s.pinned_total = 12;
+            s.memory.n8_mb = 13_400.0;
+        }
+        let worst = super::super::router::Shot {
+            stage: Some(wide),
+            ..shot("wide", "busy")
+        };
+        let fonts: &[Font] = if cfg!(windows) {
+            &[Font::Test, Font::System]
+        } else {
+            &[Font::Test]
+        };
+        for font in fonts {
+            for shot in SHOTS.iter().chain([&worst]) {
+                let w = view_window(View::Hub, shot, Look::Light, *font).unwrap();
+                w.draw().unwrap();
+                assert!(!w.ui.hub().get_summary().is_empty(), "{}", shot.state);
+                assert!(
+                    !w.ui.global::<TitleProbe>().get_summary_cut(),
+                    "{} ({font:?}): \"{}\" is cut beside \"{}\"",
+                    shot.state,
+                    w.ui.hub().get_summary(),
+                    w.ui.hub().get_level_text()
+                );
+                w.ui.hide().unwrap();
+            }
+        }
+    }
+
     /// At the default height the trouble hub is taller than the window: N8
     /// Tray's own row is below the fold, not gone. Tab reaches it and the
     /// list scrolls to it; every shot fills it.
@@ -444,26 +501,46 @@ mod tests {
     fn a_rows_button_runs_the_action_it_shows_by_id() {
         use super::super::gallery::{Font, Look, view_window};
         use crate::ui::View;
-        let action = |id: &str| ACTIONS.with_borrow(|a| a.get(id).cloned());
+        // The action id each row carries, as the view's model holds it.
+        let actions = |w: &super::super::gallery::ViewWindow| -> Vec<(String, String)> {
+            w.ui.hub()
+                .get_rows()
+                .iter()
+                .map(|r| (r.id.to_string(), r.action_id.to_string()))
+                .collect()
+        };
         let busy = SHOTS.iter().find(|s| s.state == "busy").unwrap();
         let w = view_window(View::Hub, busy, Look::Light, Font::Test).unwrap();
-        for app in format::main_view_apps(&w.snapshot.apps) {
-            assert_eq!(
-                action(&app.id),
-                format::row_action(app).map(|a| a.id.clone()),
-                "{}",
-                app.id
-            );
+        let drawn = actions(&w);
+        let apps = format::main_view_apps(&w.snapshot.apps);
+        assert_eq!(drawn.len(), apps.len());
+        for (app, (id, action)) in apps.iter().zip(&drawn) {
+            assert_eq!(id, &app.id);
+            let expected = format::row_action(app)
+                .map(|a| a.id.clone())
+                .unwrap_or_default();
+            assert_eq!(action, &expected, "{id}");
         }
-        assert_eq!(action("voicedock").as_deref(), Some("stop"));
-        assert_eq!(action("n8commentary").as_deref(), Some("start"));
+        let of = |id: &str| drawn.iter().find(|(a, _)| a == id).unwrap().1.clone();
+        assert_eq!(of("voicedock"), "stop");
+        assert_eq!(of("n8commentary"), "start");
+        // A press asks for exactly that action of that app.
+        assert_eq!(
+            act_intent("voicedock", &of("voicedock")),
+            Some(Intent::Action {
+                app: "voicedock".into(),
+                action: "stop".into(),
+                component: None
+            })
+        );
+        assert_eq!(act_intent("voicedock", ""), None);
         w.ui.hide().unwrap();
 
         let watching = SHOTS.iter().find(|s| s.state == "watching").unwrap();
         let w = view_window(View::Hub, watching, Look::Light, Font::Test).unwrap();
         assert!(w.snapshot.legacy_tray);
         assert!(
-            ACTIONS.with_borrow(HashMap::is_empty),
+            actions(&w).iter().all(|(_, a)| a.is_empty()),
             "nothing runs while watching"
         );
         w.ui.hide().unwrap();
@@ -491,7 +568,7 @@ mod tests {
         let mut w = view_window(View::Hub, shot, Look::Light, Font::Test).unwrap();
         w.draw().unwrap();
         let height = w.window.size().height as f32;
-        let reveal = w.ui.reveal();
+        let probe = w.ui.focus_probe();
         let tab = |w: &super::super::gallery::ViewWindow| {
             let text: SharedString = Key::Tab.into();
             w.window
@@ -503,7 +580,7 @@ mod tests {
         let mut in_foot = 0;
         for _ in 0..40 {
             tab(&w);
-            if !reveal.get_focused_reveals() && reveal.get_focused_top() > height - 40.0 {
+            if probe.get_focused_in_bar() && probe.get_focused_top() > height - 40.0 {
                 in_foot += 1;
                 if in_foot == 2 {
                     break;
@@ -511,21 +588,21 @@ mod tests {
             }
         }
         assert_eq!(in_foot, 2, "Tab reached History");
-        let history_x = reveal.get_focused_x();
+        let history_x = probe.get_focused_x();
         // A new snapshot arrives while History has the focus.
         let snapshot = w.snapshot.clone();
         w.router.fill(&w.ui, &snapshot);
         w.draw().unwrap();
-        let serial = reveal.get_focused_serial();
+        let serial = probe.get_focused_serial();
         tab(&w);
         // A Tab that lands on the view's top reports nothing (the serial
         // stays): the focus had gone back to the top with the old links.
-        assert_ne!(reveal.get_focused_serial(), serial, "Tab reached a control");
+        assert_ne!(probe.get_focused_serial(), serial, "Tab reached a control");
         assert!(
-            reveal.get_focused_top() > height - 40.0 && reveal.get_focused_x() > history_x,
+            probe.get_focused_top() > height - 40.0 && probe.get_focused_x() > history_x,
             "Tab after a refresh goes on from History to Log, not from the top: at {}, {}",
-            reveal.get_focused_x(),
-            reveal.get_focused_top()
+            probe.get_focused_x(),
+            probe.get_focused_top()
         );
         w.ui.hide().unwrap();
     }

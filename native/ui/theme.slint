@@ -4,6 +4,12 @@
 // window is created (src/view/theme.rs); every widget reads the tokens here,
 // never a colour of its own.
 
+// The product's name as the window shows it, from Rust's `view::PRODUCT`
+// (set by `router::wire` on every window): the one source for both.
+export global Product {
+    in-out property <string> name;
+}
+
 // A level of the host (n8tray_core::model::LevelName).
 export enum Level { hidden, off, ok, attention, problem }
 
@@ -93,19 +99,53 @@ export global Theme {
     out property <length> text-group: 11px;
     out property <length> text-tag: 10.5px;
     // CSS line boxes are 1.4 times the font size; single lines are given
-    // that height and centred in it, as a browser does.
+    // that height, as a browser does.
     out property <float> line-height: 1.4;
+    // The font's ascent and descent (its `hhea` table) as fractions of its
+    // size: Segoe UI's, and Segoe UI Variable's, 2210 and 514 of 2048
+    // units. Rust sets the test font's (`gallery::set_font`).
+    in-out property <float> ascent: 2210 / 2048;
+    in-out property <float> descent: 514 / 2048;
     // For wrapped text: Slint multiplies the font's own line height (ascent
-    // plus descent), so 1.4 times the size is this factor for the font in
-    // use. Segoe UI's own line is 1.33 times its size; Rust sets the factor
-    // for the test font.
-    in-out property <float> line-factor: 1.4 / 1.33;
+    // plus descent), so 1.4 times the size is this factor.
+    out property <float> line-factor: line-height / (ascent + descent);
+
+    // Where a line's baseline sits below the top of its line box (`line`
+    // tall) in today's window, for text of `size`: Chromium rounds the
+    // font's ascent and descent to whole pixels and floors half the
+    // leading (LayoutNG's `CalculateLeadingSpace`). Measured in Edge on
+    // Windows with Segoe UI Variable Text for 8 sizes and 6 line heights,
+    // every one exact. Slint keeps the fractions, so its baseline sits up
+    // to a pixel lower; `Label` and `WrapLabel` move their text by the
+    // difference (`baseline-shift`).
+    public pure function css-baseline(size: length, line: length) -> length {
+        let a = round(size * ascent / 1px) * 1px;
+        let d = round(size * descent / 1px) * 1px;
+        return floor((line - a - d) / 2px) * 1px + a;
+    }
+    // Where Slint puts the same baseline: half the leading, unrounded,
+    // above the font's ascent.
+    public pure function slint-baseline(size: length, line: length) -> length {
+        return (line - size * (ascent + descent)) / 2 + size * ascent;
+    }
+    // An inline box's background (a `<span>` with padding, the tag): the
+    // font's content area, its ascent and descent each rounded, not the
+    // line height.
+    public pure function content-area(size: length) -> length {
+        return round(size * ascent / 1px) * 1px + round(size * descent / 1px) * 1px;
+    }
+    // How far to move a text so its baseline is today's (negative: up).
+    public pure function baseline-shift(size: length, line: length) -> length {
+        return css-baseline(size, line) - slint-baseline(size, line);
+    }
     out property <int> weight-normal: 400;
     out property <int> weight-bold: 600;
     // The Compact rows' memory figure (approved 2026-11-26).
     out property <int> weight-heavy: 700;
     // The watch note's paragraph (`.banner.watch { line-height: 1.45 }`).
     out property <float> line-height-note: 1.45;
+    // A row's figures (`.fig { line-height: 1.25 }`).
+    out property <float> line-height-fig: 1.25;
     // A disabled control: faded, or under High Contrast drawn in GrayText.
     public pure function faded(enabled: bool, amount: float) -> float {
         return enabled || contrast ? 1 : amount;
@@ -142,6 +182,17 @@ export global Theme {
     out property <duration> tooltip-delay: 600ms;
     // How long a button that asks to confirm waits for the second click.
     out property <duration> confirm-window: 4s;
+
+    // A button's border under High Contrast, as `forced-colors` draws
+    // today's `border: 1px solid transparent` and Windows draws its own
+    // buttons: ButtonText at rest, Highlight under the mouse, GrayText when
+    // disabled. Transparent otherwise (the widgets draw no border then).
+    public pure function contrast-border(enabled: bool, hovered: bool) -> color {
+        if !contrast { return transparent; }
+        if !enabled { return disabled-text; }
+        if hovered { return hover-border; }
+        return button-text;
+    }
 
     // A level's text colour (pills, lines).
     public pure function level-color(level: Level) -> color {

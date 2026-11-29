@@ -53,7 +53,7 @@ export component IconButton {
         height: 100%;
         enabled: root.enabled;
         tooltip: root.tooltip;
-        reveal: !root.in-bar;
+        in-bar: root.in-bar;
         demo-hover: root.demo-hover;
         demo-pressed: root.demo-pressed;
         demo-focus: root.demo-focus;
@@ -74,7 +74,7 @@ export component IconButton {
                 : p.hovered ? Theme.hover
                 : transparent;
             border-width: Theme.contrast ? 1px : 0px;
-            border-color: p.hovered ? Theme.hover-border : transparent;
+            border-color: Theme.contrast-border(root.enabled, p.hovered);
             opacity: Theme.faded(root.enabled, 0.4);
 
             Glyph {
@@ -144,12 +144,15 @@ export component SmallButton {
         Rectangle {
             border-radius: Theme.radius-button;
             border-width: 1px;
-            border-color: root.armed ? Theme.problem
-                : Theme.contrast && p.hovered ? Theme.hover-border
-                : !root.enabled && Theme.contrast ? Theme.disabled-text
+            border-color: Theme.contrast ? Theme.contrast-border(root.enabled, p.hovered)
+                : root.armed ? Theme.problem
                 : root.filled ? transparent
                 : Theme.line;
-            background: root.filled ? Theme.accent : p.hovered ? Theme.hover : Theme.bg;
+            // Under High Contrast a disabled button is never filled: its
+            // words and border in GrayText on the window's colour.
+            background: root.filled && (root.enabled || !Theme.contrast) ? Theme.accent
+                : p.hovered ? Theme.hover
+                : Theme.bg;
             opacity: Theme.faded(root.enabled, 0.45);
 
             // 3px 10px inside a 1px border.
@@ -208,7 +211,7 @@ export component LinkButton {
         height: 100%;
         enabled: root.enabled;
         tooltip: root.tooltip;
-        reveal: !root.in-bar;
+        in-bar: root.in-bar;
         demo-hover: root.demo-hover;
         demo-focus: root.demo-focus;
         clicked => {
@@ -219,7 +222,7 @@ export component LinkButton {
             border-radius: Theme.radius-button;
             background: p.hovered ? Theme.hover : transparent;
             border-width: Theme.contrast ? 1px : 0px;
-            border-color: p.hovered ? Theme.hover-border : transparent;
+            border-color: Theme.contrast-border(root.enabled, p.hovered);
             opacity: Theme.faded(root.enabled, 0.45);
 
             l := HorizontalLayout {
@@ -326,11 +329,13 @@ export component TextLink {
             text: root.text;
             font-size: Theme.text-small;
             color: Theme.link;
-            height: self.font-size * Theme.line-height-note;
+            line-height: Theme.line-height-note;
         }
+        // The underline, as far under the text as before the label took
+        // today's baseline (it moved with it).
         Rectangle {
             x: 0;
-            y: t.height / 2 + t.font-size * 0.5;
+            y: t.height / 2 + t.font-size * 0.5 + Theme.baseline-shift(t.font-size, t.height);
             width: t.preferred-width;
             height: 1px;
             background: Theme.link;

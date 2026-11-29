@@ -26,6 +26,9 @@ export struct RowData {
     tooltip: string,
     label: string,
     action: RowAction,
+    // The id of the app's action the button runs ("stop", "start"), as
+    // `format::row_action` named it; "" without one.
+    action-id: string,
     action-label: string,
     action-tooltip: string,
     action-enabled: bool,
@@ -191,19 +194,30 @@ component RowMain {
                     size: root.compact ? Theme.app-icon-compact : Theme.app-icon;
                 }
             }
+            // The text column. Today's grid keeps its third column, and the
+            // 10 px gap before it, even when it is empty (no figures, no
+            // sparkline), so the text never takes that room.
             if !root.compact: VerticalLayout {
                 alignment: center;
                 horizontal-stretch: 1;
+                padding-right: root.show-spark || root.memory != "" ? 0px : 10px;
                 Label {
                     text: root.name;
                     font-weight: Theme.weight-bold;
                 }
                 // One line, cut with an ellipsis; the full text is the
-                // row's tooltip.
-                Label {
+                // row's tooltip. A problem wraps to two lines first
+                // (`.app .line.problem`: `-webkit-line-clamp: 2`).
+                if root.tone != Tone.problem: Label {
                     text: root.line;
                     font-size: Theme.text-small;
                     color: Theme.tone-color(root.tone);
+                }
+                if root.tone == Tone.problem: WrapLabel {
+                    text: root.line;
+                    font-size: Theme.text-small;
+                    color: Theme.tone-color(root.tone);
+                    max-lines: 2;
                 }
             }
             if !root.compact && (root.show-spark || root.memory != ""): HorizontalLayout {
@@ -224,24 +238,21 @@ component RowMain {
                 if root.memory != "": VerticalLayout {
                     alignment: center;
                     min-width: 50px;
-                    Text {
+                    Label {
                         text: root.memory;
                         font-size: Theme.text-small;
                         font-weight: Theme.weight-bold;
-                        color: Theme.fg;
+                        line-height: Theme.line-height-fig;
                         horizontal-alignment: right;
-                        height: 15px;
-                        vertical-alignment: center;
-                        accessible-role: none;
+                        overflow: clip;
                     }
-                    if root.sub != "": Text {
+                    if root.sub != "": Label {
                         text: root.sub;
                         font-size: Theme.text-small;
                         color: Theme.muted;
+                        line-height: Theme.line-height-fig;
                         horizontal-alignment: right;
-                        height: 15px;
-                        vertical-alignment: center;
-                        accessible-role: none;
+                        overflow: clip;
                     }
                 }
             }
@@ -405,13 +416,15 @@ export component AppRow {
         }
 
         // `.app .act { margin-right: 4px }`; without an action, the 26 px
-        // room today's empty `.act` keeps.
+        // room today's empty `.act` keeps (2 px less than a button, as
+        // today's N8 Tray row shows). Compact rows have no today: there the
+        // room is a button's, so every figure lines up.
         HorizontalLayout {
             padding-right: 4px;
             alignment: center;
             visible: root.has-action || root.reserve-action;
             width: !root.has-action && !root.reserve-action ? 0px
-                : (root.has-action ? (root.compact ? Theme.icon-button-compact : Theme.icon-button) : 26px) + 4px;
+                : (root.compact ? Theme.icon-button-compact : root.has-action ? Theme.icon-button : 26px) + 4px;
             VerticalLayout {
                 alignment: center;
                 act := IconButton {
@@ -454,7 +467,8 @@ export component RowList inherits VerticalLayout {
     in property <int> total: root.rows.length;
     in property <bool> compact: Theme.compact;
     callback open(id: string);
-    callback act(id: string);
+    // A row's button: the app and the action it shows, by their ids.
+    callback act(id: string, action: string);
 
     for row[i] in root.rows: AppRow {
         app-id: row.id;
@@ -481,7 +495,7 @@ export component RowList inherits VerticalLayout {
             root.open(row.id);
         }
         action-clicked => {
-            root.act(row.id);
+            root.act(row.id, row.action-id);
         }
     }
 }

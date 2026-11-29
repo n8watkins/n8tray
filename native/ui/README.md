@@ -89,7 +89,7 @@ A reply comes back on the UI thread to a closure that gets the window's models (
 | The window height | `send(Intent::WindowHeight(name))` | `Intent::WindowHeight("medium".into())`; `short`, `medium` or `tall` |
 | A host command | `send(Intent::HostCommand(name))` | `Intent::HostCommand("checkUpdates".into())`; or `reloadSettings` |
 | The footer's sign-in switch | `send(Intent::ToggleSignIn)` | turns Start at sign-in the other way, while the native shell may (D33) |
-| An app's action | `send(Intent::Action { app, action, component })` | `Intent::Action { app: id, action: "stop".into(), component: None }`; armed by the first press when it asks to confirm, shown armed on the next fill (`ctx.confirms`) |
+| An app's action | `send(Intent::Action { app, action, component })` | `Intent::Action { app: id, action: "stop".into(), component: None }`; armed by the first press when it asks to confirm, shown armed on the next fill (`ctx.confirms`). A row's button carries both ids: `RowData.action-id` (set by `rows::row_data`) comes back in `RowList.act(id, action)`, so a view keeps no map of its own |
 | One of N8 Tray's targets | `send(Intent::OpenHost(target))` | `Intent::OpenHost(HostTarget::Log)`; `Log`, `Folder`, `SettingsFile`, `ReleasePage` (`HostTarget::from_name("log")`) |
 | An app's item | `send(Intent::OpenItem { app, kind, key })` | `Intent::OpenItem { app: id, kind: "open".into(), key: "logs".into() }`; `kind` `open` (by key) or `menu` (by index) |
 | Install an update, or try again | `send(Intent::InstallUpdate)` | opens the release page until the native shell installs in place (D27) |
@@ -106,10 +106,12 @@ Navigation is `Nav.go(View, id)`, `Nav.back()` and `Nav.close()` in Slint.
 Each lane copies one of today's files (`app/ui/src/views/`) and its helpers in `model.ts` and `format.ts` (ported in `view::format`).
 "Today's" means the shipped window as it draws on 2026-11-26; where a spec says otherwise, the spec wins.
 Fixtures for shots: `busy`, `healthy`, `trouble`, `watching`, `updating`, `updateFailed`, `empty`, `pinned` and `compactTall` in `native/fixtures/`.
+Their app icons are relative to the spec's examples (`icons/voicedock.svg`, as today's preview reads them); `gallery::fixture` makes them absolute, so a shot shows the real icons with no stage of its own.
 
 ### Hub (copies `Hub.tsx`, the `HubHead` and `HubFoot` parts and `components/UpdateBanner.tsx`)
 
-- Title bar: logo, "N8 Tray", the level pill (`format::level_words(level)`), the summary (`format::title_summary(pinnedRunning, pinnedTotal, memory.n8Mb)`), Settings, Close.
+- Title bar: logo, "N8 Tray", the level pill (`format::level_words(level)`), the summary (`format::title_summary(pinnedRunning, pinnedTotal, memory.n8Mb)`, "3/4 · 1.9 GB", the owner's short form of 2026-11-27, read in full by a screen reader from `format::title_summary_label`), Settings, Close.
+  The hub's bar is tighter than a crumb's (6 px between its parts, 8 px from the logo to the title) and the summary takes the room before the buttons, so it fits on one line beside "Needs attention"; `hub::tests::the_summary_fits_beside_the_pill_on_one_line` checks every shot (`TitleProbe.summary-cut`), with Segoe UI too on Windows.
 - Under it, when something is wrong, the amber line with the reason only (`AlertLine`, `reason`); the summary stays in the title bar.
 - The watching note (`legacyTray`) with its own "Learn more" link, the update banner (`format::update_line(update)`), then the apps.
 - The apps in the main view: `format::main_view_apps(apps)` (those with `inMainView`), each an `AppRow` from `rows::row_data`, Start or Stop as today, no action while watching.
@@ -160,6 +162,14 @@ Fixtures for shots: `busy`, `healthy`, `trouble`, `watching`, `updating`, `updat
 - Read with `intent::history` when the view arrives (`ctx.arrived`, as `History.tsx` reads on mount) and when the range changes, not on every fill; drop a reply whose `of` or `range` is not what shows.
   The reply always comes, with no items when there is nothing to read.
 
+## The product's name
+
+The window says the product's name from one constant, `view::PRODUCT` in Rust, which `router::wire` copies to `Product.name` for Slint on every window (the gallery's `fill` too).
+The owner decided to rename the product Traybay at the native switch: for the window that is the one line of `PRODUCT`.
+Use `Product.name` (Slint) or `view::PRODUCT` (Rust) wherever today's words name the product ("In N8 Tray", "Start with N8 Tray", "About N8 Tray"), never the literal; keep the literal where the words name the old PowerShell tray ("Your PowerShell N8 Tray ...") or the installed Tauri app.
+`router::tests::the_product_name_is_one_constant` fails on a literal anywhere else in the views, the widgets and the kit's modules.
+The tray menu and the logs (`tray.rs`, `shell.rs`, `main.rs`) are outside the window and not covered yet.
+
 ## Tokens
 
 - Never write a colour, a font size or a radius in a view: use `Theme.bg`, `Theme.muted`, `Theme.text-small`, `Theme.radius-card` and the rest.
@@ -169,6 +179,8 @@ Fixtures for shots: `busy`, `healthy`, `trouble`, `watching`, `updating`, `updat
 - Gaps: `Theme.gutter` (10 px at the sides of banners and sections), `Theme.section-gap` (6 px), `Theme.banner-gap` (8 px).
   A list has padding 2px 6px 4px; rows go straight into it.
 - Single lines of text use `Label` (a CSS line box, elided); wrapping text uses `WrapLabel`.
+  Both take the CSS `line-height` (`line-height: Theme.line-height-note`, 1.4 unless set), put the baseline exactly where today's window does (`Theme.css-baseline`: Chromium rounds the font's ascent and descent and floors half the leading) and add up to exact line heights.
+  Never show words with a bare `Text`: Slint centres the font's own line, up to a pixel lower than Chromium, and rounds a text's height up to a whole pixel, which adds up down a view.
   Give a text in a row a least height (`min-height`), never a fixed `height`: a fixed height caps the whole row at one line.
 - The font stack is "Segoe UI Variable Text", then "Segoe UI" (`view::theme::font`).
   Its digits are tabular except "1", which is narrower: figures that change are right-aligned in a column at least 50 px wide (`AppRow`, `ComponentRow`), so only their left edge can move, never what is beside them.
@@ -179,13 +191,17 @@ Fixtures for shots: `busy`, `healthy`, `trouble`, `watching`, `updating`, `updat
 - `BottomBar`: the sign-in box (`switch-*`) and `links` as `BarLink`s.
 - `AlertLine`: the one amber line under the title bar when something is wrong; only what is wrong.
 - `RowList` (a stable `[RowData]` model, rows built by `view::rows::row_data`), `AppRow`, `ProblemRow` (a manifest that could not be read; one line in Compact), `MoreLine`.
+  An app row's text stops 10 px before its figures, or where they would be (today's empty grid column); a problem line wraps to two lines in Normal, as `.app .line.problem`; a row without an action keeps today's 26 px in Normal and a Compact button's 24 px in Compact, so N8 Tray's own figure lines up with the apps'.
 - `Pill`, `Tag`, `AppIcon` (28, 24 small, 18 compact, with the level dot), `ProgressBar`.
 - `IconButton`, `SmallButton` (plain, primary, or a toggle that looks primary when `checked`), `LinkButton`, `LinkSwitch`, `TextLink`, `HeadLink`; armed buttons show `armed`, which Rust sets.
 - `Banner` (`BannerKind` info, attention or problem; glyph, text, detail, progress, two buttons, a link that opens more text).
+  With a `link`, pass the paragraph's `words` too (`format::words(text)`, set once, not on every fill): the words flow in 1.45 line boxes and the link follows the last one on its line, as today's inline "Learn more" (without `words` the paragraph wraps as usual and the link goes under it).
 - `Section` (a labelled region), `SectionHeading` (with `has-links` for links at the right, or `plain` with an app icon for the history), `GroupHeading`, `Divider`, `Switch`, `ToggleRow`.
 - `Say` with `SayLine`s, `ActionsRow`, `ComponentRow`, `OpenLinks`, `KeyValues` (values wrap), `WarningList`, `Table` (text cells wrap, number columns keep their width; row labels from `view::format::table_row_label`).
+  A first cell's `small` follows the name on its line while both fit, as today's inline `<small>`, and goes under the name when not; the first column's least width is the longer of the two longest words, never more than the room the other columns leave in a section (`card-width`), so the table never runs past its card (a word wider than that breaks inside).
 - `Spark`, `Chart` and `ChartLegend`: path commands from `view::format::spark` and `chart`, words from `chart_words`.
 - `ScrollArea`: the one scrolling part of a view.
+- `FocusProbe`: where the focused control is, for the keyboard test only; the headless platform's clock moves only when a test calls `gallery::advance`, so a smooth scroll or a timer ends exactly when the test says.
 - `TooltipLayer` is the window's; any control or `TipArea` with a `tooltip` shows it once per hover, disabled controls included.
 
 ## Behaviour the kit gives every view
@@ -193,7 +209,8 @@ Fixtures for shots: `busy`, `healthy`, `trouble`, `watching`, `updating`, `updat
 - Every open by the tray icon shows the hub, as today; the tray's status line opens the status details; either way Back leads only to the hub.
 - A new view puts the keyboard focus at its top, where a screen reader says its title (`Nav.title`, which the router sets), and Tab goes on to its first control.
 - Keyboard: every control takes the focus from Tab and shows the ring; `AppRow` moves with Up, Down, Home, End, Left and Right as `keyboard.ts` does (`RowFocus`), and Rust can focus a row by app id (`RowFocus.to-id`), even a row a reorder just made anew.
-- Focusing a control in the list scrolls it into view; the title bar's and bottom bar's controls never scroll the list.
+- Focusing a control in the list scrolls it into view, by the least distance that shows it; the title bar's and bottom bar's controls never scroll the list.
+  The scroll is Slint's own (a newly focused item scrolls every `Flickable` around it into view, smoothly unless Windows' animations are off); the kit adds none, so there is one scroll, never two that add up.
 - An action that asks to confirm is armed by the first click for 4 seconds, held by app, action and component in Rust, so a refresh or a reordered list keeps it on its app; any view change and hiding the window disarm everything.
 - A panel (or one app's history) whose app leaves the snapshot falls back to the hub, and Back forgets views of apps that are gone.
 - Escape goes back, or in the hub hides the window; Back returns to the view before.
@@ -201,6 +218,7 @@ Fixtures for shots: `busy`, `healthy`, `trouble`, `watching`, `updating`, `updat
 ## Rules for every view
 
 - Words and numbers come from Rust (`view::format`, ported from `format.ts` and `model.ts` with today's rounding), never formatted in Slint.
-- Every control is in a bar (the title bar or the bottom bar, `in-bar: true`) or inside the view's `ScrollArea`: only `in-bar` keeps a control from scrolling the list (`tab_through` checks it).
+- Every control is in a bar (the title bar or the bottom bar, `in-bar: true`) or inside the view's `ScrollArea` (`tab_through` checks it).
+  Room below a list's last row (padding, the flyout's 6 px) goes inside the `ScrollArea`, as today's, so the last row scrolls up to its own room above the bottom bar.
 - Do not use whole-PC memory (`memory.freeGb`, `memory.totalGb`, `memory.level`, `memory.system`): it is gone from N8 Tray (D34).
 - Show the real N8 icon (`view::icons::n8tray()`, or `app/src-tauri/icons/128x128.png` in Slint) wherever the app's own icon shows.

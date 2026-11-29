@@ -12,8 +12,8 @@ export enum BannerKind { info, attention, problem }
 // while something downloads, and up to two buttons. The buttons sit beside
 // the text, 8 px from it, as today's `margin-left: auto`; when the text
 // would get less than 170 px beside them (`flex: 1 1 170px`) they go under
-// it, 8 px down, at the right. A `link` ("Learn more") is a link of its own
-// on its own line under the text, and opens `more` under it.
+// it, 8 px down, at the right. A `link` ("Learn more") follows the text on
+// its last line, as today's inline link does, and opens `more` under it.
 export component Banner {
     in property <BannerKind> kind: BannerKind.info;
     in property <GlyphName> glyph: GlyphName.none;
@@ -27,6 +27,9 @@ export component Banner {
     // The link's words while closed and open, and the paragraph it opens.
     in property <string> link;
     in property <string> link-open;
+    // With a link: the paragraph's words, split at its spaces (Rust's
+    // `view::format::words`), so the link flows after the last one.
+    in property <[string]> words;
     in property <string> more;
     in-out property <bool> expanded;
     // Announced when it appears or its text changes: a problem at once, the
@@ -45,7 +48,7 @@ export component Banner {
     property <length> beside: root.width - 24px - (root.glyph != GlyphName.none ? 14px + 8px : 0px) - 8px;
     property <bool> wrap-actions: root.has-actions && root.beside - root.actions-width < 170px;
     // The paragraph's line height: the watch note's 1.45, else 1.4.
-    property <float> factor: root.link != "" ? Theme.line-factor * Theme.line-height-note / Theme.line-height : Theme.line-factor;
+    property <float> line-height: root.link != "" ? Theme.line-height-note : Theme.line-height;
 
     accessible-role: groupbox;
     accessible-label: root.text;
@@ -64,6 +67,19 @@ export component Banner {
     m2 := Text {
         visible: false;
         text: root.primary;
+        font-size: Theme.text-small;
+        accessible-role: none;
+    }
+    // A space's width in the paragraph's font, between two letters.
+    space := Text {
+        visible: false;
+        text: "x x";
+        font-size: Theme.text-small;
+        accessible-role: none;
+    }
+    nospace := Text {
+        visible: false;
+        text: "xx";
         font-size: Theme.text-small;
         accessible-role: none;
     }
@@ -101,14 +117,28 @@ export component Banner {
                 horizontal-stretch: 1;
                 alignment: center;
 
-                WrapLabel {
+                // Without `words` the paragraph still shows, the link on
+                // its own line under it (no words are ever lost).
+                if root.link == "" || root.words.length == 0: WrapLabel {
                     text: root.text;
                     font-size: Theme.text-small;
-                    line-height-factor: root.factor;
-                    min-height: self.font-size * (root.link != "" ? Theme.line-height-note : Theme.line-height);
+                    line-height: root.line-height;
                 }
-                if root.link != "": HorizontalLayout {
-                    alignment: start;
+                // The paragraph with its link at the end of its last line,
+                // as today's inline `<button>`: the words flow and wrap at
+                // the spaces between them, each line a 1.45 line box.
+                if root.link != "": FlexboxLayout {
+                    spacing-horizontal: space.preferred-width - nospace.preferred-width;
+                    spacing-vertical: 0px;
+                    accessible-role: AccessibleRole.text;
+                    accessible-label: root.text;
+                    for word in root.words: Label {
+                        text: word;
+                        min-width: self.preferred-width;
+                        font-size: Theme.text-small;
+                        line-height: Theme.line-height-note;
+                        overflow: clip;
+                    }
                     TextLink {
                         text: root.expanded ? root.link-open : root.link;
                         expandable: true;
@@ -126,7 +156,7 @@ export component Banner {
                         text: root.more;
                         font-size: Theme.text-small;
                         color: Theme.muted;
-                        line-height-factor: root.factor;
+                        line-height: root.line-height;
                     }
                 }
                 if root.detail != "": WrapLabel {
