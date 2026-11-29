@@ -110,6 +110,16 @@ fn tabular_digits(text: &str) -> String {
     text.replace('1', "0")
 }
 
+/// A kit widget used beyond what it can do (`Theme.misuse`): a mistake in
+/// the views, so debug and test builds stop on it and a release build logs
+/// it.
+fn misuse(what: &str) {
+    if cfg!(debug_assertions) {
+        panic!("{what}");
+    }
+    tracing::error!("{what}");
+}
+
 /// Sets a choice on a window's `Theme` global (the shell's window or the
 /// gallery: `apply(&ui.global::<Theme>(), &choice)`).
 pub fn apply(theme: &Theme<'_>, choice: &Choice) {
@@ -117,6 +127,7 @@ pub fn apply(theme: &Theme<'_>, choice: &Choice) {
     theme.set_contrast(choice.contrast.is_some());
     theme.set_font_family(choice.font.into());
     theme.on_tabular_digits(|text| tabular_digits(&text).into());
+    theme.on_misuse(|what| misuse(&what));
     if let Some(c) = choice.contrast {
         theme.set_system(UiColors {
             canvas: color(c.canvas),

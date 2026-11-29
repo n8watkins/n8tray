@@ -117,8 +117,14 @@ export global Theme {
     // through `tabular`, which keeps the text when nothing sets this.
     pure callback tabular-digits(string) -> string;
     public pure function tabular(text: string) -> string {
-        return tabular-digits(text) == "" ? text : tabular-digits(text);
+        let digits = tabular-digits(text);
+        return digits == "" ? text : digits;
     }
+
+    // A kit widget asked for more than it can do (a `Table` of more columns
+    // than it has measures for). Rust sets it in `view::theme::apply`: a
+    // panic in debug and test builds, an error in the log in release builds.
+    pure callback misuse(string);
 
     // Where a line's baseline sits below the top of its line box (`line`
     // tall) in today's window, for text of `size`: Chromium rounds the
