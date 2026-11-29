@@ -1,8 +1,86 @@
-// Settings (lane: settings and about). A stub until that lane lands; it
-// owns this file, `settings-model.slint` and `src/view/settings.rs`.
-import { TitleBar, ScrollArea, Say, SayLine } from "../widgets.slint";
-import { Nav } from "../nav.slint";
-import { SettingsModel } from "settings-model.slint";
+// N8 Tray's settings (`Settings.tsx` with `UpdateBanner.tsx`): the switches
+// that change how it runs, the update banner, the window's density and
+// height (D35), which apps it shows, and the files. Lane: settings and
+// about; owns this file, `settings-model.slint` and `src/view/settings.rs`.
+import {
+    Theme, TitleBar, ScrollArea, Section, SectionHeading, ToggleRow, ActionsRow,
+    SmallButton, Banner, BannerKind, GlyphName, OpenLinks, SayLine, Label, WrapLabel, Product,
+    Pressable
+} from "../widgets.slint";
+import { Nav, View } from "../nav.slint";
+import { SettingsModel, SettingsHeight } from "settings-model.slint";
+
+// One choice of the window's height: a toggle `SmallButton` that tells
+// the group which arrow key it was given (-1 back, 1 on, -2 the first, 2
+// the last).
+component HeightChoice inherits SmallButton {
+    in property <SettingsHeight> choice;
+    callback step(by: int);
+    text: root.choice.text;
+    tooltip: root.choice.tooltip;
+    checkable: true;
+    checked: root.choice.checked;
+    clicked => {
+        SettingsModel.window-height(root.choice.id);
+    }
+    navigate(event) => {
+        if event.text == Key.LeftArrow || event.text == Key.UpArrow {
+            root.step(-1);
+            return accept;
+        }
+        if event.text == Key.RightArrow || event.text == Key.DownArrow {
+            root.step(1);
+            return accept;
+        }
+        if event.text == Key.Home {
+            root.step(-2);
+            return accept;
+        }
+        if event.text == Key.End {
+            root.step(2);
+            return accept;
+        }
+        reject
+    }
+}
+
+// Today's version line (`<p class="say" style="margin: 4px 10px 0">`),
+// drawn as today's, that opens About: it takes the focus (its ring 2 px
+// round the words) and a click, Enter or Space.
+component VersionLine {
+    in property <string> text;
+    callback clicked();
+
+    forward-focus: p;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-description: "Opens About " + Product.name;
+    accessible-action-default => {
+        root.clicked();
+    }
+    min-width: t.min-width;
+    preferred-width: t.preferred-width;
+    min-height: t.min-height;
+    preferred-height: t.preferred-height;
+    horizontal-stretch: 0;
+
+    p := Pressable {
+        width: 100%;
+        height: 100%;
+        ring-outset: 2px;
+        clicked => {
+            root.clicked();
+        }
+
+        t := SayLine {
+            width: 100%;
+            height: 100%;
+            text: root.text;
+            color: p.hovered ? Theme.fg : Theme.muted;
+            accessible-role: none;
+        }
+    }
+}
 
 export component SettingsView inherits VerticalLayout {
     TitleBar {
@@ -16,9 +94,228 @@ export component SettingsView inherits VerticalLayout {
         }
     }
     ScrollArea {
-        Say {
-            SayLine {
-                text: SettingsModel.note;
+        // `.flyout-inner`: sections 6 px apart with 10 px at the sides; a
+        // banner's 8 px margin below it wins over the next section's 6 px;
+        // the last section's 6 px margin and the flyout's 6 px below.
+        VerticalLayout {
+            padding-left: Theme.gutter;
+            padding-right: Theme.gutter;
+            padding-top: SettingsModel.error != "" ? 0px : Theme.section-gap;
+            padding-bottom: Theme.section-gap;
+            spacing: Theme.section-gap;
+
+            // `<div class="banner problem" role="alert">`, with no glyph.
+            if SettingsModel.error != "": VerticalLayout {
+                padding-bottom: Theme.banner-gap - Theme.section-gap;
+                Banner {
+                    kind: BannerKind.problem;
+                    text: SettingsModel.error;
+                }
+            }
+
+            Section {
+                label: Product.name;
+                SectionHeading {
+                    text: Product.name;
+                }
+                ToggleRow {
+                    first: true;
+                    text: "Start at sign-in";
+                    hint: SettingsModel.sign-in-hint;
+                    checked: SettingsModel.sign-in-checked;
+                    enabled: SettingsModel.sign-in-enabled;
+                    toggled => {
+                        SettingsModel.setting("launchAtSignIn", !SettingsModel.sign-in-checked);
+                    }
+                }
+                ToggleRow {
+                    text: "Notifications";
+                    hint: "Only for problems, once each";
+                    checked: SettingsModel.notifications;
+                    enabled: SettingsModel.notifications-enabled;
+                    toggled => {
+                        SettingsModel.setting("notifications", !SettingsModel.notifications);
+                    }
+                }
+                ToggleRow {
+                    text: "Check for updates";
+                    hint: SettingsModel.check-updates-hint;
+                    checked: SettingsModel.check-updates;
+                    enabled: SettingsModel.check-updates-enabled;
+                    toggled => {
+                        SettingsModel.setting("checkUpdates", !SettingsModel.check-updates);
+                    }
+                }
+                ToggleRow {
+                    text: "Beta versions";
+                    hint: "Pre-releases, for trying what comes next";
+                    checked: SettingsModel.beta;
+                    enabled: SettingsModel.beta-enabled;
+                    toggled => {
+                        SettingsModel.setting("betaUpdates", !SettingsModel.beta);
+                    }
+                }
+                if SettingsModel.check-now-shown: ActionsRow {
+                    SmallButton {
+                        text: "Check now";
+                        enabled: SettingsModel.check-now-enabled;
+                        clicked => {
+                            SettingsModel.check-now();
+                        }
+                    }
+                }
+            }
+
+            // `<UpdateBanner>`: 6 px below the section (its margin), 8 above
+            // the next.
+            if SettingsModel.update-shown: VerticalLayout {
+                padding-bottom: Theme.banner-gap - Theme.section-gap;
+                Banner {
+                    kind: SettingsModel.update-problem ? BannerKind.problem : BannerKind.info;
+                    glyph: GlyphName.update;
+                    text: SettingsModel.update-text;
+                    detail: SettingsModel.update-detail;
+                    progress: SettingsModel.update-progress;
+                    secondary: SettingsModel.update-secondary;
+                    primary: SettingsModel.update-primary;
+                    secondary-clicked => {
+                        SettingsModel.update-secondary-clicked();
+                    }
+                    primary-clicked => {
+                        SettingsModel.update-primary-clicked();
+                    }
+                }
+            }
+
+            // New (D35): the window's density and height.
+            Section {
+                label: "Window";
+                SectionHeading {
+                    text: "Window";
+                }
+                ToggleRow {
+                    first: true;
+                    text: "Compact";
+                    hint: "One line for each app";
+                    checked: SettingsModel.compact;
+                    enabled: SettingsModel.window-enabled;
+                    toggled => {
+                        SettingsModel.setting("compact", !SettingsModel.compact);
+                    }
+                }
+                // A row like a switch's, with its three choices under the
+                // words (the History range buttons' toggles). One group for
+                // a screen reader, named by its words; the arrow keys, Home
+                // and End move between the choices.
+                Rectangle {
+                    height: 1px;
+                    background: Theme.line;
+                }
+                VerticalLayout {
+                    accessible-role: groupbox;
+                    accessible-label: "Window height";
+                    accessible-description: "How tall the window grows before the list scrolls";
+
+                    VerticalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        padding-top: 7px;
+                        Label {
+                            text: "Window height";
+                        }
+                        WrapLabel {
+                            text: "How tall the window grows before the list scrolls";
+                            font-size: Theme.text-small;
+                            color: Theme.muted;
+                        }
+                    }
+                    ActionsRow {
+                        h0 := HeightChoice {
+                            choice: SettingsModel.heights[0];
+                            enabled: SettingsModel.window-enabled;
+                            step(by) => {
+                                if by > 1 {
+                                    h2.focus-me();
+                                } else if by > 0 {
+                                    h1.focus-me();
+                                }
+                            }
+                        }
+                        h1 := HeightChoice {
+                            choice: SettingsModel.heights[1];
+                            enabled: SettingsModel.window-enabled;
+                            step(by) => {
+                                if by < 0 {
+                                    h0.focus-me();
+                                } else {
+                                    h2.focus-me();
+                                }
+                            }
+                        }
+                        h2 := HeightChoice {
+                            choice: SettingsModel.heights[2];
+                            enabled: SettingsModel.window-enabled;
+                            step(by) => {
+                                if by < -1 {
+                                    h0.focus-me();
+                                } else if by < 0 {
+                                    h1.focus-me();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if SettingsModel.apps.length > 0: Section {
+                label: "Shown in " + Product.name;
+                SectionHeading {
+                    text: "Shown in " + Product.name;
+                }
+                for app[i] in SettingsModel.apps: ToggleRow {
+                    first: i == 0;
+                    show-icon: true;
+                    icon: app.icon;
+                    text: app.name;
+                    hint: app.hint;
+                    checked: app.hosted;
+                    toggled => {
+                        SettingsModel.app-hosted(app.id, !app.hosted);
+                    }
+                }
+                // `<p class="say" style="padding-top: 6px">`: with the
+                // browser's 1em (12 px) margin above and below the paragraph.
+                VerticalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    padding-top: 12px + 6px;
+                    padding-bottom: 10px + 12px;
+                    SayLine {
+                        text: "Each app's panel has its other settings.";
+                    }
+                }
+            }
+
+            Section {
+                label: "Files";
+                OpenLinks {
+                    items: SettingsModel.opens;
+                    open(key) => {
+                        SettingsModel.open(key);
+                    }
+                }
+            }
+
+            // `<p class="say" style="margin: 4px 10px 0; padding: 0">`: it
+            // sits at the section's left edge, and opens About.
+            HorizontalLayout {
+                alignment: start;
+                VersionLine {
+                    text: SettingsModel.version-line;
+                    clicked => {
+                        Nav.go(View.about, "");
+                    }
+                }
             }
         }
     }
