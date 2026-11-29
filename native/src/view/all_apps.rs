@@ -1,14 +1,281 @@
-//! All apps (lane: pinned apps; owns this file, `ui/views/all-apps.slint`,
+//! All apps (no counterpart in today's window; approved 2026-11-25, D32;
+//! lane: pinned apps, which owns this file, `ui/views/all-apps.slint`,
 //! `ui/views/all-apps-model.slint` and `native/tests/goldens/view-all-apps/`).
-//! A stub until it lands.
+//!
+//! `fill` puts both groups, "In the main view" and "Not in the main view"
+//! (`format::all_apps_groups`), into one stable model of rows updated in
+//! place by app id. Each row is the hub's row with its Start or Stop, and a
+//! Pin or Unpin. `wire` connects what the view asks of the shell. Pinning
+//! only changes what is seen, never what runs.
 #![forbid(unsafe_code)]
 
+use std::rc::Rc;
+
+use n8tray_core::model::AppView;
+use slint::{Model, ModelRc, VecModel};
+
+use super::format;
+use super::intent::{self, Intent};
+use super::list;
 use super::router::{Ctx, Models};
+use super::rows;
+use crate::ui::AllAppsItem;
 
 /// The view's golden images (`router::Shot`): add a state here.
 #[cfg(debug_assertions)]
-pub const SHOTS: &[super::router::Shot] = &[super::router::Shot::of("pinned", "pinned")];
+pub const SHOTS: &[super::router::Shot] = &[
+    super::router::Shot::of("pinned", "pinned"),
+    super::router::Shot {
+        compact: true,
+        ..super::router::Shot::of("compact-pinned", "pinned")
+    },
+    // Every app in the main view: one group.
+    super::router::Shot::of("healthy", "healthy"),
+    // An app in trouble outside the pins (in the first group, with Pin).
+    super::router::Shot::of("trouble", "trouble"),
+    // The same, with a Stop pressed once: its button says Confirm.
+    super::router::Shot {
+        stage: Some(stage_armed),
+        ..super::router::Shot::of("armed", "pinned")
+    },
+    // Rows beyond the window: the list scrolls.
+    super::router::Shot::of("scroll", "compactTall"),
+    super::router::Shot::of("empty", "empty"),
+];
 
-pub fn fill(_ui: &dyn Models, _ctx: &mut Ctx) {}
+/// Stop pressed once on VoiceDock: its button says Confirm.
+#[cfg(debug_assertions)]
+fn stage_armed(stage: &mut super::router::Stage) {
+    stage.confirms.press(
+        super::confirm::key("voicedock", "stop", None),
+        true,
+        std::time::Instant::now(),
+    );
+}
 
-pub fn wire(_ui: &dyn Models) {}
+/// Shown while no app is in the hub at all.
+const EMPTY: &str = "No apps yet. An app appears here once it installs its manifest.";
+
+/// What the Pin or Unpin button of `app` says, shows and reads.
+fn pin_words(app: &AppView) -> (&'static str, String, String) {
+    if app.pinned {
+        (
+            "Unpin",
+            format!("Unpin {}", app.name),
+            "Leave the main view. The app keeps running.".into(),
+        )
+    } else {
+        (
+            "Pin",
+            format!("Pin {}", app.name),
+            "Show it in the main view".into(),
+        )
+    }
+}
+
+/// The list: both groups' apps in order, the first of each group carrying
+/// its heading.
+fn items(ctx: &mut Ctx) -> Vec<AllAppsItem> {
+    let s = ctx.snapshot;
+    let mut out = Vec::new();
+    for (heading, apps) in format::all_apps_groups(&s.apps) {
+        for (i, a) in apps.into_iter().enumerate() {
+            let icon = ctx.icons.get(a.icon.as_deref());
+            let row = rows::row_data(a, icon, ctx.confirms, s.legacy_tray, ctx.now);
+            let (text, label, tooltip) = pin_words(a);
+            out.push(AllAppsItem {
+                row,
+                heading: if i == 0 { heading } else { "" }.into(),
+                pinned: a.pinned,
+                pin_text: text.into(),
+                pin_label: label.into(),
+                pin_tooltip: tooltip.into(),
+            });
+        }
+    }
+    out
+}
+
+/// What a row's button asks for: the app's action by both ids; nothing for
+/// a row without one.
+fn act_intent(app: &str, action: &str) -> Option<Intent> {
+    (!app.is_empty() && !action.is_empty()).then(|| Intent::Action {
+        app: app.into(),
+        action: action.into(),
+        component: None,
+    })
+}
+
+/// What Pin or Unpin asks for: the app's `pinned` setting.
+fn pin_intent(app: &str, on: bool) -> Option<Intent> {
+    (!app.is_empty()).then(|| Intent::Setting {
+        key: "pinned".into(),
+        on,
+        app: Some(app.into()),
+    })
+}
+
+pub fn fill(ui: &dyn Models, ctx: &mut Ctx) {
+    let s = ctx.snapshot;
+    let model = ui.all_apps();
+    let items = items(ctx);
+    let none = items.is_empty() && s.problems.is_empty();
+    model.set_empty(if none { EMPTY } else { "" }.into());
+
+    let current = model.get_items();
+    let Some(stable) = current.as_any().downcast_ref::<VecModel<AllAppsItem>>() else {
+        model.set_items(ModelRc::from(Rc::new(VecModel::from(items))));
+        return;
+    };
+    let focus = ui.row_focus();
+    let focused = rows::focused(&focus);
+    let done = list::sync(stable, items, |i| i.row.id.clone());
+    if done.moved {
+        // A row that changed group moved: the keyboard focus stays on its
+        // app.
+        let ids = VecModel::from(stable.iter().map(|i| i.row).collect::<Vec<_>>());
+        rows::refocus(&focus, &focused, &ids);
+    }
+}
+
+pub fn wire(ui: &dyn Models) {
+    let model = ui.all_apps();
+    model.on_act(|id, action| {
+        if let Some(intent) = act_intent(&id, &action) {
+            intent::send(intent);
+        }
+    });
+    model.on_pin(|id, on| {
+        if let Some(intent) = pin_intent(&id, on) {
+            intent::send(intent);
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::fixture;
+    #[cfg(debug_assertions)]
+    use slint::ComponentHandle;
+
+    #[test]
+    fn pin_and_unpin_say_what_they_do_and_that_the_app_keeps_running() {
+        let s = fixture("pinned");
+        let pinned = s.apps.iter().find(|a| a.pinned).unwrap();
+        let (text, label, tip) = pin_words(pinned);
+        assert_eq!(text, "Unpin");
+        assert_eq!(label, format!("Unpin {}", pinned.name));
+        assert!(tip.contains("keeps running"), "{tip}");
+        let loose = s.apps.iter().find(|a| !a.pinned).unwrap();
+        let (text, label, _) = pin_words(loose);
+        assert_eq!(text, "Pin");
+        assert_eq!(label, format!("Pin {}", loose.name));
+    }
+
+    #[test]
+    fn pin_asks_for_the_pinned_setting_of_that_app() {
+        assert_eq!(
+            pin_intent("voicedock", false),
+            Some(Intent::Setting {
+                key: "pinned".into(),
+                on: false,
+                app: Some("voicedock".into()),
+            })
+        );
+        assert_eq!(pin_intent("", true), None);
+        assert_eq!(act_intent("voicedock", ""), None);
+    }
+
+    #[cfg(debug_assertions)]
+    fn filled(shot: &str) -> (super::super::gallery::ViewWindow, Vec<AllAppsItem>) {
+        use super::super::gallery::{Font, Look, view_window};
+        use crate::ui::View;
+        let shot = SHOTS.iter().find(|s| s.state == shot).unwrap();
+        let w = view_window(View::AllApps, shot, Look::Light, Font::Test).unwrap();
+        let items = w.ui.all_apps().get_items().iter().collect();
+        (w, items)
+    }
+
+    /// Two groups, headed once each; a pulled-in app is in the first with Pin;
+    /// every app of the hub is listed, whatever its pin.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn the_groups_list_every_app_and_each_row_says_pin_or_unpin() {
+        let (w, items) = filled("pinned");
+        let s = &w.snapshot;
+        let hub: Vec<_> = format::hub_apps(&s.apps);
+        assert_eq!(items.len(), hub.len());
+        let headings: Vec<&str> = items
+            .iter()
+            .map(|i| i.heading.as_str())
+            .filter(|h| !h.is_empty())
+            .collect();
+        assert_eq!(headings, ["In the main view", "Not in the main view"]);
+        let first_outside = items
+            .iter()
+            .position(|i| i.heading == "Not in the main view")
+            .unwrap();
+        for (n, item) in items.iter().enumerate() {
+            let app = s.apps.iter().find(|a| item.row.id == a.id).unwrap();
+            assert_eq!(app.in_main_view, n < first_outside, "{}", app.id);
+            assert_eq!(item.pinned, app.pinned, "{}", app.id);
+            assert_eq!(item.pin_text, if app.pinned { "Unpin" } else { "Pin" });
+        }
+        assert!(
+            items[..first_outside].iter().any(|i| !i.pinned),
+            "an app pulled in by trouble is in the first group with Pin"
+        );
+        assert!(items[first_outside..].iter().all(|i| !i.pinned));
+        w.ui.hide().unwrap();
+    }
+
+    /// One group when every app is in the main view, and none left out.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_hub_with_every_app_in_the_main_view_has_one_group() {
+        let (w, items) = filled("healthy");
+        assert!(!items.is_empty());
+        assert_eq!(items.iter().filter(|i| !i.heading.is_empty()).count(), 1);
+        assert_eq!(items[0].heading, "In the main view");
+        w.ui.hide().unwrap();
+        let (w, items) = filled("empty");
+        assert!(items.is_empty());
+        assert_eq!(w.ui.all_apps().get_empty(), EMPTY);
+        w.ui.hide().unwrap();
+    }
+
+    /// Start and Stop work as in the hub: each row carries its action's id.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_rows_button_is_the_hubs_start_or_stop() {
+        let (w, items) = filled("pinned");
+        for item in &items {
+            let app = w.snapshot.apps.iter().find(|a| item.row.id == a.id).unwrap();
+            let expected = format::row_action(app)
+                .map(|a| a.id.clone())
+                .unwrap_or_default();
+            assert_eq!(item.row.action_id, expected, "{}", app.id);
+        }
+        w.ui.hide().unwrap();
+    }
+
+    /// The README's keyboard test on a list that scrolls: the bars' controls
+    /// stay outside the list; every row, its button and its Pin or Unpin
+    /// take the focus inside it.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn tab_goes_through_the_bars_and_the_scrolling_list() {
+        use super::super::gallery::tests::tab_through;
+        use crate::ui::View;
+        let shot = SHOTS.iter().find(|s| s.state == "scroll").unwrap();
+        let stops = tab_through(View::AllApps, shot);
+        assert!(stops.bottom > 0.0, "the list scrolls: {stops:?}");
+        // Back and Close.
+        assert_eq!(stops.in_bars, 2, "{stops:?}");
+        let (w, items) = filled("scroll");
+        let buttons = items.iter().filter(|i| i.row.action_id != "").count();
+        assert_eq!(stops.in_list, items.len() + buttons + items.len(), "{stops:?}");
+        w.ui.hide().unwrap();
+    }
+}

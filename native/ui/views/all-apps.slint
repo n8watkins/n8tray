@@ -1,8 +1,11 @@
-// All apps (lane: pinned apps): every app with Pin and Unpin, behind the
-// hub's more line. A stub until that lane lands; it owns this file,
-// `all-apps-model.slint` and `src/view/all_apps.rs`.
-import { TitleBar, ScrollArea, Say, SayLine } from "../widgets.slint";
-import { Nav } from "../nav.slint";
+// All apps (no counterpart in today's window; approved 2026-11-25, D32):
+// every app the hub keeps, in two groups, "In the main view" and "Not in the
+// main view". Each row is the hub's `AppRow` with its Start or Stop, and a
+// Pin or Unpin button after it (the kit's row has room for one button, so
+// this view's own row component adds the second). A row opens the app's
+// panel. Words come from Rust (`view::all_apps`).
+import { Theme, TitleBar, ScrollArea, AppRow, GroupHeading, SmallButton, WrapLabel } from "../widgets.slint";
+import { Nav, View } from "../nav.slint";
 import { AllAppsModel } from "all-apps-model.slint";
 
 export component AllAppsView inherits VerticalLayout {
@@ -17,9 +20,73 @@ export component AllAppsView inherits VerticalLayout {
         }
     }
     ScrollArea {
-        Say {
-            SayLine {
-                text: AllAppsModel.note;
+        // `.list { padding: 2px 6px 4px }` and the flyout's own 6 px at the
+        // bottom, inside the scroll area, as the hub's.
+        VerticalLayout {
+            padding-left: 6px;
+            padding-right: 6px;
+            padding-top: 2px;
+            padding-bottom: 4px + 6px;
+
+            if AllAppsModel.empty != "": VerticalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-top: 24px + Theme.text-body;
+                padding-bottom: 24px + Theme.text-body;
+                WrapLabel {
+                    text: AllAppsModel.empty;
+                    color: Theme.muted;
+                    accessible-role: AccessibleRole.text;
+                    accessible-label: self.text;
+                }
+            }
+            for item[i] in AllAppsModel.items: VerticalLayout {
+                if item.heading != "": GroupHeading {
+                    text: item.heading;
+                }
+                HorizontalLayout {
+                    spacing: 2px;
+                    AppRow {
+                        horizontal-stretch: 1;
+                        app-id: item.row.id;
+                        index: i;
+                        total: AllAppsModel.items.length;
+                        name: item.row.name;
+                        line: item.row.line;
+                        tone: item.row.tone;
+                        memory: item.row.memory;
+                        sub: item.row.sub;
+                        spark-line: item.row.spark-line;
+                        spark-fill: item.row.spark-fill;
+                        level: item.row.level;
+                        icon: item.row.icon;
+                        tooltip: item.row.tooltip;
+                        label: item.row.label;
+                        action: item.row.action;
+                        action-label: item.row.action-label;
+                        action-tooltip: item.row.action-tooltip;
+                        action-enabled: item.row.action-enabled;
+                        armed: item.row.armed;
+                        clicked => {
+                            Nav.go(View.panel, item.row.id);
+                        }
+                        action-clicked => {
+                            AllAppsModel.act(item.row.id, item.row.action-id);
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        padding-right: 4px;
+                        SmallButton {
+                            text: item.pin-text;
+                            label: item.pin-label;
+                            tooltip: item.pin-tooltip;
+                            clicked => {
+                                AllAppsModel.pin(item.row.id, !item.pinned);
+                            }
+                        }
+                    }
+                }
             }
         }
     }
