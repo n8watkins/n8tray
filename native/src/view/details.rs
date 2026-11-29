@@ -19,39 +19,60 @@ use crate::ui::{GlyphName, KeyValue, Level, OpenItem, TableRow, WarningItem};
 /// The view's golden images (`router::Shot`): add a state here.
 #[cfg(debug_assertions)]
 pub const SHOTS: &[super::router::Shot] = &[
-    super::router::Shot::of("busy", "busy"),
-    // Taller windows show the sections below the apps.
+    // The short window cuts the view and scrolls.
+    super::router::Shot {
+        stage: Some(stage_preview),
+        ..super::router::Shot::of("busy", "busy")
+    },
+    // The rest show the whole view (a height no setting has, for the picture
+    // only), with the two warnings today's preview shows.
     super::router::Shot {
         height: WHOLE,
+        stage: Some(stage_preview),
         ..super::router::Shot::of("busy-whole", "busy")
     },
     super::router::Shot {
         compact: true,
         height: WHOLE,
+        stage: Some(stage_preview),
         ..super::router::Shot::of("compact", "busy")
     },
-    // A problem line, a failed update, recent warnings (an error, a repeat,
-    // a long one).
+    // A problem line, and the manifest that could not be read.
+    super::router::Shot {
+        height: WHOLE,
+        stage: Some(stage_preview),
+        ..super::router::Shot::of("trouble", "trouble")
+    },
+    // An error, a repeat and a long message among the warnings.
     super::router::Shot {
         height: WHOLE,
         stage: Some(stage_warnings),
-        ..super::router::Shot::of("trouble", "trouble")
+        ..super::router::Shot::of("warnings", "trouble")
     },
     super::router::Shot {
         height: WHOLE,
+        stage: Some(stage_preview),
         ..super::router::Shot::of("update-failed", "updateFailed")
     },
     super::router::Shot {
         height: WHOLE,
+        stage: Some(stage_preview),
         ..super::router::Shot::of("healthy", "healthy")
+    },
+    // No warnings: "None since ... started."
+    super::router::Shot {
+        height: WHOLE,
+        ..super::router::Shot::of("quiet", "healthy")
     },
     super::router::Shot {
         height: WHOLE,
+        stage: Some(stage_preview),
         ..super::router::Shot::of("watching", "watching")
     },
     // No apps at all: no Apps section.
     super::router::Shot {
         height: WHOLE,
+        stage: Some(stage_preview),
         ..super::router::Shot::of("empty", "empty")
     },
 ];
@@ -61,13 +82,32 @@ pub const SHOTS: &[super::router::Shot] = &[
 const WHOLE: u32 = 1400;
 
 #[cfg(debug_assertions)]
-fn stage_warnings(stage: &mut super::router::Stage) {
-    let warning = |at: &str, level: &str, message: &str, count: u32| WarningView {
+fn warning(at: &str, level: &str, message: &str, count: u32) -> WarningView {
+    WarningView {
         at: at.into(),
         level: level.into(),
         message: message.into(),
         count,
-    };
+    }
+}
+
+/// The two warnings of today's preview (`app/ui/preview/preview.ts`), so a
+/// side-by-side picture compares like with like.
+#[cfg(debug_assertions)]
+fn stage_preview(stage: &mut super::router::Stage) {
+    *stage.warnings = vec![
+        warning("18:02", "warn", "leadscraper: Over its 1 GB warning", 1),
+        warning(
+            "17:41",
+            "warn",
+            "voicedock: could not start: bin/voicedock-hub.exe is missing",
+            3,
+        ),
+    ];
+}
+
+#[cfg(debug_assertions)]
+fn stage_warnings(stage: &mut super::router::Stage) {
     *stage.warnings = vec![
         warning("18:02", "error", "VoiceDock exited with code 1", 1),
         warning(
@@ -308,8 +348,7 @@ mod tests {
         let rows = texts(&overall(&s));
         assert_eq!(rows[0].0, "Status");
         assert_eq!(
-            rows[0].1,
-            "Problem: VoiceDock: Stopped: crashed",
+            rows[0].1, "Problem: VoiceDock: Stopped: crashed",
             "the level, then the reason"
         );
         assert_eq!(rows[1], ("Apps".into(), "1 of 3 running".into()));
@@ -398,10 +437,7 @@ mod tests {
 
     #[test]
     fn only_the_log_and_the_folder_open() {
-        assert_eq!(
-            open_intent("log"),
-            Some(Intent::OpenHost(HostTarget::Log))
-        );
+        assert_eq!(open_intent("log"), Some(Intent::OpenHost(HostTarget::Log)));
         assert_eq!(
             open_intent("folder"),
             Some(Intent::OpenHost(HostTarget::Folder))
