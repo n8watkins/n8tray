@@ -204,7 +204,6 @@ pub fn heights(settings: &SettingsView) -> Vec<SettingsHeight> {
         .map(|(id, text, px)| SettingsHeight {
             id: (*id).into(),
             text: (*text).into(),
-            label: format!("Window height {text}").into(),
             tooltip: format!("{px} px").into(),
             checked: settings.window_height == *id,
         })
@@ -536,6 +535,16 @@ mod tests {
             Some(Intent::OpenHost(HostTarget::Folder))
         );
         assert_eq!(open_intent("log"), Some(Intent::OpenHost(HostTarget::Log)));
+        // Every key a switch of this view sends is one the shell takes.
+        for key in ["notifications", "checkUpdates", "betaUpdates", "compact"] {
+            assert!(
+                crate::commands::set_setting(key, true, None).is_ok(),
+                "{key}"
+            );
+        }
+        for (id, _, _) in HEIGHTS {
+            assert!(crate::commands::set_window_height(id).is_ok(), "{id}");
+        }
         // Not a file link: the release page has its own button.
         assert_eq!(open_intent("release"), None);
         assert_eq!(open_intent("nonsense"), None);
@@ -560,8 +569,12 @@ mod tests {
 
     /// Presses Tab and says where the focus went: (x, top, in the list).
     fn tab(w: &ViewWindow) -> (f32, f32, bool) {
-        use slint::platform::{Key, WindowEvent};
-        let text: slint::SharedString = Key::Tab.into();
+        press(w, slint::platform::Key::Tab.into())
+    }
+
+    /// Presses a key and says where the focus is: (x, top, in the list).
+    fn press(w: &ViewWindow, text: slint::SharedString) -> (f32, f32, bool) {
+        use slint::platform::WindowEvent;
         w.window
             .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
         w.window.dispatch_event(WindowEvent::KeyReleased { text });
@@ -574,21 +587,132 @@ mod tests {
         )
     }
 
+    /// The list's controls in Tab order, each with the number of Tabs that
+    /// reach it from a new window. The first Tab goes to the view's top (its
+    /// title, for a screen reader), which is no control, then the title
+    /// bar's; after the last control Tab goes to the top again, where the
+    /// probe still says where the last control was.
+    fn list_stops(state: &str) -> Vec<(usize, (f32, f32, bool))> {
+        let w = window(state);
+        let mut out: Vec<(usize, (f32, f32, bool))> = Vec::new();
+        let mut before = None;
+        for n in 1..=80 {
+            let at = tab(&w);
+            if before == Some(at) || (!at.2 && !out.is_empty()) {
+                break;
+            }
+            before = Some(at);
+            if at.2 && at.1 > 0.0 {
+                out.push((n, at));
+            }
+        }
+        w.ui.hide().unwrap();
+        out
+    }
+
+    /// Start at sign-in is locked (D33), so it takes no focus: the list's
+    /// stops are Notifications, Check for updates, Beta, Check now, Compact,
+    /// the three heights, the apps' switches, the four files links and the
+    /// version line.
+    #[test]
+    fn the_list_takes_the_focus_in_todays_order() {
+        let stops = list_stops("whole");
+        let apps = fixture("busy").apps.len();
+        assert_eq!(stops.len(), 4 + 1 + 3 + apps + 4 + 1, "{stops:?}");
+        let tops: Vec<f32> = stops.iter().map(|s| s.1.1).collect();
+        assert!(tops.windows(2).all(|t| t[0] <= t[1]), "{tops:?}");
+    }
+
+    /// The window height's three choices are one group: the arrow keys,
+    /// Home and End move the focus between them without choosing, and each
+    /// stays a toggle that says whether it is the one chosen.
+    #[test]
+    fn the_arrow_keys_move_between_the_window_heights() {
+        use slint::platform::Key;
+        let stops = list_stops("whole");
+        // After Notifications, Check for updates, Beta, Check now, Compact.
+        let first = 5;
+        let (short, medium, tall) = (stops[first].1, stops[first + 1].1, stops[first + 2].1);
+        assert!(
+            short.1 == medium.1 && medium.1 == tall.1 && short.0 < medium.0 && medium.0 < tall.0,
+            "{stops:?}"
+        );
+
+        let w = window("whole");
+        for _ in 0..stops[first].0 {
+            tab(&w);
+        }
+        let asked = Rc::new(std::cell::Cell::new(0));
+        let count = asked.clone();
+        w.ui.settings()
+            .on_window_height(move |_| count.set(count.get() + 1));
+        assert_eq!(press(&w, Key::RightArrow.into()), medium);
+        assert_eq!(press(&w, Key::DownArrow.into()), tall);
+        assert_eq!(
+            press(&w, Key::RightArrow.into()),
+            tall,
+            "it stays on the last"
+        );
+        assert_eq!(press(&w, Key::LeftArrow.into()), medium);
+        assert_eq!(press(&w, Key::UpArrow.into()), short);
+        assert_eq!(press(&w, Key::End.into()), tall);
+        assert_eq!(press(&w, Key::Home.into()), short);
+        assert_eq!(asked.get(), 0, "moving chose nothing");
+        // Space chooses the one with the focus.
+        assert_eq!(press(&w, Key::RightArrow.into()), medium);
+        assert_eq!(press(&w, " ".into()), medium);
+        assert_eq!(asked.get(), 1);
+        // Tab leaves the group for the next control as before.
+        assert_eq!(press(&w, Key::End.into()), tall);
+        assert_eq!(tab(&w), stops[first + 3].1);
+        w.ui.hide().unwrap();
+    }
+
+    /// Today's version line, at the end of the view, opens About by the
+    /// mouse or the keyboard, and looks as it did.
+    #[test]
+    fn the_version_line_opens_about() {
+        use crate::ui::{Nav, View};
+        use slint::platform::Key;
+        // The last stop of the list is the version line, alone at the
+        // bottom, at the section's left edge.
+        let stops = list_stops("whole");
+        let (tabs, line) = *stops.last().unwrap();
+        let above = &stops[..stops.len() - 1];
+        assert!(above.iter().all(|s| s.1.1 < line.1), "{stops:?}");
+        assert!(above.iter().all(|s| s.1.0 > line.0), "{stops:?}");
+
+        for key in [Key::Return.into(), " ".into()] {
+            let w = window("whole");
+            assert_eq!(
+                w.ui.settings().get_version_line(),
+                format!("N8 Tray {}", w.snapshot.version)
+            );
+            let went = Rc::new(std::cell::RefCell::new(Vec::new()));
+            let log = went.clone();
+            w.ui.global::<Nav>()
+                .on_go(move |view, id| log.borrow_mut().push((view, id.to_string())));
+            let mut at = (0.0, 0.0, false);
+            for _ in 0..tabs {
+                at = tab(&w);
+            }
+            assert_eq!(at, line);
+            press(&w, key);
+            assert_eq!(*went.borrow(), [(View::About, String::new())]);
+            w.ui.hide().unwrap();
+        }
+    }
+
     /// A refresh keeps the keyboard focus on the control that had it, a
     /// switch among them: toggling one, then the next snapshot, leaves Tab
     /// going on to the next control as it would have.
     #[test]
     fn the_focus_stays_on_a_switch_through_a_refresh() {
-        let probe = window("whole");
-        let stops: Vec<_> = (0..16).map(|_| tab(&probe)).collect();
-        probe.ui.hide().unwrap();
-        let first_in_list = stops.iter().position(|s| s.2).unwrap();
-        // Every control of the list but the last: sign-in (locked, still a stop),
-        // Notifications, Check for updates, Beta, Check now, Compact, the
-        // heights, the apps' switches.
-        for k in first_in_list..first_in_list + 12 {
+        let stops = list_stops("whole");
+        // Every control of the list but the last.
+        for k in 0..stops.len() - 1 {
             let mut w = window("whole");
-            for _ in 0..=k {
+            for _ in 0..stops[k].0 {
                 tab(&w);
             }
             // The toggle that changed what the snapshot says, and a refresh
@@ -602,7 +726,7 @@ mod tests {
             w.ui.hide().unwrap();
             assert_eq!(
                 next,
-                stops[k + 1],
+                stops[k + 1].1,
                 "after stop {k} ({:?}) the focus was lost",
                 stops[k]
             );
@@ -614,16 +738,16 @@ mod tests {
     #[test]
     fn a_toggled_switch_keeps_the_focus_through_the_refresh() {
         use slint::platform::WindowEvent;
+        // Notifications: the list's first stop (Start at sign-in is locked).
+        let (tabs, notifications) = list_stops("whole")[0];
         let mut w = window("whole");
-        // Tab to Notifications: the second stop in the list, after Start at
-        // sign-in (locked, and still a stop).
-        let mut at = (0.0, 0.0, false);
-        let mut in_list = 0;
-        while in_list < 2 {
-            at = tab(&w);
-            in_list += usize::from(at.2);
+        for _ in 0..tabs {
+            tab(&w);
         }
-        let notifications = at;
+        let asked = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let log = asked.clone();
+        w.ui.settings()
+            .on_setting(move |key, on| log.borrow_mut().push((key.to_string(), on)));
         let space: slint::SharedString = " ".into();
         w.window.dispatch_event(WindowEvent::KeyPressed {
             text: space.clone(),
@@ -631,6 +755,8 @@ mod tests {
         w.window
             .dispatch_event(WindowEvent::KeyReleased { text: space });
         w.draw().unwrap();
+        let on = !w.snapshot.settings.notifications;
+        assert_eq!(*asked.borrow(), [("notifications".to_string(), on)]);
         // The host saved it: the next snapshot says so.
         w.snapshot.settings.notifications = !w.snapshot.settings.notifications;
         w.router.fill(&w.ui, &w.snapshot);
@@ -650,21 +776,18 @@ mod tests {
     #[test]
     fn an_apps_switch_keeps_the_focus_when_its_hint_changes() {
         use slint::platform::WindowEvent;
+        // Notifications, Check for updates, Beta, Check now, Compact, Short,
+        // Medium, Tall: the ninth stop in the list is the first app's switch.
+        let stops = list_stops("whole");
+        let (tabs, at) = stops[8];
         let mut w = window("whole");
-        // Start at sign-in (locked, and still a stop), Notifications, Check
-        // for updates, Beta, Check now, Compact, Short, Medium, Tall: the
-        // tenth stop in the list is the first app's switch.
-        let mut n = 0;
-        let mut at = (0.0, 0.0, false);
-        let mut in_list = 0;
-        while in_list < 10 {
-            at = tab(&w);
-            n += 1;
-            assert!(n < 40, "no tenth stop in the list");
-            if at.2 {
-                in_list += 1;
-            }
+        for _ in 0..tabs {
+            tab(&w);
         }
+        let asked = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let log = asked.clone();
+        w.ui.settings()
+            .on_app_hosted(move |id, on| log.borrow_mut().push((id.to_string(), on)));
         let space: slint::SharedString = " ".into();
         w.window.dispatch_event(WindowEvent::KeyPressed {
             text: space.clone(),
@@ -672,14 +795,19 @@ mod tests {
         w.window
             .dispatch_event(WindowEvent::KeyReleased { text: space });
         w.draw().unwrap();
+        let app = w.snapshot.apps[0].id.clone();
+        assert_eq!(*asked.borrow(), [(app, !w.snapshot.apps[0].hosted)]);
+        // The host saved it: the row now says "Uses its own tray icon".
         w.snapshot.apps[0].hosted = !w.snapshot.apps[0].hosted;
         w.router.fill(&w.ui, &w.snapshot);
         w.draw().unwrap();
         let probe = w.ui.focus_probe();
         assert_eq!(probe.get_focused_x(), at.0);
         assert!(!probe.get_focused_in_bar());
+        // Tab goes on to the second app's switch, lower by the new hint.
         let next = tab(&w);
-        assert!(next.2 && next.1 > at.1, "{next:?} {at:?}");
+        assert_eq!(next.0, stops[9].1.0);
+        assert!(next.2 && next.1 > stops[9].1.1, "{next:?} {:?}", stops[9]);
         w.ui.hide().unwrap();
     }
 

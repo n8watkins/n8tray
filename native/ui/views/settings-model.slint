@@ -21,10 +21,10 @@ export struct SettingsApp {
 // One of the window height's three choices (`short`, `medium`, `tall`).
 export struct SettingsHeight {
     id: string,
+    // Its words ("Short"), which a screen reader says in the group
+    // "Window height".
     text: string,
-    // What a screen reader says ("Window height Short").
-    label: string,
-    // The height in pixels ("400 px").
+    // The height in pixels ("400 px"): its tooltip and description.
     tooltip: string,
     checked: bool,
 }
