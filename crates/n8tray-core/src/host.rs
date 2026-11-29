@@ -114,6 +114,12 @@ pub enum Command {
         app: String,
         pinned: bool,
     },
+    /// The app's memory warning in MiB, or `None` to turn it off (D38).
+    /// Outside `settings::MEMORY_WARNING_MB` it is refused.
+    SetMemoryWarning {
+        app: String,
+        mb: Option<u64>,
+    },
     SetLaunchAtSignIn(bool),
     SetNotifications(bool),
     SetUpdateChannel(Channel),
@@ -1597,6 +1603,13 @@ impl Host {
             }
             Command::SetOwnIcon { app, on } => self.change(|s| s.app_mut(&app).own_icon = on),
             Command::SetPinned { app, pinned } => self.change(|s| s.app_mut(&app).pinned = pinned),
+            Command::SetMemoryWarning { app, mb } => {
+                if mb.is_some_and(|mb| !settings::MEMORY_WARNING_MB.contains(&mb)) {
+                    warn!("{app}: a memory warning of {mb:?} MB is out of range, not saved");
+                } else {
+                    self.change(|s| s.app_mut(&app).set_memory_warning(mb));
+                }
+            }
             Command::SetLaunchAtSignIn(on) => {
                 self.change(|s| s.startup.launch_at_sign_in = on);
                 self.apply_sign_in();

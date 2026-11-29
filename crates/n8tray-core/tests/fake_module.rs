@@ -1216,10 +1216,49 @@ fn alerts_when_an_app_goes_over_its_budget() {
             }),
         ),
     );
+    // The manifest's budget alone is a suggestion: past its maximum for
+    // longer than the 10 s hold and its warning's 10 s, nothing (D38).
+    let app = tray.wait_app("hungry", "over the manifest's maximum", |a| {
+        a.running && a.memory_mb.is_some_and(|m| m > 20.0)
+    });
+    assert_eq!(app.suggested_warning_mb, Some(10));
+    assert_eq!(app.memory_warning_mb, None);
+    let over_since = Instant::now();
+    tray.wait_app("hungry", "15 s over the manifest's maximum", |a| {
+        assert_eq!(a.alert, None, "no memory alert without a user setting");
+        assert_eq!(a.level, LevelName::Ok);
+        over_since.elapsed() > Duration::from_secs(15)
+    });
+
+    // The panel's Memory warning: attention, saved for the app, no notice.
+    tray.send(HostCommand::SetMemoryWarning {
+        app: "hungry".into(),
+        mb: Some(16),
+    });
+    let app = tray.wait_app("hungry", "the user's warning", |a| {
+        a.level == LevelName::Attention
+    });
+    assert_eq!(app.alert.as_deref(), Some("Over its 16 MB warning"));
+    assert_eq!(app.memory_warning_mb, Some(16));
+    let saved: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&tray.folders.settings_file).unwrap())
+            .unwrap();
+    assert_eq!(saved["apps"]["hungry"]["budget"], json!({ "warnMb": 16 }));
+    assert!(tray.notices.lock().unwrap().is_empty());
+
+    // A maximum set by hand in the settings file still makes a problem.
+    std::fs::write(
+        &tray.folders.settings_file,
+        json!({ "schemaVersion": 1, "apps": { "hungry": { "budget": { "warnMb": 16, "maxMb": 20 } } } })
+            .to_string(),
+    )
+    .unwrap();
+    tray.send(HostCommand::ReloadSettings);
     let app = tray.wait_app("hungry", "the over-limit alert", |a| {
         a.alert.is_some() && a.level == LevelName::Problem
     });
     assert_eq!(app.alert.as_deref(), Some("Over its 20 MB limit"));
+    assert_eq!(app.memory_warning_mb, Some(16));
     let notices = tray.notices.lock().unwrap().clone();
     assert_eq!(
         notices

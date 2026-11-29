@@ -498,3 +498,27 @@ This entry records what was decided while fixing them; `native/ui/README.md` has
 - **Times in the pictures are the owner's** (the Details review, PR 53): Pacific Standard Time, a fixed UTC-8, on an American 12-hour clock ("08:01 AM"), instead of D36's UTC on a 24-hour clock.
   A picture then shows what the owner's window shows, and its widths ("08:01 AM" is wider than "16:01") match today's window rendered on his PC, which the side-by-side sheets pin to the same zone and locale.
   The window itself has always used the PC's time zone and the user's 12- or 24-hour setting (`format::since`, `n8tray_platform::locale::clock`), as today's `toLocaleTimeString` does.
+
+## D38. Memory warnings are off until the user sets one per app (2026-11-29)
+
+The owner (2026-11-29): each app should have "their own warning limit that can be set", and "by default, there shouldn't even be a memory warning".
+Until now every app had one: the user's hand-edited override, else the manifest's `budget`, else 500 MB to warn and 1500 MB for a problem.
+
+- **Memory alerts come only from the user's settings.** Without a setting an app has no memory warning and no memory problem, whatever its manifest says (`alerts::Budget::resolve`).
+- **The manifest's `warnMb` is a suggestion.** The host publishes it as `AppView.suggestedWarningMb`; the panel marks it "suggested" and takes it when the user turns the warning on (1 GB when there is none).
+  The manifest's `maxMb` is not used at all: a problem level the user never chose would be the same surprise as a default warning.
+- **One user setting per app, "Memory warning"**, off or a value, stored where hand-set overrides always were, `apps.<id>.budget.warnMb`, so there is no new key and no new schema version.
+  `AppView.memoryWarningMb` carries it; `Command::SetMemoryWarning` sets or clears it and removes a `budget` left empty, keeping the rest of a hand-set override.
+  A value outside 16 MB to 1 TB is refused by the native window's intent and by the host, never clamped.
+- **The maximum (the "problem" level that notifies) is not exposed.** A `maxMb` the user set by hand still works as it did, with or without a warning; the panel does not show or change it.
+  One control is easier to understand than two that must be ordered, and the owner asked for a warning, not a notification.
+- **CPU is left as is**: the user's `cpuWarnPercent`, else the manifest's, else 50%, for two minutes, coloring the row only.
+  The owner's words were about memory, and CPU never notifies.
+- `sustainSeconds` still comes from the user's override, else the manifest, else 60 s: it applies to the user's warning.
+- A threshold turned off ends its episode at once, rather than after the 10 s recovery hold.
+- Threshold words drop a trailing ".0": "Over its 1 GB warning", as the panel's choices say it, where the host wrote "1.0 GB".
+- **The contract does not change.** Manifests with `budget` stay valid and keep their meaning as a suggestion.
+  Spec 3.8 still says "Without a budget the host uses warn 500 MB, max 1500 MB and CPU 50%"; that sentence describes the host, not what a manifest may contain, and now differs from it for memory.
+  Rewording it is left to the next contract pull request, which updates the spec, the schema, the fixtures and the Rust types together (AGENTS.md); `Budget::DEFAULT_WARN_MB` and `DEFAULT_MAX_MB` stay in the contract crate unused by the host.
+- **Only the native window has the control.** The Tauri window, which the native one replaces soon, gets the two new fields in its data and no row: its users get the new default and can still set `budget.warnMb` by hand.
+- The fixtures' Lead Scraper keeps "Over its 1 GB warning" through a user setting of 1 GB (`memoryWarningMb: 1024`, with 2 GB suggested), so the trouble pictures still show a reachable state; VoiceDock suggests 2 GB and has no warning.

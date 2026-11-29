@@ -197,7 +197,9 @@ pub struct AppSettings {
     /// line; what is seen only, never what runs (D32). A file without it reads
     /// as pinned, so it needs no new schema version.
     pub pinned: bool,
-    /// The user's alert thresholds, over the manifest's budget.
+    /// The user's alert thresholds. Memory alerts come only from here (D38):
+    /// `budget.warnMb` is the panel's "Memory warning", and a hand-set
+    /// `maxMb`, `cpuWarnPercent` or `sustainSeconds` keeps working as before.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub budget: Option<BudgetOverride>,
     #[serde(flatten)]
@@ -228,6 +230,25 @@ pub struct BudgetOverride {
     pub cpu_warn_percent: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sustain_seconds: Option<u32>,
+}
+
+/// The memory warnings the host takes, in MiB: from 16 MB to 1 TB. Anything
+/// else is refused, never clamped.
+pub const MEMORY_WARNING_MB: std::ops::RangeInclusive<u64> = 16..=1_048_576;
+
+impl AppSettings {
+    /// The user's memory warning in MiB, or `None` when it is off (D38).
+    pub fn memory_warning_mb(&self) -> Option<u64> {
+        self.budget.as_ref().and_then(|b| b.warn_mb)
+    }
+
+    /// Sets the memory warning (`None` turns it off), keeping the rest of a
+    /// hand-set override; an override left empty is removed.
+    pub fn set_memory_warning(&mut self, mb: Option<u64>) {
+        let mut budget = self.budget.take().unwrap_or_default();
+        budget.warn_mb = mb;
+        self.budget = (budget != BudgetOverride::default()).then_some(budget);
+    }
 }
 
 impl Settings {
@@ -607,6 +628,55 @@ mod tests {
         let back: AppSettings = serde_json::from_str(&written).unwrap();
         assert!(!back.pinned);
         assert!(!back.other.contains_key("pinned"), "read as the field");
+    }
+
+    /// The memory warning is `budget.warnMb`: off by default, saved per app,
+    /// and a file with a hand-set override reads and keeps all of it (D38).
+    #[test]
+    fn the_memory_warning_is_saved_per_app_and_keeps_hand_set_overrides() {
+        assert_eq!(AppSettings::default().memory_warning_mb(), None);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(
+            &path,
+            r#"{ "schemaVersion": 1, "apps": {
+                 "leadscraper": { "budget": { "warnMb": 900, "maxMb": 1600, "cpuWarnPercent": 70 } },
+                 "voicedock": { "enabled": true } } }"#,
+        )
+        .unwrap();
+        let loaded = load(&path);
+        assert_eq!(loaded.error, None);
+        assert_eq!(SCHEMA_VERSION, 1);
+        let mut settings = loaded.settings;
+        assert_eq!(settings.app("leadscraper").memory_warning_mb(), Some(900));
+        assert_eq!(settings.app("voicedock").memory_warning_mb(), None);
+
+        // Set on one app, changed on another: the rest of the override stays.
+        settings.app_mut("voicedock").set_memory_warning(Some(2048));
+        settings
+            .app_mut("leadscraper")
+            .set_memory_warning(Some(1024));
+        save(&path, &settings).unwrap();
+        let written: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(written["apps"]["voicedock"]["budget"]["warnMb"], 2048);
+        assert_eq!(written["apps"]["leadscraper"]["budget"]["warnMb"], 1024);
+        assert_eq!(written["apps"]["leadscraper"]["budget"]["maxMb"], 1600);
+        assert_eq!(
+            written["apps"]["leadscraper"]["budget"]["cpuWarnPercent"],
+            70
+        );
+        assert_eq!(load(&path).settings, settings);
+
+        // Off: an override with nothing else left goes; one with more keeps it.
+        settings.app_mut("voicedock").set_memory_warning(None);
+        settings.app_mut("leadscraper").set_memory_warning(None);
+        assert_eq!(settings.app("voicedock").budget, None);
+        let kept = settings.app("leadscraper").budget.unwrap();
+        assert_eq!((kept.warn_mb, kept.max_mb), (None, Some(1600)));
+        save(&path, &settings).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("warnMb"), "{text}");
     }
 
     #[test]

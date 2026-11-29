@@ -176,6 +176,11 @@ pub struct AppView {
     pub processes: Vec<ProcessView>,
     /// A resource alert, such as "Over its 900 MB warning".
     pub alert: Option<String>,
+    /// The user's memory warning in MiB; `None` is off, the default (D38).
+    pub memory_warning_mb: Option<u32>,
+    /// The warning the app's manifest suggests (`budget.warnMb`), offered
+    /// when the user turns one on; never in force by itself.
+    pub suggested_warning_mb: Option<u32>,
     pub history: Option<HistoryView>,
     pub notes: Vec<String>,
 }

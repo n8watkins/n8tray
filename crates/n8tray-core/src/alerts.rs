@@ -1,8 +1,13 @@
-//! Resource alerts per app (plan 3.5): memory over the budget's warning for
-//! `sustainSeconds` is attention, over its maximum for 10 s is a problem, CPU
-//! over its warning for 2 minutes is attention. Recovery needs the figure 10%
-//! below the threshold for 10 s. A problem notifies once per episode; CPU
-//! never notifies, it only colors the row.
+//! Resource alerts per app (plan 3.5): memory over the user's warning for
+//! `sustainSeconds` is attention, over the user's maximum for 10 s is a
+//! problem, CPU over its warning for 2 minutes is attention. Recovery needs
+//! the figure 10% below the threshold for 10 s. A problem notifies once per
+//! episode; CPU never notifies, it only colors the row.
+//!
+//! Memory alerts are the user's alone (D38): without a setting an app has
+//! no memory warning and no memory problem, whatever its manifest says. The
+//! manifest's `warnMb` is only the value suggested when the user turns a
+//! warning on ([`suggested_warning_mb`]).
 
 use chrono::{DateTime, Duration, Utc};
 use n8tray_contract::manifest::Budget as ManifestBudget;
@@ -10,31 +15,30 @@ use n8tray_contract::manifest::Budget as ManifestBudget;
 use crate::model::LevelName;
 use crate::settings::BudgetOverride;
 
-/// The thresholds in force for one app.
+/// The thresholds in force for one app. A memory threshold that is `None`
+/// is off.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Budget {
-    pub warn_mb: f64,
-    pub max_mb: f64,
+    pub warn_mb: Option<f64>,
+    pub max_mb: Option<f64>,
     pub cpu_warn_percent: f64,
     pub sustain_seconds: i64,
 }
 
+/// The memory warning the app's manifest suggests (`budget.warnMb`), shown
+/// when the user turns a warning on; never in force by itself (D38).
+pub fn suggested_warning_mb(manifest: Option<&ManifestBudget>) -> Option<u64> {
+    manifest.and_then(|b| b.warn_mb).filter(|mb| *mb > 0)
+}
+
 impl Budget {
-    /// The user's override over the manifest's budget over the defaults.
+    /// Memory: the user's setting only. CPU and the sustain time: the user's
+    /// override over the manifest's budget over the defaults.
     pub fn resolve(manifest: Option<&ManifestBudget>, user: Option<&BudgetOverride>) -> Budget {
-        let pick_u64 = |u: Option<u64>, m: Option<u64>, d: u64| u.or(m).unwrap_or(d) as f64;
         let pick_u32 = |u: Option<u32>, m: Option<u32>, d: u32| u.or(m).unwrap_or(d);
         Budget {
-            warn_mb: pick_u64(
-                user.and_then(|b| b.warn_mb),
-                manifest.and_then(|b| b.warn_mb),
-                ManifestBudget::DEFAULT_WARN_MB,
-            ),
-            max_mb: pick_u64(
-                user.and_then(|b| b.max_mb),
-                manifest.and_then(|b| b.max_mb),
-                ManifestBudget::DEFAULT_MAX_MB,
-            ),
+            warn_mb: user.and_then(|b| b.warn_mb).map(|mb| mb as f64),
+            max_mb: user.and_then(|b| b.max_mb).map(|mb| mb as f64),
             cpu_warn_percent: pick_u32(
                 user.and_then(|b| b.cpu_warn_percent),
                 manifest.and_then(|b| b.cpu_warn_percent),
@@ -98,9 +102,16 @@ pub struct Alert {
     pub notify: Option<String>,
 }
 
-fn mb_text(mb: f64) -> String {
+/// A threshold in words: "500 MB", "1 GB", "1.5 GB" (GB from 1024 MB, as
+/// the panel's choices say it).
+pub fn mb_text(mb: f64) -> String {
     if mb >= 1024.0 {
-        format!("{:.1} GB", mb / 1024.0)
+        let gb = mb / 1024.0;
+        if mb % 1024.0 == 0.0 {
+            format!("{gb:.0} GB")
+        } else {
+            format!("{gb:.1} GB")
+        }
     } else {
         format!("{mb:.0} MB")
     }
@@ -115,18 +126,25 @@ impl AlertState {
         now: DateTime<Utc>,
     ) -> Alert {
         let mem = memory_mb.unwrap_or(0.0);
-        self.max.step(
-            mem > budget.max_mb,
-            mem < budget.max_mb * RECOVER,
-            Duration::seconds(HOLD_SECONDS),
-            now,
-        );
-        self.warn.step(
-            mem > budget.warn_mb,
-            mem < budget.warn_mb * RECOVER,
-            Duration::seconds(budget.sustain_seconds.max(HOLD_SECONDS)),
-            now,
-        );
+        // A threshold turned off ends its episode at once.
+        match budget.max_mb {
+            Some(max) => self.max.step(
+                mem > max,
+                mem < max * RECOVER,
+                Duration::seconds(HOLD_SECONDS),
+                now,
+            ),
+            None => self.max = Held::default(),
+        }
+        match budget.warn_mb {
+            Some(warn) => self.warn.step(
+                mem > warn,
+                mem < warn * RECOVER,
+                Duration::seconds(budget.sustain_seconds.max(HOLD_SECONDS)),
+                now,
+            ),
+            None => self.warn = Held::default(),
+        }
         if let Some(cpu) = cpu_percent {
             self.cpu.step(
                 cpu > budget.cpu_warn_percent,
@@ -135,15 +153,15 @@ impl AlertState {
                 now,
             );
         }
-        let (level, text) = if self.max.on {
+        let (level, text) = if let (true, Some(max)) = (self.max.on, budget.max_mb) {
             (
                 LevelName::Problem,
-                Some(format!("Over its {} limit", mb_text(budget.max_mb))),
+                Some(format!("Over its {} limit", mb_text(max))),
             )
-        } else if self.warn.on {
+        } else if let (true, Some(warn)) = (self.warn.on, budget.warn_mb) {
             (
                 LevelName::Attention,
-                Some(format!("Over its {} warning", mb_text(budget.warn_mb))),
+                Some(format!("Over its {} warning", mb_text(warn))),
             )
         } else if self.cpu.on {
             (
@@ -183,32 +201,126 @@ mod tests {
 
     fn budget() -> Budget {
         Budget {
-            warn_mb: 500.0,
-            max_mb: 1000.0,
+            warn_mb: Some(500.0),
+            max_mb: Some(1000.0),
             cpu_warn_percent: 50.0,
             sustain_seconds: 60,
         }
     }
 
-    #[test]
-    fn resolves_user_over_manifest_over_defaults() {
-        let manifest = ManifestBudget {
+    fn manifest() -> ManifestBudget {
+        ManifestBudget {
             warn_mb: Some(900),
             max_mb: Some(1600),
             cpu_warn_percent: None,
             sustain_seconds: Some(30),
+        }
+    }
+
+    /// No setting: no memory warning and no memory problem, with or without
+    /// a manifest budget; CPU keeps its default.
+    #[test]
+    fn without_a_user_setting_memory_has_no_threshold() {
+        let d = Budget::resolve(None, None);
+        assert_eq!((d.warn_mb, d.max_mb), (None, None));
+        assert_eq!((d.cpu_warn_percent, d.sustain_seconds), (50.0, 60));
+        let m = Budget::resolve(Some(&manifest()), None);
+        assert_eq!((m.warn_mb, m.max_mb), (None, None));
+        assert_eq!(
+            m.sustain_seconds, 30,
+            "the manifest's sustain still applies"
+        );
+        // An empty override (a file with `"budget": {}`) is no setting.
+        let e = Budget::resolve(Some(&manifest()), Some(&BudgetOverride::default()));
+        assert_eq!((e.warn_mb, e.max_mb), (None, None));
+
+        // However much memory, never an alert.
+        let mut s = AlertState::default();
+        for t in 0..600 {
+            let a = s.step(Some(64_000.0), None, &m, at(t));
+            assert_eq!((a.level, a.text, a.notify), (LevelName::Ok, None, None));
+        }
+    }
+
+    /// The manifest's warning is a suggestion only; its maximum is not used.
+    #[test]
+    fn the_manifest_warning_is_only_a_suggestion() {
+        assert_eq!(suggested_warning_mb(Some(&manifest())), Some(900));
+        assert_eq!(suggested_warning_mb(None), None);
+        let no_warn = ManifestBudget {
+            warn_mb: None,
+            ..manifest()
         };
+        assert_eq!(suggested_warning_mb(Some(&no_warn)), None);
+        let zero = ManifestBudget {
+            warn_mb: Some(0),
+            ..manifest()
+        };
+        assert_eq!(suggested_warning_mb(Some(&zero)), None);
+    }
+
+    /// The user's warning is in force; the manifest's maximum is not.
+    #[test]
+    fn the_user_setting_is_the_warning() {
         let user = BudgetOverride {
+            warn_mb: Some(2048),
+            ..Default::default()
+        };
+        let b = Budget::resolve(Some(&manifest()), Some(&user));
+        assert_eq!(
+            (b.warn_mb, b.max_mb, b.cpu_warn_percent, b.sustain_seconds),
+            (Some(2048.0), None, 50.0, 30)
+        );
+        let mut s = AlertState::default();
+        s.step(Some(3000.0), None, &b, at(0));
+        let a = s.step(Some(3000.0), None, &b, at(30));
+        assert_eq!(a.level, LevelName::Attention);
+        assert_eq!(a.text.as_deref(), Some("Over its 2 GB warning"));
+        assert_eq!(a.notify, None, "a warning never notifies");
+        // Turned off: the episode ends at once.
+        let off = Budget::resolve(Some(&manifest()), None);
+        assert_eq!(
+            s.step(Some(3000.0), None, &off, at(31)).level,
+            LevelName::Ok
+        );
+    }
+
+    /// A hand-set override from before the panel had the setting (any of
+    /// its four keys) keeps working as it did.
+    #[test]
+    fn hand_set_overrides_keep_working() {
+        let user = BudgetOverride {
+            warn_mb: Some(700),
+            max_mb: Some(2000),
+            cpu_warn_percent: Some(80),
+            sustain_seconds: Some(15),
+        };
+        let b = Budget::resolve(Some(&manifest()), Some(&user));
+        assert_eq!(
+            (b.warn_mb, b.max_mb, b.cpu_warn_percent, b.sustain_seconds),
+            (Some(700.0), Some(2000.0), 80.0, 15)
+        );
+        // A maximum alone: a problem without a warning first.
+        let max_only = BudgetOverride {
             max_mb: Some(2000),
             ..Default::default()
         };
-        let b = Budget::resolve(Some(&manifest), Some(&user));
-        assert_eq!(
-            (b.warn_mb, b.max_mb, b.cpu_warn_percent, b.sustain_seconds),
-            (900.0, 2000.0, 50.0, 30)
-        );
-        let d = Budget::resolve(None, None);
-        assert_eq!((d.warn_mb, d.max_mb), (500.0, 1500.0));
+        let b = Budget::resolve(None, Some(&max_only));
+        assert_eq!((b.warn_mb, b.max_mb), (None, Some(2000.0)));
+        let mut s = AlertState::default();
+        s.step(Some(2500.0), None, &b, at(0));
+        let a = s.step(Some(2500.0), None, &b, at(10));
+        assert_eq!(a.level, LevelName::Problem);
+        assert_eq!(a.notify.as_deref(), Some("Over its 2.0 GB limit"));
+    }
+
+    #[test]
+    fn thresholds_read_as_the_panel_says_them() {
+        assert_eq!(mb_text(250.0), "250 MB");
+        assert_eq!(mb_text(1000.0), "1000 MB");
+        assert_eq!(mb_text(1024.0), "1 GB");
+        assert_eq!(mb_text(1536.0), "1.5 GB");
+        assert_eq!(mb_text(4096.0), "4 GB");
     }
 
     #[test]

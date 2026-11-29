@@ -574,6 +574,13 @@ impl AppRuntime {
             namespaced_mb: (namespaced > 0.0).then_some(round1(namespaced)),
             processes: measured.processes,
             alert: alert.and_then(|a| a.text.clone()),
+            memory_warning_mb: settings
+                .memory_warning_mb()
+                .map(|mb| mb.min(u32::MAX as u64) as u32),
+            suggested_warning_mb: crate::alerts::suggested_warning_mb(
+                m.resources.as_ref().and_then(|r| r.budget.as_ref()),
+            )
+            .map(|mb| mb.min(u32::MAX as u64) as u32),
             history: ctx.history.clone(),
             notes,
         };
