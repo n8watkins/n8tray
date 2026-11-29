@@ -26,9 +26,12 @@ pub struct Budget {
 }
 
 /// The memory warning the app's manifest suggests (`budget.warnMb`), shown
-/// when the user turns a warning on; never in force by itself (D38).
+/// when the user turns a warning on; never in force by itself (D38). One the
+/// host would refuse as a setting (below 16 MB, above 1 TB) is not offered.
 pub fn suggested_warning_mb(manifest: Option<&ManifestBudget>) -> Option<u64> {
-    manifest.and_then(|b| b.warn_mb).filter(|mb| *mb > 0)
+    manifest
+        .and_then(|b| b.warn_mb)
+        .filter(|mb| crate::settings::MEMORY_WARNING_MB.contains(mb))
 }
 
 impl Budget {
@@ -91,6 +94,8 @@ pub struct AlertState {
     max: Held,
     cpu: Held,
     notified: bool,
+    /// The memory of the last sample, for [`AlertState::rethreshold`].
+    memory_mb: Option<f64>,
 }
 
 /// What the alerts say now.
@@ -153,6 +158,29 @@ impl AlertState {
                 now,
             );
         }
+        self.memory_mb = Some(mem);
+        self.report(budget)
+    }
+
+    /// The user changed the thresholds between two samples: a memory
+    /// threshold turned off, or moved above the last measured figure, ends
+    /// its episode now rather than at the next sample and its 10 s recovery
+    /// hold; one that is newly crossed waits for the samples as usual.
+    pub fn rethreshold(&mut self, budget: &Budget) -> Alert {
+        let mem = self.memory_mb.unwrap_or(0.0);
+        for (held, threshold) in [
+            (&mut self.max, budget.max_mb),
+            (&mut self.warn, budget.warn_mb),
+        ] {
+            if threshold.is_none_or(|t| held.on && mem <= t) {
+                *held = Held::default();
+            }
+        }
+        self.report(budget)
+    }
+
+    /// What the held conditions say under `budget`.
+    fn report(&mut self, budget: &Budget) -> Alert {
         let (level, text) = if let (true, Some(max)) = (self.max.on, budget.max_mb) {
             (
                 LevelName::Problem,
@@ -257,6 +285,14 @@ mod tests {
             ..manifest()
         };
         assert_eq!(suggested_warning_mb(Some(&zero)), None);
+        // One the host would refuse would make the switch do nothing.
+        for (mb, offered) in [(15, None), (16, Some(16)), (2_000_000, None)] {
+            let b = ManifestBudget {
+                warn_mb: Some(mb),
+                ..manifest()
+            };
+            assert_eq!(suggested_warning_mb(Some(&b)), offered, "{mb}");
+        }
     }
 
     /// The user's warning is in force; the manifest's maximum is not.
@@ -312,6 +348,58 @@ mod tests {
         let a = s.step(Some(2500.0), None, &b, at(10));
         assert_eq!(a.level, LevelName::Problem);
         assert_eq!(a.notify.as_deref(), Some("Over its 2.0 GB limit"));
+    }
+
+    /// A change between two samples: off, or above the last figure, ends
+    /// the episode now; lowered, it waits for the samples.
+    #[test]
+    fn a_changed_threshold_applies_before_the_next_sample() {
+        let warn = |mb| Budget {
+            warn_mb: mb,
+            max_mb: None,
+            ..budget()
+        };
+        let over = |s: &mut AlertState, b: &Budget| {
+            s.step(Some(3000.0), None, b, at(0));
+            s.step(Some(3000.0), None, b, at(60))
+        };
+        let mut s = AlertState::default();
+        assert_eq!(
+            over(&mut s, &warn(Some(2048.0))).level,
+            LevelName::Attention
+        );
+        let a = s.rethreshold(&warn(None));
+        assert_eq!((a.level, a.text), (LevelName::Ok, None));
+
+        let mut s = AlertState::default();
+        over(&mut s, &warn(Some(2048.0)));
+        let a = s.rethreshold(&warn(Some(4096.0)));
+        assert_eq!((a.level, a.text), (LevelName::Ok, None));
+
+        // Still over the new value: the episode goes on, in its words.
+        let mut s = AlertState::default();
+        over(&mut s, &warn(Some(2048.0)));
+        let a = s.rethreshold(&warn(Some(1024.0)));
+        assert_eq!(a.text.as_deref(), Some("Over its 1 GB warning"));
+
+        // Newly crossed: nothing until it has held for `sustainSeconds`.
+        let mut s = AlertState::default();
+        s.step(Some(3000.0), None, &warn(Some(4096.0)), at(0));
+        assert_eq!(s.rethreshold(&warn(Some(2048.0))).level, LevelName::Ok);
+        // A hand-set maximum is kept when the warning goes.
+        let both = Budget {
+            warn_mb: Some(2048.0),
+            max_mb: Some(2500.0),
+            ..budget()
+        };
+        let mut s = AlertState::default();
+        over(&mut s, &both);
+        let a = s.rethreshold(&Budget {
+            warn_mb: None,
+            ..both
+        });
+        assert_eq!(a.level, LevelName::Problem);
+        assert_eq!(a.notify, None, "already notified in this episode");
     }
 
     #[test]

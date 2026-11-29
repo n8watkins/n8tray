@@ -515,10 +515,12 @@ Until now every app had one: the user's hand-edited override, else the manifest'
 - **CPU is left as is**: the user's `cpuWarnPercent`, else the manifest's, else 50%, for two minutes, coloring the row only.
   The owner's words were about memory, and CPU never notifies.
 - `sustainSeconds` still comes from the user's override, else the manifest, else 60 s: it applies to the user's warning.
-- A threshold turned off ends its episode at once, rather than after the 10 s recovery hold.
+- A threshold turned off, or moved above the last measured figure, ends its episode at once: the host applies the change when the command arrives (`AlertState::rethreshold`), so the snapshot it publishes next shows no alert, rather than one more sample (3 s with the window open) and the 10 s recovery hold later.
+  A threshold newly crossed still waits for the samples and `sustainSeconds`.
+- A manifest suggestion the host would refuse as a setting (below 16 MB or above 1 TB) is not offered, so the switch never turns on to a value that is then refused.
 - Threshold words drop a trailing ".0": "Over its 1 GB warning", as the panel's choices say it, where the host wrote "1.0 GB".
 - **The contract does not change.** Manifests with `budget` stay valid and keep their meaning as a suggestion.
-  Spec 3.8 still says "Without a budget the host uses warn 500 MB, max 1500 MB and CPU 50%"; that sentence describes the host, not what a manifest may contain, and now differs from it for memory.
-  Rewording it is left to the next contract pull request, which updates the spec, the schema, the fixtures and the Rust types together (AGENTS.md); `Budget::DEFAULT_WARN_MB` and `DEFAULT_MAX_MB` stay in the contract crate unused by the host.
+  Spec 3.8's sentences on what the host does with a budget are reworded in this pull request to say what it now does: no memory alert without the user's setting, `warnMb` a suggestion, `maxMb` not used.
+  That is wording only: nothing about what a manifest may contain changes, so the schema, the fixtures and the contract types are left alone, and `Budget::DEFAULT_WARN_MB` and `DEFAULT_MAX_MB` stay in the contract crate unused by the host.
 - **Only the native window has the control.** The Tauri window, which the native one replaces soon, gets the two new fields in its data and no row: its users get the new default and can still set `budget.warnMb` by hand.
 - The fixtures' Lead Scraper keeps "Over its 1 GB warning" through a user setting of 1 GB (`memoryWarningMb: 1024`, with 2 GB suggested), so the trouble pictures still show a reachable state; VoiceDock suggests 2 GB and has no warning.

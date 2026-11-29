@@ -1608,6 +1608,7 @@ impl Host {
                     warn!("{app}: a memory warning of {mb:?} MB is out of range, not saved");
                 } else {
                     self.change(|s| s.app_mut(&app).set_memory_warning(mb));
+                    self.rethreshold();
                 }
             }
             Command::SetLaunchAtSignIn(on) => {
@@ -1630,6 +1631,7 @@ impl Host {
                     None => info!("Settings reloaded"),
                 }
                 self.apply_sign_in();
+                self.rethreshold();
             }
             Command::CheckUpdates => self.start_update_check(),
             Command::UpdateInstall(install) => {
@@ -1659,6 +1661,31 @@ impl Host {
         if let Err(e) = self.settings.save() {
             warn!("Settings not saved: {e}");
             self.settings.settings = before;
+        }
+    }
+
+    /// Applies changed alert thresholds before the next sample (D38): the
+    /// snapshot published after the command no longer shows an alert the
+    /// user just turned off.
+    fn rethreshold(&mut self) {
+        let settings = &self.settings.settings;
+        for (id, app) in &mut self.apps {
+            if app.alert.is_none() {
+                continue;
+            }
+            let budget = Budget::resolve(
+                app.manifest()
+                    .resources
+                    .as_ref()
+                    .and_then(|r| r.budget.as_ref()),
+                settings.app(id).budget.as_ref(),
+            );
+            let alert = app.alerts.rethreshold(&budget);
+            let was = app.alert.as_ref().and_then(|a| a.text.clone());
+            if alert.text.is_none() && was.is_some() {
+                info!("{id}: back within its budget");
+            }
+            app.alert = Some(alert);
         }
     }
 

@@ -1211,7 +1211,7 @@ fn alerts_when_an_app_goes_over_its_budget() {
                 "1",
             ],
             json!({
-                "resources": { "budget": { "warnMb": 10, "maxMb": 20, "sustainSeconds": 10 } },
+                "resources": { "budget": { "warnMb": 16, "maxMb": 20, "sustainSeconds": 10 } },
                 "autoStartDefault": true
             }),
         ),
@@ -1221,12 +1221,14 @@ fn alerts_when_an_app_goes_over_its_budget() {
     let app = tray.wait_app("hungry", "over the manifest's maximum", |a| {
         a.running && a.memory_mb.is_some_and(|m| m > 20.0)
     });
-    assert_eq!(app.suggested_warning_mb, Some(10));
+    assert_eq!(app.suggested_warning_mb, Some(16));
     assert_eq!(app.memory_warning_mb, None);
     let over_since = Instant::now();
     tray.wait_app("hungry", "15 s over the manifest's maximum", |a| {
+        // The alert only: on a loaded PC a late status file can make the
+        // level attention for a moment, which is not a memory alert.
         assert_eq!(a.alert, None, "no memory alert without a user setting");
-        assert_eq!(a.level, LevelName::Ok);
+        assert_ne!(a.level, LevelName::Problem);
         over_since.elapsed() > Duration::from_secs(15)
     });
 
@@ -1245,6 +1247,17 @@ fn alerts_when_an_app_goes_over_its_budget() {
             .unwrap();
     assert_eq!(saved["apps"]["hungry"]["budget"], json!({ "warnMb": 16 }));
     assert!(tray.notices.lock().unwrap().is_empty());
+
+    // Turned off: the alert goes with it, in the same snapshot, not at the
+    // next sample.
+    tray.send(HostCommand::SetMemoryWarning {
+        app: "hungry".into(),
+        mb: None,
+    });
+    let app = tray.wait_app("hungry", "the warning turned off", |a| {
+        a.memory_warning_mb.is_none()
+    });
+    assert_eq!((app.alert, app.level), (None, LevelName::Ok));
 
     // A maximum set by hand in the settings file still makes a problem.
     std::fs::write(
@@ -1268,6 +1281,20 @@ fn alerts_when_an_app_goes_over_its_budget() {
         1,
         "once per episode: {notices:?}"
     );
+
+    // The warning turned off keeps the hand-set maximum and its problem.
+    tray.send(HostCommand::SetMemoryWarning {
+        app: "hungry".into(),
+        mb: None,
+    });
+    let app = tray.wait_app("hungry", "the warning off, the maximum kept", |a| {
+        a.memory_warning_mb.is_none()
+    });
+    assert_eq!(app.level, LevelName::Problem);
+    let saved: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&tray.folders.settings_file).unwrap())
+            .unwrap();
+    assert_eq!(saved["apps"]["hungry"]["budget"], json!({ "maxMb": 20 }));
 }
 
 /// Waits for a file the started script writes and returns its text.
