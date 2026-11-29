@@ -1,6 +1,7 @@
-// About N8 Tray (lane: settings and about). A stub until that lane lands;
-// it owns this file, `about-model.slint` and `src/view/about.rs`.
-import { TitleBar, ScrollArea, Say, SayLine, Product } from "../widgets.slint";
+// About N8 Tray (the version line at the end of `Settings.tsx`, on a view of
+// its own). Lane: settings and about; owns this file, `about-model.slint`
+// and `src/view/about.rs`.
+import { Theme, TitleBar, ScrollArea, SayLine, LinkButton, GlyphName, Product } from "../widgets.slint";
 import { Nav } from "../nav.slint";
 import { AboutModel } from "about-model.slint";
 
@@ -16,9 +17,25 @@ export component AboutView inherits VerticalLayout {
         }
     }
     ScrollArea {
-        Say {
+        VerticalLayout {
+            padding-left: Theme.gutter;
+            padding-right: Theme.gutter;
+            padding-top: Theme.section-gap;
+            padding-bottom: Theme.section-gap;
+            spacing: Theme.section-gap;
+
             SayLine {
-                text: Product.name + " " + AboutModel.version;
+                text: AboutModel.version-line;
+            }
+            if AboutModel.release-text != "": HorizontalLayout {
+                alignment: start;
+                LinkButton {
+                    glyph: GlyphName.web;
+                    text: AboutModel.release-text;
+                    clicked => {
+                        AboutModel.open-release();
+                    }
+                }
             }
         }
     }

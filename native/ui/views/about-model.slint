@@ -6,5 +6,10 @@
 export * from "history-model.slint";
 
 export global AboutModel {
-    in-out property <string> version;
+    // "N8 Tray 0.2.0", today's version line.
+    in-out property <string> version-line;
+    // The release page's link while an update names one, "" otherwise.
+    in-out property <string> release-text;
+
+    callback open-release();
 }
