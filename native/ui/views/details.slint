@@ -115,6 +115,15 @@ export component DetailsView inherits VerticalLayout {
         }
     }
 
+    // What a screen reader says when Copy status is pressed: the button's
+    // name stays "Copy status", so the result is announced here, politely.
+    Rectangle {
+        height: 0px;
+        accessible-role: AccessibleRole.text;
+        accessible-label: DetailsModel.copied;
+        accessible-live-region: AccessibleLiveness.polite;
+    }
+
     // "Copied" and "Could not copy" go back to "Copy status" after 2.5 s.
     Timer {
         interval: 2500ms;

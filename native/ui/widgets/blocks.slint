@@ -61,7 +61,9 @@ export component ComponentRow {
     in property <string> memory;
     in property <bool> first;
     accessible-role: groupbox;
-    accessible-label: root.name;
+    // Name, what it does and its memory, as the sighted see them.
+    accessible-label: root.name + (root.line != "" ? ", " + root.line : "")
+        + (root.memory != "" ? ", " + root.memory : "");
     min-height: l.preferred-height;
 
     if !root.first: Rectangle {

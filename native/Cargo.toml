@@ -55,6 +55,13 @@ tracing-subscriber = { version = "0.3.23", default-features = false, features = 
 # Pulse's version (D33).
 tray-icon = "0.27.0"
 
+# The accessibility test walks the window's element tree (roles, labels,
+# states) as a screen reader gets it; the crate is slint's own and is already
+# in the lockfile through the backend selector. It needs the compiler's debug
+# info, which build.rs turns on in debug and test builds.
+[dev-dependencies]
+i-slint-backend-testing = "=1.19.1"
+
 [build-dependencies]
 slint-build = "=1.19.1"
 

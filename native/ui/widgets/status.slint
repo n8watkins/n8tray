@@ -117,6 +117,8 @@ export component AppIcon {
             width: parent.width;
             height: parent.height;
             image-fit: contain;
+            // Decorative: the row's words carry the app and its state.
+            accessible-role: none;
         }
         if !root.has-image: GenericIcon {
             width: parent.width;
