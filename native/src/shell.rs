@@ -9,6 +9,7 @@ use std::cell::RefCell;
 use std::sync::Arc;
 use std::time::Duration;
 
+use n8tray_core::PRODUCT_NAME;
 use n8tray_core::folders::Folders;
 use n8tray_core::host::{Command, Event, HostHandle};
 use n8tray_core::model::HostSnapshot;
@@ -112,7 +113,7 @@ impl Shell {
             Err(e) => {
                 // As the Tauri app, which fails its setup: no hosting without
                 // an icon to reach N8 Tray by (apps keep running).
-                tracing::error!("The tray icon could not be created: {e}; N8 Tray exits");
+                tracing::error!("The tray icon could not be created: {e}; {PRODUCT_NAME} exits");
                 self.exit_code = 1;
                 self.exit();
                 return;
@@ -178,7 +179,7 @@ impl Shell {
             Request::Show => self.show(None),
             Request::Hide => self.hub.hide(false),
             Request::Exit => {
-                info!("Asked to exit by another copy of N8 Tray");
+                info!("Asked to exit by another copy of {PRODUCT_NAME}");
                 self.exit();
             }
         }
@@ -364,7 +365,7 @@ impl Shell {
                 return;
             }
         };
-        info!("Restarting N8 Tray");
+        info!("Restarting {PRODUCT_NAME}");
         self.shutdown();
         let spawned = std::process::Command::new(exe)
             .args(["--restart-after", &std::process::id().to_string()])

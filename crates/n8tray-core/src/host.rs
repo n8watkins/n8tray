@@ -26,6 +26,7 @@ use n8tray_platform::spawn::{SpawnSpec, spawn};
 use n8tray_platform::{folders as pfolders, legacy, memory, signal};
 use tracing::{error, info, warn};
 
+use crate::PRODUCT_NAME;
 use crate::alerts::Budget;
 use crate::demand::{self, DemandState};
 use crate::discovery::{self, Problem};
@@ -152,7 +153,7 @@ pub enum StartError {
 impl std::fmt::Display for StartError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::AnotherHost => f.write_str("another N8 Tray is running"),
+            Self::AnotherHost => write!(f, "another {PRODUCT_NAME} is running"),
             Self::NoRunDir => {
                 f.write_str("there is no runtime folder (XDG_RUNTIME_DIR is not set)")
             }
@@ -264,15 +265,17 @@ fn run_supervised(
         let gave_up = failures.len() >= FAILURES_BEFORE_GIVING_UP;
         let (reason, note) = if gave_up {
             error!(
-                "The N8 Tray host failed ({what}) {} times in 10 minutes; it is not started again. Apps keep running.",
+                "The {PRODUCT_NAME} host failed ({what}) {} times in 10 minutes; it is not started again. Apps keep running.",
                 failures.len()
             );
             (
-                "N8 Tray's app monitor stopped after repeated errors; quit N8 Tray and open it again (apps keep running)".to_string(),
-                "App monitor stopped: open N8 Tray again".to_string(),
+                format!(
+                    "{PRODUCT_NAME}'s app monitor stopped after repeated errors; quit {PRODUCT_NAME} and open it again (apps keep running)"
+                ),
+                format!("App monitor stopped: open {PRODUCT_NAME} again"),
             )
         } else {
-            error!("The N8 Tray host failed ({what}); starting it again");
+            error!("The {PRODUCT_NAME} host failed ({what}); starting it again");
             (failure_reason(now), FAILURE_NOTE.to_string())
         };
         let previous = last.borrow().clone();
@@ -286,7 +289,8 @@ fn run_supervised(
             shown.level = LevelName::Problem;
             shown.headline = "Problem".into();
             shown.reason = Some(reason.clone());
-            shown.tooltip = crate::tooltip::format("N8 Tray: Problem", &[], 0, &[note]);
+            shown.tooltip =
+                crate::tooltip::format(&format!("{PRODUCT_NAME}: Problem"), &[], 0, &[note]);
             emit(Event::Snapshot(Arc::new(shown)));
         }
         if settings::load(&options.folders.settings_file)
@@ -294,7 +298,7 @@ fn run_supervised(
             .notifications
         {
             emit(Event::Notify {
-                title: "N8 Tray: Problem".into(),
+                title: format!("{PRODUCT_NAME}: Problem"),
                 body: reason,
             });
         }
@@ -329,7 +333,7 @@ pub const WATCHING_NOTE: &str = "Watching only: the PowerShell N8 Tray manages a
 /// The plain reason a restarted host shows.
 fn failure_reason(at: DateTime<Utc>) -> String {
     format!(
-        "N8 Tray's app monitor hit an error and restarted at {}; details are in the log",
+        "{PRODUCT_NAME}'s app monitor hit an error and restarted at {}; details are in the log",
         at.with_timezone(&chrono::Local).format("%H:%M")
     )
 }
@@ -497,7 +501,7 @@ impl Host {
         let attention = settings.settings.memory.attention_below_gib;
         let problem = settings.settings.memory.problem_below_gib;
         info!(
-            "N8 Tray {} host started, pid {pid}, modules {}, runtime {}",
+            "{PRODUCT_NAME} {} host started, pid {pid}, modules {}, runtime {}",
             crate::VERSION,
             options.folders.modules.display(),
             run.display()
@@ -552,7 +556,7 @@ impl Host {
                     self.handle(command);
                     while let Ok(next) = commands.try_recv() {
                         if next == Command::Shutdown {
-                            info!("N8 Tray host stopped; apps keep running");
+                            info!("{PRODUCT_NAME} host stopped; apps keep running");
                             return;
                         }
                         self.handle(next);
@@ -562,7 +566,7 @@ impl Host {
             }
             self.tick();
         }
-        info!("N8 Tray host stopped; apps keep running");
+        info!("{PRODUCT_NAME} host stopped; apps keep running");
     }
 
     fn run_dir(&self) -> std::path::PathBuf {
@@ -1295,7 +1299,7 @@ impl Host {
         match action {
             "start" => {
                 if app.manifest().run.is_none() {
-                    return refuse(self, "N8 Tray does not start this app");
+                    return refuse(self, &format!("{PRODUCT_NAME} does not start this app"));
                 }
                 if !app.supported() {
                     return refuse(self, "it does not run on this computer");
@@ -1333,7 +1337,7 @@ impl Host {
             }
             "stop" => {
                 if app.manifest().run.is_none() {
-                    return refuse(self, "N8 Tray does not stop this app");
+                    return refuse(self, &format!("{PRODUCT_NAME} does not stop this app"));
                 }
                 let app = self.apps.get_mut(id).unwrap();
                 app.wanted = false;
@@ -1351,7 +1355,7 @@ impl Host {
             }
             "restart" if !declared_restart => {
                 if app.manifest().run.is_none() {
-                    return refuse(self, "N8 Tray does not restart this app");
+                    return refuse(self, &format!("{PRODUCT_NAME} does not restart this app"));
                 }
                 let app = self.apps.get_mut(id).unwrap();
                 app.wanted = true;
@@ -1925,7 +1929,7 @@ impl Host {
         }
         notes.push(memory.text.clone());
         let tooltip = crate::tooltip::format(
-            &format!("N8 Tray: {headline}"),
+            &format!("{PRODUCT_NAME}: {headline}"),
             &counts.shown_running,
             counts.more.as_ref().map_or(0, |m| m.running as usize),
             &notes,
