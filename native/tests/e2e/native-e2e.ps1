@@ -5,18 +5,24 @@
 # app is started and stopped from its row, a setting is toggled, the window
 # closes when it loses the focus and the exe exits cleanly.
 #
-# Never touches the installed N8 Tray: everything lives under -Work, named to
-# the exe by N8TRAY_HOME (which refuses the real folder).
+# Never touches the installed N8 Tray: the exe runs from a copy under -Work,
+# named to a home under -Work by N8TRAY_HOME (which refuses the real folder),
+# and the run checks afterwards that the real folder and the sign-in entry are
+# as they were.
 #
 #   powershell -File native\tests\e2e\native-e2e.ps1 -Tray <n8tray-native.exe> `
 #     -Fake <n8tray-fake-module.exe> -Out e2e-shots -Activate -TrayClick
 #
 # -Activate   the window takes the focus when it opens, as for a user: needed
 #             for the focus-loss check. Leave it off on a PC someone is
-#             using (the exe then runs with N8TRAY_NO_ACTIVATE and nothing
-#             here takes the focus, the tray click or the focus-loss check).
+#             using (the exe then runs with N8TRAY_NO_ACTIVATE and the
+#             focus-loss check is skipped).
 # -TrayClick  open the window by clicking the tray icon (it opens the
-#             overflow flyout, which takes the focus): runners only.
+#             overflow flyout, which takes the focus): a CI runner only
+#             (CI=true), or with -AllowTrayClickOffCi, and never while another
+#             N8 Tray is running.
+# -SelfTest   fails on purpose after the window opened, to prove that a red
+#             run still writes the report, the pictures and the exit code.
 #
 # Writes to -Out: one picture and one accessibility-tree dump per view,
 # e2e.log and report.json. Every wait is bounded. A failed step stops the run
@@ -29,15 +35,37 @@ param(
   [string]$Work = (Join-Path ([IO.Path]::GetTempPath()) "n8tray-native-e2e"),
   [switch]$Activate,
   [switch]$TrayClick,
+  [switch]$AllowTrayClickOffCi,
+  [switch]$SelfTest,
   [int]$LimitSeconds = 600
 )
 $ErrorActionPreference = "Stop"
-$tray = (Resolve-Path $Tray).Path
+
+# ---- what the script may touch ---------------------------------------------
+# -Tray and -Work must sit inside the temp folder, the CI workspace or the
+# agent scratch folder, and -Work must be a folder of its own below one of
+# them: a mistaken -Work (a drive, a home folder) is refused, as this script
+# deletes things in it.
+function Full($p) { [IO.Path]::GetFullPath($p).TrimEnd('\') }
+function Inside($path, $folder) { (Full $path).StartsWith((Full $folder) + "\", [StringComparison]::OrdinalIgnoreCase) }
+$allowed = @([IO.Path]::GetTempPath(), $env:RUNNER_TEMP, $env:GITHUB_WORKSPACE, $(if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA "agent-scratch" })) | Where-Object { $_ }
+function Allowed($path) { foreach ($a in $allowed) { if (Inside $path $a) { return $true } }; $false }
+$Work = Full $Work
+if (-not (Allowed $Work)) { throw "-Work '$Work' is outside the temp folder, the workspace and the scratch folder" }
+if ((Full $Work) -ieq (Full $env:USERPROFILE) -or (Split-Path -Parent $Work) -eq "" -or $Work.Length -lt 12) { throw "-Work '$Work' is not a folder of its own" }
+$trayOriginal = (Resolve-Path $Tray).Path
+if (-not (Allowed $trayOriginal)) { throw "-Tray '$trayOriginal' is outside the temp folder, the workspace and the scratch folder" }
 $fakeExe = (Resolve-Path $Fake).Path
 if (-not $Icons) { $Icons = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "..\..\..\spec\examples\icons" }
 $icons = (Resolve-Path $Icons).Path
+if ($TrayClick -and $env:CI -ne "true" -and -not $AllowTrayClickOffCi) { throw "-TrayClick opens the taskbar's flyout and takes the focus: it runs on CI only (or with -AllowTrayClickOffCi)" }
+
 New-Item -ItemType Directory -Force $Work, $Out | Out-Null
 $out = (Resolve-Path $Out).Path
+# A run starts from an empty -Out (only what this script writes).
+foreach ($f in "e2e.log", "report.json") { Remove-Item (Join-Path $out $f) -ErrorAction SilentlyContinue }
+Get-ChildItem $out -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "*.png" -or $_.Name -like "tree-*.txt" } | Remove-Item -ErrorAction SilentlyContinue
+if (Test-Path (Join-Path $out "logs")) { Remove-Item -Recurse (Join-Path $out "logs") }
 $root = Join-Path $Work "run"
 $home8 = Join-Path $root "home"
 $started = Get-Date
@@ -54,11 +82,10 @@ public static class W {
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
-  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint f);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
-  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int a, out RECT r, int n);
   // The wheel over a point of the window (client pixels), posted to the
   // window itself: nothing moves the real mouse or takes the focus.
   public static void Wheel(IntPtr h, int x, int y, int notches) {
@@ -68,8 +95,6 @@ public static class W {
     int sx = r.L + x, sy = r.T + y;
     PostMessage(h, 0x020A, (IntPtr)(((-120 * notches) << 16)), (IntPtr)((sy << 16) | (sx & 0xFFFF)));
   }
-  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
-  [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int a, out RECT r, int n);
   public static IntPtr Find(uint pid, string title) {
     IntPtr found = IntPtr.Zero;
     EnumWindows((h, p) => { uint q; GetWindowThreadProcessId(h, out q); if (q == pid) { var s = new StringBuilder(256); GetWindowText(h, s, 256); if (s.ToString() == title) { found = h; return false; } } return true; }, IntPtr.Zero);
@@ -92,20 +117,40 @@ function Step($name, [scriptblock]$body) {
   Log "ok   $name"
 }
 
+# ---- processes ---------------------------------------------------------------
+# Processes of this run: those whose exe is a file inside -Work (exact folder
+# match, not a prefix of a sibling folder's name).
+function Own-Processes { Get-Process | Where-Object { $_.Path -and (Inside $_.Path $Work) } }
+function Other-Trays {
+  # Any other N8 Tray (the installed one, a native build) on this PC.
+  Get-Process | Where-Object { $_.Name -like "n8tray*" -and -not ($_.Path -and (Inside $_.Path $Work)) }
+}
+
 # ---- the home: two stand-in apps ----------------------------------------
-function Status { try { Get-Content -Raw (Join-Path $home8 "status.json") | ConvertFrom-Json } catch { $null } }
+# Files the exe rewrites are read again when a read meets a half-written one.
+function Read-Json($path) {
+  for ($i = 0; $i -lt 5; $i++) {
+    try { return (Get-Content -Raw $path -ErrorAction Stop | ConvertFrom-Json) } catch { Start-Sleep -Milliseconds 100 }
+  }
+  $null
+}
+function Status { Read-Json (Join-Path $home8 "status.json") }
+function Settings { Read-Json (Join-Path $home8 "settings.json") }
 function App-Status($id) { $s = Status; if ($s) { $s.apps | Where-Object { $_.id -eq $id } } }
 
 function Free-Port { $l = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0); $l.Start(); $p = $l.LocalEndpoint.Port; $l.Stop(); $p }
 
 function Install-StandIns {
   # Leftovers of an earlier run in this folder hold its files open.
-  Get-Process | Where-Object { $_.Path -and ($_.Path -like "$Work*" -or $_.Path -eq $tray) } | Stop-Process -Force -ErrorAction SilentlyContinue
+  Own-Processes | Stop-Process -Force -ErrorAction SilentlyContinue
   Start-Sleep -Milliseconds 500
   if (Test-Path $root) { Remove-Item -Recurse -Force $root }
-  New-Item -ItemType Directory -Force (Join-Path $home8 "modules") | Out-Null
+  New-Item -ItemType Directory -Force (Join-Path $home8 "modules"), (Join-Path $Work "bin") | Out-Null
+  # The exe runs from a copy inside -Work, so every process of this run is
+  # found (and only those) by where its exe is.
+  Copy-Item -Force $trayOriginal $script:tray
   # The second app starts unpinned, so the hub has a "more" line to All apps
-  # (pinning is offered there only).
+  # (pinning is offered there only). No "notifications" key: the default is on.
   [IO.File]::WriteAllText((Join-Path $home8 "settings.json"), '{ "schemaVersion": 1, "apps": { "faketwo": { "pinned": false } } }', (New-Object Text.UTF8Encoding $false))
   $apps = @(
     @{ id = "fakeone"; name = "Test app one"; group = "Test"; http = $true; icon = "voicedock.svg" },
@@ -132,20 +177,38 @@ function Install-StandIns {
   }
 }
 
+# What a run must leave alone: the installed N8 Tray's data folder and the
+# sign-in entry. A fingerprint of both, before and after.
+$realFolder = Join-Path $env:LOCALAPPDATA "N8Tray"
+function Real-Fingerprint {
+  $files = if (Test-Path $realFolder) { Get-ChildItem $realFolder -Recurse -File -ErrorAction SilentlyContinue | Sort-Object FullName | ForEach-Object { "$($_.FullName)|$($_.Length)|$($_.LastWriteTimeUtc.Ticks)" } } else { @() }
+  $runKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+  $entries = try { Get-ItemProperty $runKey -ErrorAction Stop | Get-Member -MemberType NoteProperty | Where-Object { $_.Name -like "N8*" -or $_.Name -like "n8*" } | ForEach-Object { "$($_.Name)=$((Get-ItemProperty $runKey).($_.Name))" } } catch { @() }
+  [ordered]@{ folderExists = (Test-Path $realFolder); files = @($files); signIn = @($entries) }
+}
+
 # ---- UI Automation ---------------------------------------------------------
 $UIA = [Windows.Automation.AutomationElement]
 $Desc = [Windows.Automation.TreeScope]::Descendants
-function Name-Cond($name) { New-Object Windows.Automation.PropertyCondition($UIA::NameProperty, $name) }
+$Button = [Windows.Automation.ControlType]::Button
 function Win-El($hwnd) { $UIA::FromHandle($hwnd) }
 
-# The elements of the window whose name matches the regex, buttons first.
-function Find-Els($win, [string]$pattern) {
+# The elements of the window whose name matches the regex. An element that
+# went away while the tree was read (a view changing) is not there.
+function Find-Els($win, [string]$pattern, [switch]$ButtonsOnly, [switch]$NotButtons) {
   $all = $win.FindAll($Desc, [Windows.Automation.Condition]::TrueCondition)
-  foreach ($e in $all) { $n = $e.Current.Name; if ($n -and $n -match $pattern) { $e } }
+  foreach ($e in $all) {
+    try {
+      $n = $e.Current.Name
+      if (-not $n -or $n -notmatch $pattern) { continue }
+      $isButton = $e.Current.ControlType -eq $Button
+    } catch { continue }
+    if ($ButtonsOnly -and -not $isButton) { continue }
+    if ($NotButtons -and $isButton) { continue }
+    $e
+  }
 }
-function Find-Button($win, [string]$pattern) {
-  Find-Els $win $pattern | Where-Object { $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button } | Select-Object -First 1
-}
+function Find-Button($win, [string]$pattern) { Find-Els $win $pattern -ButtonsOnly | Select-Object -First 1 }
 function Wait-Button($win, [string]$pattern, [int]$seconds = 15) {
   Wait-Until "a button named /$pattern/" { try { Find-Button $win $pattern } catch { $null } } $seconds
 }
@@ -170,14 +233,27 @@ function Press($e) {
     return
   }
   if ($e.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref]$p)) { $p.Toggle(); return }
-  throw "'$($e.Current.Name)' cannot be pressed"
+  throw "'$label' cannot be pressed"
 }
+# The tree as text, for the artifact. Best effort: a failure here never hides
+# the failure being reported.
 function Dump-Tree($win, $name) {
-  $lines = foreach ($e in $win.FindAll($Desc, [Windows.Automation.Condition]::TrueCondition)) {
-    $pats = ($e.GetSupportedPatterns() | ForEach-Object { $_.ProgrammaticName.Replace("PatternIdentifiers.Pattern", "") }) -join ","
-    "{0} | '{1}' | {2} | {3}" -f $e.Current.ControlType.ProgrammaticName.Replace("ControlType.", ""), $e.Current.Name, $pats, $e.Current.BoundingRectangle
-  }
-  Set-Content (Join-Path $out "tree-$name.txt") $lines -Encoding utf8
+  try {
+    $lines = foreach ($e in $win.FindAll($Desc, [Windows.Automation.Condition]::TrueCondition)) {
+      try {
+        $pats = ($e.GetSupportedPatterns() | ForEach-Object { $_.ProgrammaticName.Replace("PatternIdentifiers.Pattern", "") }) -join ","
+        "{0} | '{1}' | {2} | {3}" -f $e.Current.ControlType.ProgrammaticName.Replace("ControlType.", ""), $e.Current.Name, $pats, $e.Current.BoundingRectangle
+      } catch { "(an element went away)" }
+    }
+    Set-Content (Join-Path $out "tree-$name.txt") $lines -Encoding utf8
+  } catch { Log "note: the tree of '$name' could not be written: $($_.Exception.Message)" }
+}
+# A toggle's state by its name.
+function Toggle-El($win, $name) {
+  Find-Els $win "^$([regex]::Escape($name))$" -ButtonsOnly | Where-Object { $_.GetSupportedPatterns() -contains [Windows.Automation.TogglePattern]::Pattern } | Select-Object -First 1
+}
+function Toggle-State($win, $name) {
+  try { (Toggle-El $win $name).GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState } catch { $null }
 }
 
 # ---- the window ------------------------------------------------------------
@@ -211,19 +287,25 @@ function Wait-Window { Wait-Until "the window" { if (Window-Visible) { Window-Ha
 
 # Opens the window as a user does: a click on the tray icon (in the overflow
 # flyout when Windows put it there). Falls back to --show without -TrayClick.
+function Shell-Child($class) {
+  $UIA::RootElement.FindFirst([Windows.Automation.TreeScope]::Children, (New-Object Windows.Automation.PropertyCondition($UIA::ClassNameProperty, $class)))
+}
 function Tray-Icon-Click {
-  $trayWnd = $UIA::RootElement.FindFirst([Windows.Automation.TreeScope]::Children, (New-Object Windows.Automation.PropertyCondition($UIA::ClassNameProperty, "Shell_TrayWnd")))
+  $trayWnd = Shell-Child "Shell_TrayWnd"
   if (-not $trayWnd) { return $false }
   $icon = Find-Button $trayWnd "^N8 Tray"
   if (-not $icon) {
     $chevron = Find-Button $trayWnd "^Show Hidden Icons"
     if (-not $chevron) { return $false }
     Press $chevron
-    Start-Sleep -Milliseconds 700
-    foreach ($cls in "TopLevelWindowForOverflowXamlIsland", "NotifyIconOverflowWindow") {
-      $fly = $UIA::RootElement.FindFirst([Windows.Automation.TreeScope]::Children, (New-Object Windows.Automation.PropertyCondition($UIA::ClassNameProperty, $cls)))
-      if ($fly) { $icon = Find-Button $fly "^N8 Tray"; if ($icon) { break } }
-    }
+    # The flyout takes a moment to open: wait for it to hold the icon.
+    $icon = try {
+      Wait-Until "the overflow flyout to show the icon" {
+        foreach ($cls in "TopLevelWindowForOverflowXamlIsland", "NotifyIconOverflowWindow") {
+          try { $fly = Shell-Child $cls; if ($fly) { $b = Find-Button $fly "^N8 Tray"; if ($b) { return $b } } } catch { }
+        }
+      } 10
+    } catch { $null }
   }
   if (-not $icon) { return $false }
   Press $icon
@@ -232,7 +314,7 @@ function Tray-Icon-Click {
 function Open-Window {
   if ($TrayClick) {
     if (-not (Tray-Icon-Click)) {
-      $trayWnd = $UIA::RootElement.FindFirst([Windows.Automation.TreeScope]::Children, (New-Object Windows.Automation.PropertyCondition($UIA::ClassNameProperty, "Shell_TrayWnd")))
+      $trayWnd = Shell-Child "Shell_TrayWnd"
       if ($trayWnd) { Dump-Tree $trayWnd "taskbar" }
       throw "the tray icon was not found in the taskbar or its overflow"
     }
@@ -247,27 +329,50 @@ function Close-Window {
   Wait-Until "the window to hide" { -not (Window-Visible) } 10 | Out-Null
 }
 
-# A view's title bar names it: Back and the title, or the logo and the
-# product name for the hub (the group with that name, or a button).
-function Expect-View($win, $title, $name) {
-  Wait-Until "the $name view ('$title')" { try { Find-Els $win "^$([regex]::Escape($title))$" } catch { $null } } 10 | Out-Null
-  Dump-Tree $win $name
-  Shot (Window-Handle) $name
-}
-
-# ---- the views' titles: the only place they are written ------------------
+# ---- the views -----------------------------------------------------------
+# The titles are the only place the words are written: a view is told apart
+# by its title (a text, not a button: the hub has a Settings button) and by
+# something only it has. The hub has no Back button and has the Settings one;
+# no other view has the Settings button.
 $Titles = @{
   hub = "N8 Tray"; panel = "Test app one"; settings = "Settings"
   about = "About N8 Tray"; details = "Status details"; history = "Resource history"; allApps = "All apps"
 }
+$Unique = @{
+  hub = "^Test app one, "; panel = "^State$"; settings = "^Notifications$"
+  about = "^N8 Tray \d"; details = "^Copy status$"; history = "^Range$"; allApps = "^In the main view$"
+}
+function Is-Hub($win) {
+  (Find-Button $win "^Settings$") -and -not (Find-Button $win "^Back$") -and (Find-Button $win "^Test app one, ") -and (Find-Els $win "^N8 Tray$" -NotButtons)
+}
+function Wait-Hub($win) { Wait-Until "the hub" { try { Is-Hub $win } catch { $null } } 10 | Out-Null }
+function Expect-View($win, $key, $name) {
+  $title = $Titles[$key]
+  Wait-Until "the $key view" {
+    try {
+      $isHub = $key -eq "hub"
+      (Find-Els $win "^$([regex]::Escape($title))$" -NotButtons) -and (Find-Els $win $Unique[$key]) -and
+        ($isHub -eq [bool](Find-Button $win "^Settings$")) -and ($isHub -ne [bool](Find-Button $win "^Back$"))
+    } catch { $null }
+  } 10 | Out-Null
+  Dump-Tree $win $name
+  Shot (Window-Handle) $name
+}
+function Back-To-Hub($win) { Press (Wait-Button $win "^Back$"); Wait-Hub $win }
 
 # ---- the run ---------------------------------------------------------------
+$tray = Join-Path $Work "bin\n8tray-native.exe"
 $trayProc = $null
-$watchdog = Start-Process powershell -WindowStyle Hidden -PassThru -ArgumentList "-NoProfile", "-Command", "Start-Sleep $($LimitSeconds + 60); Get-Process | Where-Object { `$_.Path -like '$($Work)*' -or `$_.Path -eq '$tray' } | Stop-Process -Force"
+$watchdog = $null
+$failed = $false
 try {
   Log "START (limit $LimitSeconds s, activate=$([bool]$Activate), trayClick=$([bool]$TrayClick))"
-  $realFolder = Join-Path $env:LOCALAPPDATA "N8Tray"
-  $realBefore = if (Test-Path $realFolder) { (Get-ChildItem $realFolder -Recurse -File -ErrorAction SilentlyContinue | Measure-Object LastWriteTime -Maximum).Maximum } else { $null }
+  if ($TrayClick -and (Other-Trays)) { throw "another N8 Tray is running on this PC: -TrayClick needs the tray to itself" }
+  # A watchdog outside this script ends the run's processes if it hangs
+  # (paths and times as arguments, nothing built into its code).
+  $watchdog = Start-Process powershell -WindowStyle Hidden -PassThru -ArgumentList "-NoProfile", "-Command", "& { param(`$s, `$w) Start-Sleep `$s; Get-Process | Where-Object { `$_.Path -and `$_.Path.StartsWith(`$w + '\', 'OrdinalIgnoreCase') } | Stop-Process -Force }", ($LimitSeconds + 60), "`"$Work`""
+  $realBefore = Real-Fingerprint
+  $strayBefore = [bool](Other-Trays)
   Install-StandIns
 
   Step "starts in a test home" {
@@ -282,10 +387,11 @@ try {
   Step "the window opens from the tray icon" {
     $h = Open-Window
     $win = Win-El $h
-    Wait-Button $win "^Test app one, " | Out-Null
+    Wait-Hub $win
     Wait-Button $win "more" | Out-Null
-    Expect-View $win $Titles.hub "hub"
-    $report.hub = @{ title = "N8 Tray"; viaTrayIcon = [bool]$TrayClick }
+    Expect-View $win "hub" "hub"
+    $report.hub = @{ title = $Titles.hub; viaTrayIcon = [bool]$TrayClick }
+    if ($SelfTest) { throw "self test: failing on purpose" }
   }
 
   Step "an app starts and stops from its row" {
@@ -312,56 +418,63 @@ try {
   Step "an app's panel opens and goes back" {
     $win = Win-El (Window-Handle)
     Press (Wait-Button $win "^Test app one, ")
-    Expect-View $win $Titles.panel "panel"
-    Press (Wait-Button $win "^Back$")
-    Wait-Button $win "^Test app one, " | Out-Null
+    Expect-View $win "panel" "panel"
+    Back-To-Hub $win
   }
 
   Step "Settings opens, a setting toggles and it goes back" {
     $win = Win-El (Window-Handle)
     Press (Wait-Button $win "^Settings$")
-    Expect-View $win $Titles.settings "settings"
-    $toggle = Find-Els $win "^Notifications$" | Where-Object { $_.GetSupportedPatterns() -contains [Windows.Automation.TogglePattern]::Pattern } | Select-Object -First 1
-    if (-not $toggle) { throw "no Notifications switch in Settings" }
-    $before = $toggle.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState
-    Press $toggle
-    Wait-Until "the switch to change" { (Find-Els $win "^Notifications$" | Where-Object { $_.GetSupportedPatterns() -contains [Windows.Automation.TogglePattern]::Pattern } | Select-Object -First 1).GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne $before } 10 | Out-Null
-    $saved = Wait-Until "settings.json to be written" { $f = Get-ChildItem $home8 -Recurse -Filter "settings.json" | Select-Object -First 1; if ($f) { $f.FullName } } 10
-    $report.settings = "Notifications switched from $before; $saved written"
+    Expect-View $win "settings" "settings"
+    # The seeded file has no "notifications" key (the default is on): after a
+    # press the file must say the opposite of the switch's first state, and
+    # after the second press the same again.
+    $before = Toggle-State $win "Notifications"
+    if ($null -eq $before) { throw "no Notifications switch in Settings" }
+    $wasOn = ($before -eq [Windows.Automation.ToggleState]::On)
+    Press (Toggle-El $win "Notifications")
+    Wait-Until "the switch to change" { $s = Toggle-State $win "Notifications"; $null -ne $s -and $s -ne $before } 10 | Out-Null
+    Wait-Until "settings.json to say notifications is $(-not $wasOn)" { $s = Settings; $s -and ($s.notifications -is [bool]) -and ($s.notifications -eq (-not $wasOn)) } 10 | Out-Null
+    $report.settings = "Notifications went from $wasOn to $(-not $wasOn) in the switch and in settings.json"
     Shot (Window-Handle) "settings-toggled"
-    Press $toggle
+    Press (Toggle-El $win "Notifications")
+    Wait-Until "the switch to change back" { (Toggle-State $win "Notifications") -eq $before } 10 | Out-Null
+    Wait-Until "settings.json to say notifications is $wasOn again" { $s = Settings; $s -and ($s.notifications -is [bool]) -and ($s.notifications -eq $wasOn) } 10 | Out-Null
+    $report.settings += "; and back to $wasOn"
     # About, from the line at the bottom of Settings.
     Press (Scroll-To-Button $win "^N8 Tray( \d|$)")
-    Expect-View $win $Titles.about "about"
+    Expect-View $win "about" "about"
     Press (Wait-Button $win "^Back$")
-    Expect-View $win $Titles.settings "settings-again"
-    Press (Wait-Button $win "^Back$")
-    Wait-Button $win "^Test app one, " | Out-Null
+    Expect-View $win "settings" "settings-again"
+    Back-To-Hub $win
   }
 
   Step "Details and History open and go back" {
     $win = Win-El (Window-Handle)
-    Press (Wait-Button $win "running")
-    Expect-View $win $Titles.details "details"
-    Press (Wait-Button $win "^Back$")
+    # The hub's summary button ("1 of 2 running ..."), not a row.
+    Press (Wait-Button $win "^\d+ of \d+ running")
+    Expect-View $win "details" "details"
+    Back-To-Hub $win
     Press (Wait-Button $win "^History$")
-    Expect-View $win $Titles.history "history"
+    Expect-View $win "history" "history"
     Press (Wait-Button $win "^7 days$")
+    Wait-Until "the 7 days range to be on" { (Toggle-State $win "7 days") -eq [Windows.Automation.ToggleState]::On } 10 | Out-Null
     Shot (Window-Handle) "history-week"
-    Press (Wait-Button $win "^Back$")
-    Wait-Button $win "^Test app one, " | Out-Null
+    Back-To-Hub $win
   }
 
-  Step "All apps opens from the more line and goes back" {
+  Step "All apps opens from the more line, pins an app and goes back" {
     $win = Win-El (Window-Handle)
     Press (Wait-Button $win "more")
-    Expect-View $win $Titles.allApps "all-apps"
+    Expect-View $win "allApps" "all-apps"
     Press (Wait-Button $win "^Pin Test app two$")
     Wait-Button $win "^Unpin Test app two$" | Out-Null
-    Wait-Until "the pin to be saved" { (Get-Content -Raw (Join-Path $home8 "settings.json") | ConvertFrom-Json).apps.faketwo.pinned } 10 | Out-Null
+    Wait-Until "the pin to be saved" { $s = Settings; $s -and ($s.apps.faketwo.pinned -eq $true) } 10 | Out-Null
     Shot (Window-Handle) "all-apps-pinned"
-    Press (Wait-Button $win "^Back$")
+    Back-To-Hub $win
+    # Pinned now: both apps are in the hub and the "more" line is gone.
     Wait-Button $win "^Test app two, " | Out-Null
+    Wait-Until "the more line to go" { -not (Find-Button $win "more") } 10 | Out-Null
   }
 
   if ($Activate) {
@@ -373,6 +486,11 @@ try {
       $other = Start-Process notepad.exe -PassThru
       try {
         Wait-Until "the window to hide on losing the focus" { -not (Window-Visible) } 10 | Out-Null
+        # It hid because the focus went elsewhere, not because it was closed
+        # with the other window.
+        $other.Refresh()
+        if ($other.HasExited) { throw "the other window had gone before the check: the hide may not be a focus loss" }
+        if ($trayProc.HasExited) { throw "the exe exited instead of hiding the window" }
       } finally { Stop-Process -Id $other.Id -Force -ErrorAction SilentlyContinue }
     }
   } else {
@@ -382,31 +500,43 @@ try {
   Step "it exits cleanly" {
     if (-not (Window-Visible)) { Open-Window | Out-Null }
     Start-Process $tray -ArgumentList "--exit" -Wait
-    Wait-Until "the exe to exit" { $trayProc.Refresh(); $trayProc.HasExited } 20 | Out-Null
-    Wait-Until "no process left from the test home" { -not (Get-Process | Where-Object { $_.Path -and $_.Path -like "$root*" }) } 20 | Out-Null
-    $report.exit = "exit code $($trayProc.ExitCode), nothing left running"
+    if (-not $trayProc.WaitForExit(20000)) { throw "the exe did not exit within 20 s of --exit" }
+    if ($trayProc.ExitCode -ne 0) { throw "the exe exited with code $($trayProc.ExitCode), not 0" }
+    Wait-Until "no process left from the test home" { -not (Own-Processes) } 20 | Out-Null
+    $report.exit = "exit code 0, nothing left running"
     $script:trayProc = $null
   }
 
-  $realAfter = if (Test-Path $realFolder) { (Get-ChildItem $realFolder -Recurse -File -ErrorAction SilentlyContinue | Measure-Object LastWriteTime -Maximum).Maximum } else { $null }
-  # On a PC with N8 Tray installed its own copy writes there: only a folder
-  # this run created is a failure.
-  if ($null -eq $realBefore -and $null -ne $realAfter) { throw "the exe wrote to $realFolder, the installed N8 Tray's folder" }
+  Step "the installed N8 Tray's data and sign-in entry are as they were" {
+    $after = Real-Fingerprint
+    $same = ((ConvertTo-Json $realBefore -Depth 4) -eq (ConvertTo-Json $after -Depth 4))
+    if (-not $same) {
+      if ($strayBefore) {
+        # Another N8 Tray runs here and writes its own files: only the
+        # sign-in entry can be held against this run.
+        if ((ConvertTo-Json $realBefore.signIn) -ne (ConvertTo-Json $after.signIn)) { throw "the sign-in entry changed" }
+        $report.notes += "the installed N8 Tray's folder changed while another N8 Tray was running: not held against this run"
+      } else {
+        throw "the installed N8 Tray's folder or sign-in entry changed during the run"
+      }
+    }
+  }
   Log "END"
 } catch {
+  $failed = $true
   Log "STOPPED: $($_.Exception.Message) at line $($_.InvocationInfo.ScriptLineNumber)"
   $report.error = "$($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))"
-  try { $h = Window-Handle; if ($h -ne [IntPtr]::Zero) { Dump-Tree (Win-El $h) "failure"; Shot $h "failure" } } catch { }
+  try { $h = Window-Handle; if ($h -ne [IntPtr]::Zero) { Dump-Tree (Win-El $h) "failure"; Shot $h "failure" } } catch { Log "note: no picture of the failure: $($_.Exception.Message)" }
 } finally {
   if ($trayProc -and -not $trayProc.HasExited) {
     Start-Process $tray -ArgumentList "--exit" -Wait -ErrorAction SilentlyContinue
     try { Wait-Process -Id $trayProc.Id -Timeout 10 } catch { Stop-Process -Id $trayProc.Id -Force -ErrorAction SilentlyContinue }
   }
-  Get-Process | Where-Object { $_.Path -and $_.Path -like "$Work*" } | Stop-Process -Force -ErrorAction SilentlyContinue
-  Stop-Process -Id $watchdog.Id -Force -ErrorAction SilentlyContinue
+  Own-Processes | Stop-Process -Force -ErrorAction SilentlyContinue
+  if ($watchdog) { Stop-Process -Id $watchdog.Id -Force -ErrorAction SilentlyContinue }
   if (Test-Path (Join-Path $home8 "logs")) { Copy-Item -Recurse -Force (Join-Path $home8 "logs") (Join-Path $out "logs") }
   $report | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $out "report.json")
 }
 # A run that stopped early fails the step, after the report is written, so
 # the pictures can never go missing with CI still green.
-if ($report.error) { exit 1 }
+if ($failed) { exit 1 }

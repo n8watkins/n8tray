@@ -395,6 +395,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: native-e2e
+          cache-on-failure: true
           workspaces: |
             .
             native
@@ -410,6 +411,7 @@ jobs:
         with:
           name: native-e2e-windows
           path: native-e2e-shots/
+          retention-days: 7
           if-no-files-found: ignore
 
   # npm run release:check exactly as release-kit's Release workflow runs it:
