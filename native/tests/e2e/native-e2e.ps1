@@ -498,7 +498,10 @@ try {
   }
 
   Step "it exits cleanly" {
-    if (-not (Window-Visible)) { Open-Window | Out-Null }
+    # Exit with the window open. It is opened with --show, not another click
+    # on the icon: a click right after the window hid on losing the focus
+    # reads as the click that closes it, as for a user.
+    if (-not (Window-Visible)) { Start-Process $tray -ArgumentList "--show" -Wait; Wait-Window | Out-Null }
     Start-Process $tray -ArgumentList "--exit" -Wait
     if (-not $trayProc.WaitForExit(20000)) { throw "the exe did not exit within 20 s of --exit" }
     if ($trayProc.ExitCode -ne 0) { throw "the exe exited with code $($trayProc.ExitCode), not 0" }
