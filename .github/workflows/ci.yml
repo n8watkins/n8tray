@@ -364,6 +364,42 @@ jobs:
           name: n8tray-native-windows
           path: native/target/release/n8tray-native.exe
           if-no-files-found: error
+      # The native installer (native/installer): built with NSIS and compared
+      # with a real N8 Tray 0.6.0 install (the release's installer, checked
+      # against its SHA256SUMS), then its flags are tried under a test name.
+      # The installer is built and run here only; nothing is uploaded or
+      # released (native/scripts/check-release.mjs below keeps it so).
+      - name: The native installer reproduces 0.6.0's install
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # NSIS 3.11, the version Tauri's bundler uses, whatever the image ships.
+          $nsis = (Get-Command makensis.exe -ErrorAction SilentlyContinue).Source
+          if (-not $nsis) { $nsis = 'C:\Program Files (x86)\NSIS\makensis.exe' }
+          if (-not (Test-Path $nsis) -or ((& $nsis /VERSION) -ne 'v3.11')) {
+            choco install nsis --version 3.11 --allow-downgrade --force --no-progress -y
+            if ($LASTEXITCODE -ne 0) { throw "choco could not install NSIS 3.11" }
+            $nsis = 'C:\Program Files (x86)\NSIS\makensis.exe'
+          }
+          $nsisVersion = & $nsis /VERSION
+          if ($nsisVersion -ne 'v3.11') { throw "NSIS is $nsisVersion, not v3.11" }
+          Write-Host "NSIS $nsisVersion at $nsis"
+          $dl = Join-Path $env:RUNNER_TEMP 'n8tray-0.6.0'
+          New-Item -ItemType Directory -Force -Path $dl | Out-Null
+          gh release download v0.6.0 --repo n8watkins/n8tray --dir $dl --pattern 'N8Tray_0.6.0_x64-setup.exe' --pattern 'N8Tray_0.6.0_SHA256SUMS.txt'
+          $setup = Join-Path $dl 'N8Tray_0.6.0_x64-setup.exe'
+          $want = (Get-Content (Join-Path $dl 'N8Tray_0.6.0_SHA256SUMS.txt') | Where-Object { $_ -match 'x64-setup\.exe$' } | Select-Object -First 1).Split(' ')[0]
+          $got = (Get-FileHash $setup -Algorithm SHA256).Hash
+          if ($want.ToLowerInvariant() -ne $got.ToLowerInvariant()) { throw "0.6.0 installer hash $got is not the release's $want" }
+          & native\installer\verify-installer.ps1 -Baseline $setup -Exe native\target\release\n8tray-native.exe -Work (Join-Path $env:RUNNER_TEMP 'installer-check') -Makensis $nsis
+      - if: runner.os == 'Windows' && failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installer-check
+          path: ${{ runner.temp }}/installer-check/*.json
+          if-no-files-found: ignore
       # What keeps the native shell out of the installer: the Tauri bundle's
       # files and build step, and App release's commands. The check is tested
       # against bad samples first.
