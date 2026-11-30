@@ -599,3 +599,29 @@ Together with his 2026-11-29 decisions (everything is renamed; Windows native, m
 - **Archived repos:** `n8tray-v1` is renamed `traybay-v1`, still archived.
 - **Developer kit:** stays on GitHub; crates.io only if an outside app wants it.
 - **Bridge and old folder:** R2 follows the last of his four apps' contract 3 releases and comes no later than the second release after R1; the old folder is removed once all four apps are updated, and at most two releases after the rename.
+
+## D41. The native shell ships with the software renderer only (2026-11-30)
+
+D33 left one choice for the real hub screen: whether the switch builds with `software` only, with no Skia.
+The screens are merged, so lane `tidy` compared the two on the owner's PC with `native/scripts/measure.ps1` (release builds, the conformance kit's fake module, no input, each run in its own `N8TRAY_HOME`, windows shown without activation).
+Figures are the tray process's private working set / private bytes in MB, one reading per run, with the PC busy (CPU 58%, 3.9 of 31 GB free); the hub window is 380 by 212 px.
+
+| Build | exe | Modules closed | Closed | Window open | 16 s after hiding |
+|---|---|---|---|---|---|
+| Both renderers, drawing with `software` | 32.0 MB | 45 | 2.36 / 13.78 | 4.72 / 15.76 | 3.17 / 15.48 |
+| Both renderers, drawing with `skia-software` | 32.0 MB | 44 | 2.50 / 13.89 | 5.48 / 16.02 | 3.10 / 16.55 |
+| `software` only | 26.7 MB | 38 | 2.18 / 13.10 | 4.62 / 15.26 | 3.17 / 15.14 |
+
+The installed Tauri 0.6.0 tray read 4.62 / 18.13 at the same time with its window closed.
+Four of the runs were cut short by the script's own guard because the owner's foreground window changed while he used the PC (it also tripped with the window closed, so it was not the tray); the readings above were all taken before that point.
+
+- **The pictures differ by renderer, not by layout.** The window renders the same layout either way.
+  The `software` and `software`-only builds are identical pixel for pixel in the title bar, the app rows, N8 Tray's own row and the bottom bar (the only differences are the memory figures, which differ run to run).
+  Skia draws the same text and icons with different anti-aliasing and glyph positions: about 8 to 14% of the pixels in those static regions differ, by 91 of 255 at the median.
+  The golden pictures of `native/tests/goldens` are rendered by `software`, so `software` is the renderer every test checks and the one whose text matches them.
+- **Memory is a wash in this window, and Skia costs the binary.** Skia adds about 5.3 MB to the exe, loads more modules even when drawing with `software` (45 instead of 38; D33 named `OPENGL32.dll` and `dxcore.dll`, not re-listed here), and its open window held 0.8 MB more working set than `software` here (0.3 MB more private bytes).
+- **Decision: the default build, and so the switch, links `software` only.** `native/Cargo.toml` has `default = ["software"]`; `skia-software` stays an opt-in feature (`cargo build --features skia-software`, then `N8TRAY_RENDERER=skia-software`) for anyone measuring.
+  `main.rs` already falls back to `software` when `N8TRAY_RENDERER` names a renderer the build lacks, so nothing else changes.
+  `measure.ps1`'s two `skia` runs need a build with the feature; on a build without it the script marks them invalid and warns, so it cannot report software's figures under a Skia label.
+- The product name has one source, `n8tray_core::PRODUCT_NAME`: the host, the tray, the report and `main.rs` use the constant, and `native/build.rs` reads it from `crates/n8tray-core/src/lib.rs` as text (a build script cannot link the crate it builds) for the exe's FileDescription and ProductName. Words for the installed Tauri app or the PowerShell tray stay literal; `view::PRODUCT` is still its own literal (the `a11y` lane's files) until the rename lane points it at the constant. A test pins the value, and the rename must change it together with the title table in `native/tests/e2e/native-e2e.ps1`.
+- Not compared: the pictures against today's Tauri window pixel for pixel (a WebView draws text with another engine, so no renderer of ours matches it exactly), and the other screens in Skia (the gallery renders on the headless software platform only).

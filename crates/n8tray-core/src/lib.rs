@@ -30,5 +30,23 @@ pub mod update;
 pub mod util;
 pub mod verify;
 
+/// The product's name as the host words it in its tooltip, notices, refusals
+/// and log lines: the one place to change it (the rename to Traybay is this
+/// line). Words that name the PowerShell tray or the installed Tauri app are
+/// not the product and keep theirs.
+pub const PRODUCT_NAME: &str = "N8 Tray";
+
 /// This host's version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+#[cfg(test)]
+mod tests {
+    /// The window titles, the tray texts and the exe's version details all
+    /// read this name (`native/build.rs` parses it from this file). The rename
+    /// to Traybay must change it together with the title table in
+    /// `native/tests/e2e/native-e2e.ps1`, which spells the name out.
+    #[test]
+    fn the_product_name_is_today_s() {
+        assert_eq!(super::PRODUCT_NAME, "N8 Tray");
+    }
+}

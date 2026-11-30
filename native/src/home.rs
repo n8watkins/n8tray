@@ -8,6 +8,8 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
+use n8tray_core::PRODUCT_NAME;
+
 /// Why the native shell does not start.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refusal {
@@ -20,8 +22,9 @@ pub enum Refusal {
 impl std::fmt::Display for Refusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Refusal::NotSet => f.write_str(
-                "n8tray-native runs only in a home of its own until it replaces N8 Tray: set N8TRAY_HOME to an empty folder (nothing was started or written)",
+            Refusal::NotSet => write!(
+                f,
+                "n8tray-native runs only in a home of its own until it replaces {PRODUCT_NAME}: set N8TRAY_HOME to an empty folder (nothing was started or written)"
             ),
             Refusal::RealHome(path) => write!(
                 f,

@@ -40,6 +40,7 @@ mod ui {
 
 use std::time::{Duration, Instant};
 
+use n8tray_core::PRODUCT_NAME;
 use n8tray_core::folders::Folders;
 use n8tray_core::host::{self, Options};
 use n8tray_platform::single::{self, Instance, Request};
@@ -83,7 +84,7 @@ fn main() {
     ) {
         Ok(home) => home,
         Err(refusal) => {
-            eprintln!("N8 Tray: {refusal}");
+            eprintln!("{PRODUCT_NAME}: {refusal}");
             std::process::exit(EXIT_NOT_ISOLATED);
         }
     };
@@ -142,7 +143,7 @@ fn main() {
     }
 
     if let Err(e) = select_backend() {
-        error!("N8 Tray could not start its window system: {e}");
+        error!("{PRODUCT_NAME} could not start its window system: {e}");
         std::process::exit(1);
     }
     // Taken once the backend is selected, so a request from a later copy
@@ -168,7 +169,7 @@ fn main() {
     match started {
         Ok(host) => shell::with(|s| s.set_host(host)),
         Err(e) => {
-            error!("N8 Tray cannot start: {e}");
+            error!("{PRODUCT_NAME} cannot start: {e}");
             std::process::exit(1);
         }
     }
@@ -178,7 +179,7 @@ fn main() {
         shell::defer(|s| s.show(None));
     }
     info!(
-        "N8 Tray {} started (native shell, {} renderer, home {}){}",
+        "{PRODUCT_NAME} {} started (native shell, {} renderer, home {}){}",
         n8tray_core::VERSION,
         renderer(),
         home.display(),
@@ -222,7 +223,7 @@ fn main() {
         }
     }
     drop(instance);
-    info!("N8 Tray exited ({code})");
+    info!("{PRODUCT_NAME} exited ({code})");
     drop(log_guard);
     std::process::exit(code);
 }
@@ -317,7 +318,7 @@ fn wait_for_exit(pid: u32, limit: Duration) {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    warn!("The previous N8 Tray (pid {pid}) did not exit within {limit:?}");
+    warn!("The previous {PRODUCT_NAME} (pid {pid}) did not exit within {limit:?}");
 }
 
 #[cfg(test)]

@@ -291,9 +291,14 @@ pub struct Budget {
 }
 
 impl Budget {
-    /// The defaults for an app without a budget (spec 3.8).
+    /// Unused by the host since D38: an app has no memory warning until the
+    /// user sets one (the manifest's `warnMb` is only a suggestion). Kept so
+    /// contract 2's crate is unchanged.
     pub const DEFAULT_WARN_MB: u64 = 500;
+    /// Unused by the host since D38 (`maxMb` is not used at all); kept so
+    /// contract 2 is unchanged.
     pub const DEFAULT_MAX_MB: u64 = 1500;
+    /// The CPU level the host still uses without a setting (D38 left CPU as is).
     pub const DEFAULT_CPU_WARN_PERCENT: u32 = 50;
 }
 
