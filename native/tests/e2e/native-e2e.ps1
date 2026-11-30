@@ -255,6 +255,12 @@ function Expect-View($win, $title, $name) {
   Shot (Window-Handle) $name
 }
 
+# ---- the views' titles: the only place they are written ------------------
+$Titles = @{
+  hub = "N8 Tray"; panel = "Test app one"; settings = "Settings"
+  about = "About N8 Tray"; details = "Status details"; history = "Resource history"; allApps = "All apps"
+}
+
 # ---- the run ---------------------------------------------------------------
 $trayProc = $null
 $watchdog = Start-Process powershell -WindowStyle Hidden -PassThru -ArgumentList "-NoProfile", "-Command", "Start-Sleep $($LimitSeconds + 60); Get-Process | Where-Object { `$_.Path -like '$($Work)*' -or `$_.Path -eq '$tray' } | Stop-Process -Force"
@@ -278,7 +284,7 @@ try {
     $win = Win-El $h
     Wait-Button $win "^Test app one, " | Out-Null
     Wait-Button $win "more" | Out-Null
-    Expect-View $win "N8 Tray" "hub"
+    Expect-View $win $Titles.hub "hub"
     $report.hub = @{ title = "N8 Tray"; viaTrayIcon = [bool]$TrayClick }
   }
 
@@ -306,7 +312,7 @@ try {
   Step "an app's panel opens and goes back" {
     $win = Win-El (Window-Handle)
     Press (Wait-Button $win "^Test app one, ")
-    Expect-View $win "Test app one" "panel"
+    Expect-View $win $Titles.panel "panel"
     Press (Wait-Button $win "^Back$")
     Wait-Button $win "^Test app one, " | Out-Null
   }
@@ -314,7 +320,7 @@ try {
   Step "Settings opens, a setting toggles and it goes back" {
     $win = Win-El (Window-Handle)
     Press (Wait-Button $win "^Settings$")
-    Expect-View $win "Settings" "settings"
+    Expect-View $win $Titles.settings "settings"
     $toggle = Find-Els $win "^Notifications$" | Where-Object { $_.GetSupportedPatterns() -contains [Windows.Automation.TogglePattern]::Pattern } | Select-Object -First 1
     if (-not $toggle) { throw "no Notifications switch in Settings" }
     $before = $toggle.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState
@@ -326,9 +332,9 @@ try {
     Press $toggle
     # About, from the line at the bottom of Settings.
     Press (Scroll-To-Button $win "^N8 Tray( \d|$)")
-    Expect-View $win "About N8 Tray" "about"
+    Expect-View $win $Titles.about "about"
     Press (Wait-Button $win "^Back$")
-    Expect-View $win "Settings" "settings-again"
+    Expect-View $win $Titles.settings "settings-again"
     Press (Wait-Button $win "^Back$")
     Wait-Button $win "^Test app one, " | Out-Null
   }
@@ -336,10 +342,10 @@ try {
   Step "Details and History open and go back" {
     $win = Win-El (Window-Handle)
     Press (Wait-Button $win "running")
-    Expect-View $win "Status details" "details"
+    Expect-View $win $Titles.details "details"
     Press (Wait-Button $win "^Back$")
     Press (Wait-Button $win "^History$")
-    Expect-View $win "Resource history" "history"
+    Expect-View $win $Titles.history "history"
     Press (Wait-Button $win "^7 days$")
     Shot (Window-Handle) "history-week"
     Press (Wait-Button $win "^Back$")
@@ -349,7 +355,7 @@ try {
   Step "All apps opens from the more line and goes back" {
     $win = Win-El (Window-Handle)
     Press (Wait-Button $win "more")
-    Expect-View $win "All apps" "all-apps"
+    Expect-View $win $Titles.allApps "all-apps"
     Press (Wait-Button $win "^Pin Test app two$")
     Wait-Button $win "^Unpin Test app two$" | Out-Null
     Wait-Until "the pin to be saved" { (Get-Content -Raw (Join-Path $home8 "settings.json") | ConvertFrom-Json).apps.faketwo.pinned } 10 | Out-Null
