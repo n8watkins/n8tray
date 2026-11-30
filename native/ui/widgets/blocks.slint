@@ -282,6 +282,122 @@ component CellSmall inherits VerticalLayout {
     }
 }
 
+// A cell's widths (nothing shown), as CSS gives a `td` or `th`: its
+// max-content (`preferred-width`, the text on one line, with the padding) and
+// its min-content (`min-width`). A `td` wraps (a number too, as today's
+// "551 MB" does in a narrow Private column), so its min-content is its
+// longest word, the name's or the small's (they wrap apart), never the two
+// side by side. Headings (`th`: nowrap) and tags keep their width
+// (min-content = max-content). The widths come from the measures, never from
+// the laid-out content, which depends on the width.
+component CellMeasure inherits Rectangle {
+    in property <string> text;
+    in property <string> small;
+    in property <string> tag;
+    in property <bool> numeric;
+    in property <bool> first;
+    in property <bool> last;
+    in property <bool> header;
+    // The space between the name and its `<small>`: the cell's font's,
+    // measured once by the table (`Table.space`).
+    in property <length> space;
+    // Also measure the text as it is drawn, without tabular figures (for a
+    // number the table shows: `tabular-extra`).
+    in property <bool> plain;
+    out property <bool> wraps: !root.header && root.tag == "";
+    out property <length> pad-x: (root.first ? 12px : 6px) + (root.last ? 10px : 6px);
+    // The texts are measured `scale` times their size and the widths divided
+    // by it: Slint rounds a text's widths up to a whole pixel, and a table's
+    // columns, which share the width in proportion to those widths, would
+    // otherwise sit up to a pixel per column from today's. Text layout is
+    // linear in the size (unhinted advances, no optical size from the size),
+    // so this is exact to 1/8 px.
+    property <float> scale: 8;
+    out property <length> text-min: max(name.min-width / root.scale, root.small != "" ? small.min-width / root.scale : 0px);
+    out property <length> text-wide: name.preferred-width / root.scale + (root.small != "" ? root.space + small.preferred-width / root.scale : 0px);
+    // How much wider the text is with tabular figures than as drawn, and
+    // its drawn longest word (`plain` only).
+    out property <length> tabular-extra: root.plain ? max(0px, (name.preferred-width - drawn.preferred-width) / root.scale) : 0px;
+    out property <length> plain-min: drawn.min-width / root.scale;
+    // A tag: its words and its 6 px padding on each side.
+    property <length> tag-wide: 12px + tag.preferred-width / root.scale;
+    property <length> wide: root.tag != "" ? root.tag-wide : root.wraps ? root.text-wide : name.preferred-width / root.scale;
+    visible: false;
+    min-width: root.pad-x + (root.wraps ? root.text-min : root.wide);
+    preferred-width: root.pad-x + root.wide;
+    // Placed, so their own sizes never bound the cell's. `clip`, so that a
+    // word-wrapping text's least width is its longest word, not the width of
+    // an ellipsis (Slint's `elide`). Today's `table` sets tabular figures.
+    name := CellText {
+        x: 0;
+        y: 0;
+        overflow: clip;
+        text: Theme.tabular(root.text);
+        font-size: Theme.text-pill * root.scale;
+        font-weight: root.header ? Theme.weight-bold : Theme.weight-normal;
+    }
+    small := CellText {
+        x: 0;
+        y: 0;
+        overflow: clip;
+        text: Theme.tabular(root.small);
+        font-size: Theme.text-pill * 0.833 * root.scale;
+    }
+    tag := Label {
+        x: 0;
+        y: 0;
+        text: root.tag;
+        font-size: Theme.text-tag * root.scale;
+    }
+    drawn := CellText {
+        x: 0;
+        y: 0;
+        overflow: clip;
+        text: root.plain ? root.text : "";
+        font-size: Theme.text-pill * root.scale;
+    }
+}
+
+// One column's widths: the widest of its cells' (CSS's column min-content
+// and max-content), its heading's among them. Slint cannot read a figure
+// from one instance of a repeater, so the table has one of these for each
+// column it can hold (`Table.max-columns`) and reads their widths.
+// `room` (the first column's only) caps the min-content of the cells, never
+// the heading's: the room the other columns' max-contents leave, so the
+// table never runs past its card, and a word wider than that breaks inside.
+component ColumnMeasure {
+    in property <[TableRow]> rows;
+    in property <string> title;
+    in property <bool> numeric;
+    in property <int> index;
+    in property <bool> first;
+    in property <bool> last;
+    in property <length> space;
+    in property <length> room: 100000px;
+    out property <length> max-content: max(head.preferred-width, cells.preferred-width);
+    out property <length> min-content: max(head.min-width, min(cells.min-width, root.pad-x + root.room));
+    // The column's padding, which its widths include.
+    out property <length> pad-x: (root.first ? 12px : 6px) + (root.last ? 10px : 6px);
+    head := CellMeasure {
+        header: true;
+        text: root.title;
+        numeric: root.numeric;
+        first: root.first;
+        last: root.last;
+    }
+    cells := VerticalLayout {
+        for row in root.rows: CellMeasure {
+            text: row.cells[root.index];
+            small: root.first ? row.small : "";
+            tag: root.last ? row.tag : "";
+            numeric: root.numeric;
+            first: root.first;
+            last: root.last;
+            space: root.space;
+        }
+    }
+}
+
 component Cell {
     in property <string> text;
     in property <string> small;
@@ -293,52 +409,35 @@ component Cell {
     in property <bool> header;
     in property <string> tooltip;
     in property <string> label;
-    // The most the text's least width may ask for (the table's room left by
-    // the other columns), so the table never runs past its card; a word
-    // wider than that breaks inside.
-    in property <length> room: 100000px;
-    // Text wraps as a `td` does; headings (`th`: nowrap), numbers and tags
-    // keep their width, so the number columns stay on screen beside a long
-    // name.
-    property <bool> wraps: !root.header && !root.numeric && root.tag == "";
-    property <length> pad-x: (root.first ? 12px : 6px) + (root.last ? 10px : 6px);
-    // A `td`'s least width is its longest word, the name's or the small's
-    // (they wrap apart), never the two side by side.
-    property <length> text-min: max(name.min-width, root.small != "" ? small.min-width : 0px);
-    property <length> text-wide: name.preferred-width + (root.small != "" ? 4px + small.preferred-width : 0px);
+    // The width the table gave its column.
+    in property <length> column-width;
+    // The space between the name and its `<small>` (`Table.space`).
+    in property <length> space;
+    property <bool> wraps: measure.wraps;
+    property <length> pad-x: measure.pad-x;
     // `name <small>` flow on one line while both fit, as today's inline
     // `<small>` does; when not, the small goes under the name.
-    property <bool> inline: root.small == "" || root.width - root.pad-x >= root.text-wide - 0.5px;
-    // The widths come from the measures, never from the laid-out content,
-    // which depends on the width (`inline`).
-    property <length> wide: root.tag != "" ? tag.preferred-width : root.wraps ? root.text-wide : name.preferred-width;
+    property <bool> inline: root.small == "" || root.width - root.pad-x >= measure.text-wide - 0.5px;
+    // A number wraps where today's does, with tabular figures, though its
+    // drawn "1"s are narrower: its text has the cell's room less the
+    // difference, and never less than its longest word.
+    property <length> number-room: max(root.width - root.pad-x - measure.tabular-extra, measure.plain-min);
     accessible-role: none;
-    min-width: root.pad-x + (root.wraps ? min(root.text-min, root.room) : root.wide);
-    preferred-width: root.pad-x + root.wide;
+    min-width: root.column-width;
+    max-width: root.column-width;
+    preferred-width: root.column-width;
     min-height: l.preferred-height;
     preferred-height: l.preferred-height;
-    // The measures (not shown): one line each, and their longest words.
-    // Placed, so their own sizes never bound the cell's.
-    name := CellText {
-        x: 0;
-        y: 0;
-        visible: false;
+    measure := CellMeasure {
         text: root.text;
-        font-weight: root.header ? Theme.weight-bold : Theme.weight-normal;
-    }
-    small := CellText {
-        x: 0;
-        y: 0;
-        visible: false;
-        text: root.small;
-        font-size: Theme.text-pill * 0.833;
-    }
-    tag := Tag {
-        x: 0;
-        y: 0;
-        visible: false;
-        level: root.tag-level;
-        text: root.tag;
+        small: root.small;
+        tag: root.tag;
+        numeric: root.numeric;
+        first: root.first;
+        last: root.last;
+        header: root.header;
+        space: root.space;
+        plain: root.numeric && !root.header;
     }
 
     if !root.header: Rectangle {
@@ -388,12 +487,15 @@ component Cell {
                 }
             }
         }
+        // A number is right-aligned, each of its lines too when it wraps.
         if root.wraps && root.inline: HorizontalLayout {
-            spacing: 4px;
-            alignment: start;
+            spacing: root.space;
+            alignment: root.numeric ? LayoutAlignment.end : LayoutAlignment.start;
             CellText {
                 text: root.text;
                 color: root.first ? Theme.fg : Theme.muted;
+                horizontal-alignment: root.numeric ? right : left;
+                max-width: root.numeric ? root.number-room : 100000px;
             }
             if root.small != "": CellSmall {
                 text: root.small;
@@ -412,8 +514,21 @@ component Cell {
 }
 
 // A table (`table`: 11.5px, the header faint and bold, a line above each
-// row, numbers right-aligned, and with `end` 6 px after the last row). The
-// first column takes the room left over, and never asks for more than that.
+// row, numbers right-aligned, and with `end` 6 px after the last row). Its
+// columns share the width as CSS's auto table layout shares it (`table` is
+// `width: 100%`), with each column's min-content and max-content the widest
+// of its cells':
+// - when every column's max-content fits, each takes its max-content and
+//   the spare width in proportion to it (so the width is
+//   `max-content * width / sum of max-contents`);
+// - when they do not, each takes its min-content and the room between the
+//   sums in proportion to how far its min-content is from its max-content;
+// - the first column's min-content never asks for more than the room the
+//   other columns leave (`card-width`), so the table never runs past its
+//   card.
+// It holds at most `max-columns` columns (one hidden `ColumnMeasure` each);
+// one more is a mistake `Theme.misuse` reports, which fails every test that
+// draws the table.
 export component Table inherits VerticalLayout {
     in property <[TableColumn]> columns;
     in property <[TableRow]> rows;
@@ -421,35 +536,139 @@ export component Table inherits VerticalLayout {
     // Today's `<div class="table-end">` after the table (the panel's).
     in property <bool> end: true;
     // The width it has: a section's, inside the window's gutters and the
-    // card's border. Not the table's own width, which its least width sets.
-    in property <length> card-width: Theme.window-width - 2 * Theme.gutter - 2px;
+    // card's border, and under High Contrast inside the window's 1 px border
+    // too (`shell.slint`). Not the table's own width, which its least width
+    // sets: its columns fill exactly this, so a wrong one puts the row lines
+    // through the card's border.
+    in property <length> card-width: Theme.window-width - (Theme.contrast ? 2px : 0px) - 2 * Theme.gutter - 2px;
+    out property <int> max-columns: 6;
     accessible-role: table;
     accessible-label: root.label;
+    pure function column-title(j: int) -> string {
+        return root.columns[j].title;
+    }
+    // The columns it measures. More than it can hold is reported when the
+    // table is first laid out (a binding, not `init`: a window's Rust sets
+    // `Theme.misuse` after creating it, and a table may be created with it).
+    property <int> n: root.columns.length > root.max-columns ? root.overfull() : root.columns.length;
+    pure function overfull() -> int {
+        Theme.misuse("A Table holds at most \{root.max-columns} columns; \"\{root.label}\" has \{root.columns.length}. Add a ColumnMeasure (m\{root.max-columns}) and raise max-columns in widgets/blocks.slint.");
+        return root.max-columns;
+    }
+    // The rows a column's measure measures: none beyond the last column.
+    pure function measured(j: int) -> [TableRow] {
+        return root.n > j ? root.rows : [];
+    }
+    // The space between a name and its `<small>`: the cell font's own, at 8
+    // times the size, as the cells' measures (`CellMeasure.scale`).
+    property <length> space: (with-space.preferred-width - without-space.preferred-width) / 8;
+    // The room the first column's words may take: the card's, less the
+    // other columns' max-contents and the first's padding.
+    property <length> room: max(0px, root.card-width - root.sum-max + root.max-widths[0] - m0.pad-x);
+    // Each column's max-content and min-content (`m0` to `m5`), which are
+    // 0 beyond the last column.
+    property <[length]> max-widths: [
+        root.n > 0 ? m0.max-content : 0px,
+        root.n > 1 ? m1.max-content : 0px,
+        root.n > 2 ? m2.max-content : 0px,
+        root.n > 3 ? m3.max-content : 0px,
+        root.n > 4 ? m4.max-content : 0px,
+        root.n > 5 ? m5.max-content : 0px,
+    ];
+    property <[length]> min-widths: [
+        root.n > 0 ? min(m0.min-content, m0.max-content) : 0px,
+        root.n > 1 ? min(m1.min-content, m1.max-content) : 0px,
+        root.n > 2 ? min(m2.min-content, m2.max-content) : 0px,
+        root.n > 3 ? min(m3.min-content, m3.max-content) : 0px,
+        root.n > 4 ? min(m4.min-content, m4.max-content) : 0px,
+        root.n > 5 ? min(m5.min-content, m5.max-content) : 0px,
+    ];
+    property <length> sum-max: root.max-widths[0] + root.max-widths[1] + root.max-widths[2] + root.max-widths[3] + root.max-widths[4] + root.max-widths[5];
+    property <length> sum-min: root.min-widths[0] + root.min-widths[1] + root.min-widths[2] + root.min-widths[3] + root.min-widths[4] + root.min-widths[5];
+    // The table's width: its card's, or its columns' min-contents when they
+    // are wider.
+    property <length> avail: max(root.card-width, root.sum-min);
+    pure function column-width(j: int) -> length {
+        if root.avail >= root.sum-max {
+            return root.sum-max > 0px ? root.max-widths[j] * (root.avail / root.sum-max) : 0px;
+        }
+        return root.min-widths[j] + (root.max-widths[j] - root.min-widths[j]) * ((root.avail - root.sum-min) / (root.sum-max - root.sum-min));
+    }
 
-    // The other columns' widths (not shown): the same table with the first
-    // column's words left out.
-    others := GridLayout {
+    // The measures (not shown): the space, and the columns' widths. The
+    // space's texts are placed, so their sizes never bound the table's.
+    Rectangle {
         visible: false;
         height: 0px;
-        Row {
-            for column[j] in root.columns: Cell {
-                header: true;
-                text: j == 0 ? "" : column.title;
-                numeric: column.numeric;
-                first: j == 0;
-                last: j == root.columns.length - 1;
-            }
+        with-space := Label {
+            x: 0;
+            y: 0;
+            text: "a a";
+            font-size: Theme.text-pill * 8;
         }
-        for row in root.rows: Row {
-            for cell[j] in row.cells: Cell {
-                text: j == 0 ? "" : cell;
-                tag: j == root.columns.length - 1 ? row.tag : "";
-                tag-level: row.tag-level;
-                numeric: root.columns[j].numeric;
-                first: j == 0;
-                last: j == root.columns.length - 1;
-            }
+        without-space := Label {
+            x: 0;
+            y: 0;
+            text: "aa";
+            font-size: Theme.text-pill * 8;
         }
+    }
+    m0 := ColumnMeasure {
+        visible: false;
+        height: 0px;
+        rows: root.measured(0);
+        index: 0;
+        title: root.column-title(0);
+        numeric: root.columns[0].numeric;
+        first: true;
+        last: root.n == 1;
+        space: root.space;
+        room: root.room;
+    }
+    m1 := ColumnMeasure {
+        visible: false;
+        height: 0px;
+        rows: root.measured(1);
+        index: 1;
+        title: root.column-title(1);
+        numeric: root.columns[1].numeric;
+        last: root.n == 2;
+    }
+    m2 := ColumnMeasure {
+        visible: false;
+        height: 0px;
+        rows: root.measured(2);
+        index: 2;
+        title: root.column-title(2);
+        numeric: root.columns[2].numeric;
+        last: root.n == 3;
+    }
+    m3 := ColumnMeasure {
+        visible: false;
+        height: 0px;
+        rows: root.measured(3);
+        index: 3;
+        title: root.column-title(3);
+        numeric: root.columns[3].numeric;
+        last: root.n == 4;
+    }
+    m4 := ColumnMeasure {
+        visible: false;
+        height: 0px;
+        rows: root.measured(4);
+        index: 4;
+        title: root.column-title(4);
+        numeric: root.columns[4].numeric;
+        last: root.n == 5;
+    }
+    m5 := ColumnMeasure {
+        visible: false;
+        height: 0px;
+        rows: root.measured(5);
+        index: 5;
+        title: root.column-title(5);
+        numeric: root.columns[5].numeric;
+        last: root.n == 6;
     }
 
     GridLayout {
@@ -460,7 +679,7 @@ export component Table inherits VerticalLayout {
                 numeric: column.numeric;
                 first: j == 0;
                 last: j == root.columns.length - 1;
-                horizontal-stretch: j == 0 ? 1 : 0;
+                column-width: root.column-width(j);
             }
         }
         for row in root.rows: Row {
@@ -474,8 +693,8 @@ export component Table inherits VerticalLayout {
                 last: j == root.columns.length - 1;
                 tooltip: row.tooltip;
                 label: j == 0 ? row.label : "";
-                room: max(0px, root.card-width - others.preferred-width);
-                horizontal-stretch: j == 0 ? 1 : 0;
+                column-width: root.column-width(j);
+                space: root.space;
             }
         }
     }
