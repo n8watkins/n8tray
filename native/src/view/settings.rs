@@ -712,6 +712,36 @@ mod tests {
         w.ui.hide().unwrap();
     }
 
+    /// Tab lands on the chosen height, whichever it is, and on the first
+    /// when the host sent a height that is none of the three, so the group
+    /// is never skipped; Tab goes on from there to the next control.
+    #[test]
+    fn tab_lands_on_the_chosen_height_or_the_first() {
+        use slint::platform::Key;
+        let stops = list_stops("whole");
+        for (sent, want) in [("short", 0), ("medium", 1), ("tall", 2), ("huge", 0)] {
+            let mut w = window("whole");
+            w.snapshot.settings.window_height = sent.into();
+            w.router.fill(&w.ui, &w.snapshot);
+            w.draw().unwrap();
+            for _ in 0..stops[5].0 {
+                tab(&w);
+            }
+            let r = w.ui.focus_probe();
+            let at = (
+                r.get_focused_x(),
+                r.get_focused_top(),
+                !r.get_focused_in_bar(),
+            );
+            let short = press(&w, Key::Home.into());
+            let medium = press(&w, Key::RightArrow.into());
+            let tall = press(&w, Key::End.into());
+            assert_eq!(at, [short, medium, tall][want], "{sent}");
+            assert_eq!(tab(&w), stops[6].1, "{sent}");
+            w.ui.hide().unwrap();
+        }
+    }
+
     /// A refresh that changes the chosen height does not move the focus off
     /// the height it is on; Tab goes on to the newly chosen one (the only
     /// stop of the group), and from there to the next control.
