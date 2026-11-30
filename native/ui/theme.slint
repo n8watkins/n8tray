@@ -110,6 +110,22 @@ export global Theme {
     // plus descent), so 1.4 times the size is this factor.
     out property <float> line-factor: line-height / (ascent + descent);
 
+    // The text as today's `font-variant-numeric: tabular-nums` sets it, for
+    // measuring: Slint cannot ask a font for tabular figures, and Segoe UI
+    // Variable's "1" is narrower than its other digits unless it is asked
+    // (Rust sets this one in `view::theme::apply`: "1" becomes "0"). Use it
+    // through `tabular`, which keeps the text when nothing sets this.
+    pure callback tabular-digits(string) -> string;
+    public pure function tabular(text: string) -> string {
+        let digits = tabular-digits(text);
+        return digits == "" ? text : digits;
+    }
+
+    // A kit widget asked for more than it can do (a `Table` of more columns
+    // than it has measures for). Rust sets it in `view::theme::apply`: a
+    // panic in debug and test builds, an error in the log in release builds.
+    pure callback misuse(string);
+
     // Where a line's baseline sits below the top of its line box (`line`
     // tall) in today's window, for text of `size`: Chromium rounds the
     // font's ascent and descent to whole pixels and floors half the
