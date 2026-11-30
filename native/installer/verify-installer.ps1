@@ -149,6 +149,12 @@ function To-Json($o) { $o | ConvertTo-Json -Depth 6 }
 # ---- running installers ---------------------------------------------------------------------
 
 function Run([string]$file, [string]$arguments, [int]$timeoutSec = 120) {
+    $code = Run-Code $file $arguments $timeoutSec
+    if ($code -ne 0) { throw "$file exited with $code" }
+}
+
+# Runs an installer and returns its exit code; a hang is an error (with what was on screen).
+function Run-Code([string]$file, [string]$arguments, [int]$timeoutSec = 120) {
     Write-Host "> $(Split-Path -Leaf $file) $arguments"
     $p = Start-Process -FilePath $file -ArgumentList $arguments -PassThru
     if (-not $p.WaitForExit($timeoutSec * 1000)) {
@@ -159,7 +165,7 @@ function Run([string]$file, [string]$arguments, [int]$timeoutSec = 120) {
         $p.Kill()
         throw "$file did not finish in $timeoutSec s"
     }
-    if ($p.ExitCode -ne 0) { throw "$file exited with $($p.ExitCode)" }
+    return $p.ExitCode
 }
 
 function Uninstall([string]$name) {
@@ -252,6 +258,7 @@ $v1 = Build-Test "9.0.0"
 $v2 = Build-Test "9.1.0"
 # A prerelease version (the rc channel's): it must build, and DisplayVersion carries it whole.
 $v3 = Build-Test "9.2.0-rc.1"
+$v4 = Build-Test "9.3.0"
 
 # The host's own folder is only touched on a runner; on a PC the check is left out.
 $checkHost = [bool]$env:GITHUB_ACTIONS
@@ -311,6 +318,36 @@ try {
     Assert (Wait-Until { Test-Path -LiteralPath $marker }) "/R started the app again after a prerelease update"
     Assert ((Get-Content -LiteralPath $marker -Raw).Trim() -eq '"two words" and more') "quoted arguments with spaces arrived whole"
     Assert ((Get-ItemProperty -LiteralPath "$uninstRoot\$testName").DisplayVersion -eq "9.2.0-rc.1") "DisplayVersion carries the prerelease whole"
+
+    # An exe that cannot be written or deleted. A deny rule on the file (and on deleting it from its
+    # folder) stands in for a lock: a real lock is cleared by the Restart Manager, which ends the
+    # process that holds it, so it cannot be kept in place on a runner.
+    $lockedExe = Join-Path $testRoot "n8tray.exe"
+    $user = "$env:USERDOMAIN\$env:USERNAME"
+    $hashBefore = (Get-FileHash -LiteralPath $lockedExe).Hash
+    & icacls $lockedExe /deny "${user}:(W,D)" | Out-Null
+    & icacls $testRoot /deny "${user}:(DC)" | Out-Null
+    try {
+        # Install: no hang (a box would wait for a click), a failure, the old exe intact, the old
+        # version still recorded, and the app that was there started again because /R was given.
+        Remove-Item -LiteralPath $marker -ErrorAction SilentlyContinue
+        $code = Run-Code $v4 "/P /UPDATE /R /ARGS /c echo restarted> `"$marker`"" 60
+        Assert ($code -ne 0) "an update over an exe that cannot be written fails (exit code $code), without hanging"
+        Assert ((Get-FileHash -LiteralPath $lockedExe).Hash -eq $hashBefore) "the old exe is intact"
+        Assert ((Get-ItemProperty -LiteralPath "$uninstRoot\$testName").DisplayVersion -eq "9.2.0-rc.1") "the failed update left the recorded version alone"
+        Assert (Wait-Until { Test-Path -LiteralPath $marker }) "/R started the old app again after the failed install"
+
+        # Uninstall: it fails too, and keeps the Installed-apps entry, the uninstaller and the exe.
+        $un = (Get-ItemProperty -LiteralPath "$uninstRoot\$testName").UninstallString.Trim('"')
+        $code = Run-Code $un "/S _?=$testRoot" 60
+        Assert ($code -ne 0) "an uninstall of an exe that cannot be deleted fails (exit code $code), without hanging"
+        Assert (Test-Path -LiteralPath "$uninstRoot\$testName") "the failed uninstall kept the Installed-apps entry"
+        Assert ((Test-Path -LiteralPath $lockedExe) -and (Test-Path -LiteralPath $un)) "the failed uninstall kept the exe and the uninstaller"
+    }
+    finally {
+        & icacls $testRoot /remove:d $user | Out-Null
+        & icacls $lockedExe /remove:d $user | Out-Null
+    }
 
     # Close what the update started, then uninstall: the host's folder must survive.
     Get-Process | Where-Object { $_.Path -eq (Join-Path $testRoot "n8tray.exe") } | Stop-Process -Force

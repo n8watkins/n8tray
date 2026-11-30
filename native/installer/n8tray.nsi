@@ -219,8 +219,10 @@ Var NoShortcutMode
 ; failure is tried again a few times, and then:
 ;   - a normal (interactive) run says so and stops, so the user can close the app;
 ;   - a passive or silent run never shows a dialog (an update has nobody to click it, and one
-;     here once hung a CI run for good): it goes on, and the file copy that follows fails the
-;     install (and starts the old app again with /R) if the exe really is still in use.
+;     here once hung a CI run for good): the INSTALLER goes on, and the file copy that follows
+;     fails the install (and starts the old app again with /R) if the exe really is still in use.
+;     The UNINSTALLER has no such second check (it would delete the Installed-apps entry and
+;     leave the exe), so it stops, without a dialog, whenever the app could not be closed.
 !macro CloseAppFunction un
 Function ${un}CloseApp
   ${If} ${FileExists} "$INSTDIR\${MAIN_BINARY}.exe"
@@ -240,9 +242,16 @@ Function ${un}CloseApp
       ${If} $PassiveMode <> 1
       ${AndIfNot} ${Silent}
         MessageBox MB_ICONSTOP "${PRODUCT_NAME} is running and could not be closed (error $0). Close it and try again."
-        Abort "${PRODUCT_NAME} is running and could not be closed (error $0)."
       ${EndIf}
-      DetailPrint "The Restart Manager reported error $0 for ${MAIN_BINARY}.exe; going on."
+      !if "${un}" == ""
+        ${If} $PassiveMode <> 1
+        ${AndIfNot} ${Silent}
+          Abort "${PRODUCT_NAME} is running and could not be closed (error $0)."
+        ${EndIf}
+        DetailPrint "The Restart Manager reported error $0 for ${MAIN_BINARY}.exe; going on."
+      !else
+        Abort "${PRODUCT_NAME} is running and could not be closed (error $0)."
+      !endif
     ${EndIf}
   ${EndIf}
 FunctionEnd
@@ -317,13 +326,20 @@ Section Install
   SetOutPath $INSTDIR
   Call CloseApp
 
-  ; A file that stays locked (the app could not be closed in time) must fail the install, also in
-  ; silent mode, instead of leaving the old exe next to a new version number.
-  ClearErrors
-  File "/oname=${MAIN_BINARY}.exe" "${EXE_SRC}"
-  ${If} ${Errors}
-    Abort "${PRODUCT_NAME}: could not write ${MAIN_BINARY}.exe (is it still running?)."
+  ; An exe that stays locked (the app could not be closed in time) must fail the install instead
+  ; of leaving the old exe next to a new version number. Writing over it with File would raise
+  ; NSIS's own "Error opening file for writing" Abort/Retry/Ignore box (/nonfatal only covers a
+  ; missing source file), which waits for a click that never comes in a passive install. So the new
+  ; exe is written under another name, the old one is deleted (Delete never shows a box), and
+  ; only when that worked is the new one renamed into place.
+  Delete "$INSTDIR\${MAIN_BINARY}.exe.new"
+  File "/oname=${MAIN_BINARY}.exe.new" "${EXE_SRC}"
+  Delete "$INSTDIR\${MAIN_BINARY}.exe"
+  ${If} ${FileExists} "$INSTDIR\${MAIN_BINARY}.exe"
+    Delete "$INSTDIR\${MAIN_BINARY}.exe.new"
+    Abort "${PRODUCT_NAME}: could not replace ${MAIN_BINARY}.exe (is it still running?)."
   ${EndIf}
+  Rename "$INSTDIR\${MAIN_BINARY}.exe.new" "$INSTDIR\${MAIN_BINARY}.exe"
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
   ; The install folder, for the next install and for the uninstaller (as Tauri's template does).
@@ -400,11 +416,26 @@ FunctionEnd
 
 ; An install that fails (the app could not be closed, a file stayed locked) must not leave an
 ; update without its tray: the app that was there is started again, as /R asked.
+;
+; A passive install would otherwise stay on its "failed" page waiting for a click: it leaves with a
+; nonzero exit code instead (a silent one does so by itself).
 Function .onInstFailed
   Call RestartApp
+  ${If} $PassiveMode = 1
+    SetErrorLevel 2
+    Quit
+  ${EndIf}
 FunctionEnd
 
 ; ---- uninstall ------------------------------------------------------------------------------
+
+; Same for a failed passive uninstall: no waiting on a page.
+Function un.onUninstFailed
+  ${If} $PassiveMode = 1
+    SetErrorLevel 2
+    Quit
+  ${EndIf}
+FunctionEnd
 
 Function un.onInit
   SetShellVarContext current
@@ -425,6 +456,12 @@ Section Uninstall
   Call un.CloseApp
 
   Delete "$INSTDIR\${MAIN_BINARY}.exe"
+  ; An exe that could not be deleted must not leave the Installed-apps entry gone: stop here, with
+  ; the entry, the shortcuts and the uninstaller still in place, so the uninstall can be run again.
+  ${If} ${FileExists} "$INSTDIR\${MAIN_BINARY}.exe"
+    Abort "${PRODUCT_NAME}: could not delete ${MAIN_BINARY}.exe (is it still running?)."
+  ${EndIf}
+  Delete "$INSTDIR\${MAIN_BINARY}.exe.new"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
 
