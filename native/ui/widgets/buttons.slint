@@ -112,6 +112,8 @@ export component SmallButton {
     // False: the keyboard only, the mouse goes through to what is under it
     // (All apps' Pin while it is not drawn).
     in property <bool> mouse: true;
+    // False: Tab skips it (a group that is one Tab stop).
+    in property <bool> tab-stop: true;
     in property <bool> demo-hover;
     in property <bool> demo-pressed;
     in property <bool> demo-focus;
@@ -156,6 +158,7 @@ export component SmallButton {
         height: 100%;
         enabled: root.enabled;
         mouse: root.mouse;
+        tab-stop: root.tab-stop;
         tooltip: root.tooltip;
         demo-hover: root.demo-hover;
         demo-pressed: root.demo-pressed;

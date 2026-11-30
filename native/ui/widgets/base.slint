@@ -225,6 +225,9 @@ export component Pressable {
     // than inside its edge.
     in property <length> ring-outset: 0px;
     in property <bool> show-ring: true;
+    // False: Tab skips it (the arrow keys of its group still reach it), for
+    // a group that is one Tab stop.
+    in property <bool> tab-stop: true;
     // The gallery's way to show a state without a mouse or keyboard.
     in property <bool> demo-hover;
     in property <bool> demo-pressed;
@@ -284,6 +287,7 @@ export component Pressable {
         // Clicks go to the touch area; the focus comes from the keyboard.
         width: 0;
         enabled: root.enabled;
+        focus-on-tab-navigation: root.tab-stop;
         key-pressed(event) => {
             if event.text == Key.Return {
                 root.clicked();
