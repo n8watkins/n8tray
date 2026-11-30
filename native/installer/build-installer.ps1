@@ -1,0 +1,82 @@
+<#
+.SYNOPSIS
+  Builds N8Tray_<version>_x64-setup.exe with NSIS from the native shell's release exe.
+
+.EXAMPLE
+  powershell -NoProfile -ExecutionPolicy Bypass -File native\installer\build-installer.ps1 `
+    -Exe native\target\release\n8tray-native.exe -Out native\target\installer
+
+.EXAMPLE
+  # A test installer that uses another name everywhere (folder, shortcut, Installed-apps key,
+  # AppUserModelID), so it never touches a real N8 Tray install:
+  ... -TestName "N8 Tray CI" -Version 9.9.9 -Exe <any exe>
+
+  -Makensis  path to makensis.exe (default: one on PATH, NSIS's own folder, or the one Tauri downloaded)
+  -Version   x.y.z (default: the root workspace version in Cargo.toml)
+  -Icon      the icon file (default: the Tauri app's, which the installed N8 Tray 0.6.0 uses)
+#>
+param(
+    [Parameter(Mandatory = $true)][string]$Exe,
+    [Parameter(Mandatory = $true)][string]$Out,
+    [string]$TestName = "",
+    [string]$Version = "",
+    [string]$Icon = "",
+    [string]$Makensis = ""
+)
+$ErrorActionPreference = "Stop"
+
+$repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+if (-not (Test-Path -LiteralPath $Exe)) { throw "exe not found: $Exe" }
+$Exe = (Resolve-Path -LiteralPath $Exe).Path
+New-Item -ItemType Directory -Force -Path $Out | Out-Null
+$Out = (Resolve-Path -LiteralPath $Out).Path
+
+if (-not $Makensis) {
+    $cmd = Get-Command makensis.exe -ErrorAction SilentlyContinue
+    if ($cmd) { $Makensis = $cmd.Source }
+}
+if (-not $Makensis) {
+    $candidates = @(
+        "C:\Program Files (x86)\NSIS\makensis.exe",
+        "C:\Program Files\NSIS\makensis.exe",
+        (Join-Path $env:LOCALAPPDATA "tauri\NSIS\makensis.exe")
+    )
+    $Makensis = $candidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+}
+if (-not $Makensis -or -not (Test-Path -LiteralPath $Makensis)) { throw "makensis.exe not found; pass -Makensis" }
+
+if (-not $Version) {
+    $toml = Get-Content -LiteralPath (Join-Path $repo "Cargo.toml") -Raw
+    if ($toml -notmatch '(?ms)\[workspace\.package\].*?^version\s*=\s*"(\d+\.\d+\.\d+)"') { throw "workspace version not found in Cargo.toml" }
+    $Version = $Matches[1]
+}
+if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "version must be x.y.z, got '$Version'" }
+if (-not $Icon) { $Icon = Join-Path $repo "app\src-tauri\icons\icon.ico" }
+if (-not (Test-Path -LiteralPath $Icon)) { throw "icon not found: $Icon" }
+
+$name = "N8 Tray"
+$bundleId = "com.n8watkins.n8tray"
+$outName = "N8Tray_${Version}_x64-setup.exe"
+if ($TestName) {
+    $name = $TestName
+    $bundleId = "test." + ($TestName -replace '[^A-Za-z0-9]', '').ToLowerInvariant()
+    $outName = ($TestName -replace '[^A-Za-z0-9]', '') + "_${Version}_x64-setup.exe"
+}
+$outFile = Join-Path $Out $outName
+if (Test-Path -LiteralPath $outFile) { Remove-Item -LiteralPath $outFile }
+
+$nsisArgs = @(
+    "/V2",
+    "/DPRODUCT_NAME=$name",
+    "/DBUNDLE_ID=$bundleId",
+    "/DVERSION=$Version",
+    "/DVERSION_4=$Version.0",
+    "/DEXE_SRC=$Exe",
+    "/DICON_FILE=$Icon",
+    "/DOUT_FILE=$outFile",
+    (Join-Path $PSScriptRoot "n8tray.nsi")
+)
+& $Makensis @nsisArgs
+if ($LASTEXITCODE -ne 0) { throw "makensis failed with exit code $LASTEXITCODE" }
+
+Write-Output "built $outFile ($((Get-Item -LiteralPath $outFile).Length) bytes)"

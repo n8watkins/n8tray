@@ -1,0 +1,380 @@
+; N8 Tray's installer for the native shell (NSIS 3, per-user, no administrator rights).
+;
+; It reproduces what Tauri's NSIS template installed for N8 Tray 0.6.x, so a 0.6.x install takes the
+; native build as an ordinary update and keeps working afterwards (docs/NATIVE-SWITCH.md, "The update
+; bridge"): the same folder, the same Installed-apps key, the same Start menu shortcut with the same
+; AppUserModelID, the same exe name, and the flags Tauri's updater passes:
+;
+;   /P        passive: progress only, no questions
+;   /S        silent: no window at all (NSIS's own flag)
+;   /UPDATE   an update: never uninstall first, keep the shortcuts as they are
+;   /R        start the app again when done (only with /P or /S)
+;   /ARGS x   the arguments for that start: everything after it on the command line
+;   /NS       do not create the Start menu or desktop shortcut
+;   /D=dir    NSIS's own: the install folder (must be the last argument)
+;
+; native/installer/build-installer.ps1 passes the defines below with /D. Every name comes from this
+; block, so a test build can use another name and never touch a real install:
+;   PRODUCT_NAME  shown name, install folder, shortcut and Installed-apps key ("N8 Tray")
+;   MANUFACTURER  Publisher, and the name of the registry key above the product's ("n8builds.dev")
+;   BUNDLE_ID     the AppUserModelID of the shortcut ("com.n8watkins.n8tray")
+;   MAIN_BINARY   the exe's name without ".exe" ("n8tray")
+;   VERSION       x.y.z
+;   VERSION_4     x.y.z.0, for the installer's own file version
+;   EXE_SRC       the built exe (n8tray-native.exe); it is installed as MAIN_BINARY.exe
+;   ICON_FILE     the icon of the installer and of the uninstaller
+;   OUT_FILE      path of the installer to write
+;
+; The Restart Manager call and the shortcut macros follow Tauri's NSIS template (Apache-2.0 or MIT).
+;
+; Never touched, by the installer and the uninstaller alike: %LOCALAPPDATA%\N8Tray (the host's own
+; folder: settings, history, hosted apps) and every process except the n8tray.exe of this folder.
+
+!ifndef PRODUCT_NAME
+  !define PRODUCT_NAME "N8 Tray"
+!endif
+!ifndef MANUFACTURER
+  !define MANUFACTURER "n8builds.dev"
+!endif
+!ifndef BUNDLE_ID
+  !define BUNDLE_ID "com.n8watkins.n8tray"
+!endif
+!ifndef MAIN_BINARY
+  !define MAIN_BINARY "n8tray"
+!endif
+!ifndef VERSION
+  !define VERSION "0.0.0"
+!endif
+!ifndef VERSION_4
+  !define VERSION_4 "0.0.0.0"
+!endif
+!ifndef OUT_FILE
+  !define OUT_FILE "${PRODUCT_NAME}-${VERSION}-setup.exe"
+!endif
+!ifndef EXE_SRC
+  !error "pass /DEXE_SRC=<path to the built exe>"
+!endif
+!ifndef ICON_FILE
+  !error "pass /DICON_FILE=<path to the icon>"
+!endif
+
+!define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT_NAME}"
+!define MANUKEY "Software\${MANUFACTURER}"
+!define MANUPRODUCTKEY "${MANUKEY}\${PRODUCT_NAME}"
+!define RUNKEY "Software\Microsoft\Windows\CurrentVersion\Run"
+; What Tauri's template adds to the installed size on top of the files (kB).
+!define ESTIMATEDSIZE "0"
+
+Unicode true
+ManifestDPIAware true
+ManifestDPIAwareness PerMonitorV2
+SetCompressor /SOLID lzma
+RequestExecutionLevel user
+Name "${PRODUCT_NAME}"
+BrandingText "Copyright (c) 2026 ${MANUFACTURER}"
+OutFile "${OUT_FILE}"
+; Only a placeholder (as in Tauri's template): .onInit sets the real default, so a /D=dir
+; argument is told apart from "none given".
+!define PLACEHOLDER_INSTALL_DIR "placeholder\${PRODUCT_NAME}"
+InstallDir "${PLACEHOLDER_INSTALL_DIR}"
+
+VIProductVersion "${VERSION_4}"
+VIAddVersionKey "ProductName" "${PRODUCT_NAME}"
+VIAddVersionKey "FileDescription" "${PRODUCT_NAME}"
+VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 ${MANUFACTURER}"
+VIAddVersionKey "FileVersion" "${VERSION}"
+VIAddVersionKey "ProductVersion" "${VERSION}"
+
+!include MUI2.nsh
+!include FileFunc.nsh
+!include LogicLib.nsh
+!include x64.nsh
+!include "Win\COM.nsh"
+!include "Win\Propkey.nsh"
+!include "Win\RestartManager.nsh"
+
+Var PassiveMode
+Var UpdateMode
+Var NoShortcutMode
+
+!define MUI_ICON "${ICON_FILE}"
+!define MUI_UNICON "${ICON_FILE}"
+!define MUI_ABORTWARNING
+
+; Installer pages: the welcome, folder and finish pages are skipped in passive mode.
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
+!insertmacro MUI_PAGE_WELCOME
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
+!insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_INSTFILES
+!define MUI_FINISHPAGE_NOAUTOCLOSE
+!define MUI_FINISHPAGE_SHOWREADME
+!define MUI_FINISHPAGE_SHOWREADME_TEXT "Create a desktop shortcut"
+!define MUI_FINISHPAGE_SHOWREADME_FUNCTION CreateOrUpdateDesktopShortcut
+!define MUI_FINISHPAGE_RUN
+!define MUI_FINISHPAGE_RUN_FUNCTION RunMainBinary
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
+!insertmacro MUI_PAGE_FINISH
+
+!define MUI_PAGE_CUSTOMFUNCTION_PRE un.SkipIfPassive
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_LANGUAGE "English"
+
+; ---- shortcut helpers -----------------------------------------------------------------------
+
+; Sets the AppUserModelID on a shortcut (Windows keys notifications and the taskbar by it).
+!macro SetLnkAppUserModelId shortcut
+  !insertmacro ComHlpr_CreateInProcInstance ${CLSID_ShellLink} ${IID_IShellLink} r0 ""
+  ${If} $0 P<> 0
+    ${IUnknown::QueryInterface} $0 '("${IID_IPersistFile}",.r1)'
+    ${If} $1 P<> 0
+      ${IPersistFile::Load} $1 '("${shortcut}", ${STGM_READWRITE})'
+      ${IUnknown::QueryInterface} $0 '("${IID_IPropertyStore}",.r2)'
+      ${If} $2 P<> 0
+        System::Call 'Oleaut32::SysAllocString(w "${BUNDLE_ID}") i.r3'
+        System::Call '*${SYSSTRUCT_PROPERTYKEY}(${PKEY_AppUserModel_ID})p.r4'
+        System::Call '*${SYSSTRUCT_PROPVARIANT}(${VT_BSTR},,&i4 $3)p.r5'
+        ${IPropertyStore::SetValue} $2 '($4,$5)'
+
+        System::Call 'Oleaut32::SysFreeString($3)'
+        System::Free $4
+        System::Free $5
+        ${IPropertyStore::Commit} $2 ""
+        ${IUnknown::Release} $2 ""
+        ${IPersistFile::Save} $1 '("${shortcut}",1)'
+      ${EndIf}
+      ${IUnknown::Release} $1 ""
+    ${EndIf}
+    ${IUnknown::Release} $0 ""
+  ${EndIf}
+!macroend
+
+!define /ifndef MAX_PATH 260
+!define /ifndef SLGP_RAWPATH 0x4
+
+; Pushes 1 when the .lnk's target is `target`, else 0. Modifies $0 to $3.
+!macro IsShortcutTarget shortcut target
+  StrCpy $3 0
+  !insertmacro ComHlpr_CreateInProcInstance ${CLSID_ShellLink} ${IID_IShellLink} r0 ""
+  ${If} $0 P<> 0
+    ${IUnknown::QueryInterface} $0 '("${IID_IPersistFile}", .r1)'
+    ${If} $1 P<> 0
+      ${IPersistFile::Load} $1 '("${shortcut}", ${STGM_READ})'
+      System::Alloc ${MAX_PATH}
+      Pop $2
+      ${IShellLink::GetPath} $0 '(.r2, ${MAX_PATH}, 0, ${SLGP_RAWPATH})'
+      ${If} $2 == "${target}"
+        StrCpy $3 1
+      ${EndIf}
+      System::Free $2
+      ${IUnknown::Release} $1 ""
+    ${EndIf}
+    ${IUnknown::Release} $0 ""
+  ${EndIf}
+  Push $3
+!macroend
+
+; ---- closing the running app ----------------------------------------------------------------
+
+; Ends the n8tray.exe that runs from $INSTDIR, and nothing else: the Restart Manager is asked about
+; that one file, so a copy running from another folder and the hosted apps are never touched.
+; No file in use (or no such file) is a success. Aborts the install when the process stays.
+!macro CloseAppFunction un
+Function ${un}CloseApp
+  ${If} ${FileExists} "$INSTDIR\${MAIN_BINARY}.exe"
+    !insertmacro RestartManager_ShutdownFile "$INSTDIR\${MAIN_BINARY}.exe" $0
+    ${If} $0 <> 0
+      ${IfNot} ${Silent}
+        MessageBox MB_ICONSTOP "${PRODUCT_NAME} is running and could not be closed (error $0). Close it and try again."
+      ${EndIf}
+      Abort "${PRODUCT_NAME} is running and could not be closed (error $0)."
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+!macroend
+!insertmacro CloseAppFunction ""
+!insertmacro CloseAppFunction "un."
+
+; ---- install --------------------------------------------------------------------------------
+
+Function .onInit
+  ${GetOptions} $CMDLINE "/P" $PassiveMode
+  ${IfNot} ${Errors}
+    StrCpy $PassiveMode 1
+  ${EndIf}
+  ${GetOptions} $CMDLINE "/NS" $NoShortcutMode
+  ${IfNot} ${Errors}
+    StrCpy $NoShortcutMode 1
+  ${EndIf}
+  ${GetOptions} $CMDLINE "/UPDATE" $UpdateMode
+  ${IfNot} ${Errors}
+    StrCpy $UpdateMode 1
+  ${EndIf}
+
+  SetShellVarContext current
+  ${If} ${RunningX64}
+    SetRegView 64
+  ${EndIf}
+
+  ; Without /D=dir: the folder an earlier install (this one or a Tauri one) recorded, else the
+  ; per-user default.
+  ${If} $INSTDIR == "${PLACEHOLDER_INSTALL_DIR}"
+    StrCpy $INSTDIR "$LOCALAPPDATA\${PRODUCT_NAME}"
+    ReadRegStr $4 HKCU "${MANUPRODUCTKEY}" ""
+    ${If} $4 != ""
+      StrCpy $INSTDIR $4
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+
+Function SkipIfPassive
+  ${IfThen} $PassiveMode = 1 ${|} Abort ${|}
+FunctionEnd
+
+Function un.SkipIfPassive
+  ${IfThen} $PassiveMode = 1 ${|} Abort ${|}
+FunctionEnd
+
+Function RunMainBinary
+  Exec '"$INSTDIR\${MAIN_BINARY}.exe"'
+FunctionEnd
+
+Function CreateOrUpdateStartMenuShortcut
+  ; An update keeps the shortcuts as they are, so a shortcut the user removed stays removed.
+  ${If} $UpdateMode = 1
+  ${OrIf} $NoShortcutMode = 1
+    Return
+  ${EndIf}
+  CreateShortcut "$SMPROGRAMS\${PRODUCT_NAME}.lnk" "$INSTDIR\${MAIN_BINARY}.exe"
+  !insertmacro SetLnkAppUserModelId "$SMPROGRAMS\${PRODUCT_NAME}.lnk"
+FunctionEnd
+
+Function CreateOrUpdateDesktopShortcut
+  ${If} $UpdateMode = 1
+  ${OrIf} $NoShortcutMode = 1
+    Return
+  ${EndIf}
+  CreateShortcut "$DESKTOP\${PRODUCT_NAME}.lnk" "$INSTDIR\${MAIN_BINARY}.exe"
+  !insertmacro SetLnkAppUserModelId "$DESKTOP\${PRODUCT_NAME}.lnk"
+FunctionEnd
+
+Section Install
+  SetOutPath $INSTDIR
+  Call CloseApp
+
+  File "/oname=${MAIN_BINARY}.exe" "${EXE_SRC}"
+  WriteUninstaller "$INSTDIR\uninstall.exe"
+
+  ; The install folder, for the next install and for the uninstaller (as Tauri's template does).
+  WriteRegStr HKCU "${MANUPRODUCTKEY}" "" $INSTDIR
+
+  WriteRegStr HKCU "${UNINSTKEY}" "MainBinaryName" "${MAIN_BINARY}.exe"
+  WriteRegStr HKCU "${UNINSTKEY}" "DisplayName" "${PRODUCT_NAME}"
+  WriteRegStr HKCU "${UNINSTKEY}" "DisplayIcon" '"$INSTDIR\${MAIN_BINARY}.exe"'
+  WriteRegStr HKCU "${UNINSTKEY}" "DisplayVersion" "${VERSION}"
+  WriteRegStr HKCU "${UNINSTKEY}" "Publisher" "${MANUFACTURER}"
+  WriteRegStr HKCU "${UNINSTKEY}" "InstallLocation" '"$INSTDIR"'
+  WriteRegStr HKCU "${UNINSTKEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
+  WriteRegDWORD HKCU "${UNINSTKEY}" "NoModify" 1
+  WriteRegDWORD HKCU "${UNINSTKEY}" "NoRepair" 1
+
+  ${GetSize} "$INSTDIR" "/M=uninstall.exe /S=0K /G=0" $0 $1 $2
+  IntOp $0 $0 + ${ESTIMATEDSIZE}
+  IntFmt $0 "0x%08X" $0
+  WriteRegDWORD HKCU "${UNINSTKEY}" "EstimatedSize" "$0"
+
+  Call CreateOrUpdateStartMenuShortcut
+  ; Silent and passive installs have no finish page, so they create the desktop shortcut here.
+  ${If} $PassiveMode = 1
+  ${OrIf} ${Silent}
+    Call CreateOrUpdateDesktopShortcut
+  ${EndIf}
+
+  ${If} $PassiveMode = 1
+    SetAutoClose true
+  ${EndIf}
+SectionEnd
+
+; Sets $R0 to everything after "/ARGS " on the command line (Tauri's updater appends the app's
+; own arguments there), or to "" when there is none. Uses $R1 to $R3.
+Function GetArgsTail
+  StrCpy $R0 ""
+  StrCpy $R1 0
+  StrLen $R2 $CMDLINE
+  ${While} $R1 < $R2
+    StrCpy $R3 $CMDLINE 6 $R1
+    ${If} $R3 == "/ARGS "
+      IntOp $R1 $R1 + 6
+      StrCpy $R0 $CMDLINE "" $R1
+      ${Break}
+    ${EndIf}
+    IntOp $R1 $R1 + 1
+  ${EndWhile}
+FunctionEnd
+
+Function .onInstSuccess
+  ; /R starts the app again, only in passive and silent installs (the others have a finish page).
+  ${If} $PassiveMode = 1
+  ${OrIf} ${Silent}
+    ${GetOptions} $CMDLINE "/R" $R0
+    ${IfNot} ${Errors}
+      Call GetArgsTail
+      Exec '"$INSTDIR\${MAIN_BINARY}.exe" $R0'
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+
+; ---- uninstall ------------------------------------------------------------------------------
+
+Function un.onInit
+  SetShellVarContext current
+  ${If} ${RunningX64}
+    SetRegView 64
+  ${EndIf}
+  ${GetOptions} $CMDLINE "/P" $PassiveMode
+  ${IfNot} ${Errors}
+    StrCpy $PassiveMode 1
+  ${EndIf}
+  ${GetOptions} $CMDLINE "/UPDATE" $UpdateMode
+  ${IfNot} ${Errors}
+    StrCpy $UpdateMode 1
+  ${EndIf}
+FunctionEnd
+
+Section Uninstall
+  Call un.CloseApp
+
+  Delete "$INSTDIR\${MAIN_BINARY}.exe"
+  Delete "$INSTDIR\uninstall.exe"
+  RMDir "$INSTDIR"
+
+  ; Shortcuts and the sign-in entry stay when this is only the first half of an update.
+  ${If} $UpdateMode <> 1
+    !insertmacro IsShortcutTarget "$SMPROGRAMS\${PRODUCT_NAME}.lnk" "$INSTDIR\${MAIN_BINARY}.exe"
+    Pop $0
+    ${If} $0 = 1
+      Delete "$SMPROGRAMS\${PRODUCT_NAME}.lnk"
+    ${EndIf}
+    !insertmacro IsShortcutTarget "$DESKTOP\${PRODUCT_NAME}.lnk" "$INSTDIR\${MAIN_BINARY}.exe"
+    Pop $0
+    ${If} $0 = 1
+      Delete "$DESKTOP\${PRODUCT_NAME}.lnk"
+    ${EndIf}
+    ; "Start with Windows" belongs to the app; the entry goes with the install, as with Tauri's.
+    DeleteRegValue HKCU "${RUNKEY}" "${PRODUCT_NAME}"
+  ${EndIf}
+
+  DeleteRegKey HKCU "${UNINSTKEY}"
+  ${If} $UpdateMode <> 1
+    DeleteRegKey HKCU "${MANUPRODUCTKEY}"
+    DeleteRegKey /ifempty HKCU "${MANUKEY}"
+  ${EndIf}
+
+  ; %LOCALAPPDATA%\N8Tray (settings, history, hosted apps) is deliberately left alone.
+
+  ${If} $PassiveMode = 1
+  ${OrIf} $UpdateMode = 1
+    SetAutoClose true
+  ${EndIf}
+SectionEnd
