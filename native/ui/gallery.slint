@@ -787,6 +787,8 @@ component GalleryPage inherits VerticalLayout {
                         SectionHeading { text: "Processes"; }
                         Table {
                             label: "Processes";
+                            // The gallery card's 1 px border and padding, in every theme.
+                            card-width: Theme.window-width - 2px - 2 * Theme.gutter - 2px;
                             columns: [
                                 { title: "Process", numeric: false },
                                 { title: "Memory", numeric: true },

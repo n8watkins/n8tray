@@ -103,12 +103,31 @@ pub fn color(rgb: Rgb) -> slint::Color {
     slint::Color::from_rgb_u8(rgb.0, rgb.1, rgb.2)
 }
 
+/// A text as today's `font-variant-numeric: tabular-nums` sets it, for
+/// measuring: every digit as wide as the "0" (Segoe UI Variable's "1" is
+/// narrower unless the font is asked for tabular figures, which Slint cannot).
+fn tabular_digits(text: &str) -> String {
+    text.replace('1', "0")
+}
+
+/// A kit widget used beyond what it can do (`Theme.misuse`): a mistake in
+/// the views, so debug and test builds stop on it and a release build logs
+/// it.
+fn misuse(what: &str) {
+    if cfg!(debug_assertions) {
+        panic!("{what}");
+    }
+    tracing::error!("{what}");
+}
+
 /// Sets a choice on a window's `Theme` global (the shell's window or the
 /// gallery: `apply(&ui.global::<Theme>(), &choice)`).
 pub fn apply(theme: &Theme<'_>, choice: &Choice) {
     theme.set_dark(choice.dark);
     theme.set_contrast(choice.contrast.is_some());
     theme.set_font_family(choice.font.into());
+    theme.on_tabular_digits(|text| tabular_digits(&text).into());
+    theme.on_misuse(|what| misuse(&what));
     if let Some(c) = choice.contrast {
         theme.set_system(UiColors {
             canvas: color(c.canvas),
@@ -142,6 +161,15 @@ mod tests {
         canvas: Rgb(1, 1, 1),
         ..NIGHT_SKY
     };
+
+    #[test]
+    fn measured_digits_are_tabular() {
+        assert_eq!(
+            tabular_digits("08:01 AM, 1.2 GB, 12%"),
+            "08:00 AM, 0.2 GB, 02%"
+        );
+        assert_eq!(tabular_digits("ready"), "ready");
+    }
 
     #[test]
     fn the_environment_wins_over_the_system_theme() {
