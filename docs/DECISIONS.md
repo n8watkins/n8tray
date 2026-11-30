@@ -554,3 +554,26 @@ Until now every app had one: the user's hand-edited override, else the manifest'
   That is wording only: nothing about what a manifest may contain changes, so the schema, the fixtures and the contract types are left alone, and `Budget::DEFAULT_WARN_MB` and `DEFAULT_MAX_MB` stay in the contract crate unused by the host.
 - **Only the native window has the control.** The Tauri window, which the native one replaces soon, gets the two new fields in its data and no row: its users get the new default and can still set `budget.warnMb` by hand.
 - The fixtures' Lead Scraper keeps "Over its 1 GB warning" through a user setting of 1 GB (`memoryWarningMb: 1024`, with 2 GB suggested), so the trouble pictures still show a reachable state; VoiceDock suggests 2 GB and has no warning.
+
+## D39. The native window hides on blur only after it had the focus, and moving between views never activates it (2026-11-29)
+
+A memory test on the owner's PC drove the native window with UI Automation's Invoke, as a screen reader does, while it was shown without the focus (`N8TRAY_NO_ACTIVATE`).
+Invoking Settings hid it at once, and it was dropped 10 s later: winit reported a lost focus (`Focused(false)`) right after each view change, though the window was never the foreground window, and the shell hid on every lost focus of a shown window.
+A run that ignored those blurs logged one after Settings and one after Back, and the window took the foreground after the hub's own row opened Status details.
+winit reports a lost focus only after it saw the window both activated and focused, so each view change activated the window inside N8 Tray's own process; Windows kept the foreground elsewhere twice and let it through once, while a copy started with `--show` had left the right to take the foreground to any process.
+The shell's own view change does not activate the window (it fills the view, moves Slint's focus to the view's top and calls `SetWindowPos` with `SWP_NOACTIVATE`), so the activation comes from below it, in Slint, winit or Windows; which call it is needs a live window to see.
+
+- **A blur hides the window only once it has had the focus since it was last shown** (`life::Life::had_focus`).
+  It has had the focus when an activating reveal put it in front (`show_active` says so), when the toolkit reports the focus while the window is the foreground window (`GetForegroundWindow`, asked when the event arrives, not a turn later), when a mouse press or touch lands in it while it is in front (the toolkit reports no new focus for a window it already saw activated inside the process), or when Windows reports it came to the front (below).
+  A focus inside the process that never reached the front does not count, so a window shown without the focus on purpose (`N8TRAY_NO_ACTIVATE`) stays until it is closed, the tray icon is clicked or the user clicks into it and then elsewhere.
+  Where the OS cannot say which window is in front, the toolkit's word counts, as before.
+- **Opening from the tray icon behaves as before**: it activates, the window is in front, and a click elsewhere hides it.
+- **A window Windows refused the foreground hides when another window comes to the front.**
+  Opening asked for the foreground, so the user expects a flyout that goes away when they click elsewhere; without the foreground no blur comes, and the window would stay on screen until the user found the tray icon.
+  While the window shows, a `WinEvent` hook on `EVENT_SYSTEM_FOREGROUND` (out of context, on the UI thread, removed on hide) hears every change of foreground window.
+  A change to another window after the refusal, by the event's own time, hides the window as a blur does, so the icon click that moved the foreground to the taskbar does not open it again; a change to the window itself counts as the focus, which also covers a focus event the toolkit never sends.
+  A click back into the window that kept the foreground changes nothing Windows reports, so the window stays then; the icon, and a click into the window and away, still hide it.
+- **Moving between views never activates the window.** A view change is a `Life` step (`navigated`), which only fits and places the window (`Step::Fit`) and does nothing while it is hidden; showing and activating stay with opening (`show_view` and the tray click).
+  A focus that brings the shown window to the front later than its opening is logged with the time since the last view change, so a desktop test can tell a user's click from an activation nobody asked for.
+- **A copy started to hide or exit N8 Tray no longer hands out the right to take the foreground** (`AllowSetForegroundWindow`); only a copy that shows the window does, as it must for the window to open in front.
+- Today's Tauri window hides on every lost focus of a shown window too (`app/src-tauri/src/hub.rs`); its views change inside one web page, with no window call, and it is replaced by the native window, so it is left as it is.

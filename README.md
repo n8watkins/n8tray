@@ -10,6 +10,19 @@ N8 Tray shows what its apps cost, not the whole PC's memory; for that, use a sys
 Earlier versions turned the tray dot amber or red when the PC ran low on memory, had a "Low memory notifications" setting and showed the PC's free memory in "Details"; all three are gone.
 Apps that ask for it still get told when memory runs low, so they can free some.
 
+## Where Traybay runs
+
+N8 Tray is being renamed Traybay.
+Released builds and this repository still say N8 Tray for now.
+
+| Windows | macOS | Linux |
+|---|---|---|
+| Native app coming (built with Slint); today's app until then | Planned: today's Tauri app, not yet released there | Planned: today's Tauri app, not yet released there |
+
+On Windows the native build uses much less memory.
+For example, N8 Tray's window measured 66 MB in the current app and about 5 MB native.
+On macOS and Linux the apps use the cross-platform (Tauri) version, and new features usually reach Windows first.
+
 ## Status
 
 This repository is new and is being built in phases.
