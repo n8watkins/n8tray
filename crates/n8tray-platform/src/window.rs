@@ -84,6 +84,45 @@ pub fn show_active(handle: isize) -> bool {
     }
 }
 
+/// Whether the window is the foreground window, the one that gets the
+/// user's keys (Windows: `GetForegroundWindow`). `None` where the OS cannot
+/// say; the window toolkit's word is all there is then.
+pub fn is_foreground(handle: isize) -> Option<bool> {
+    #[cfg(windows)]
+    {
+        Some(crate::win::window::is_foreground(handle))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = handle;
+        None
+    }
+}
+
+/// Calls `moved` with the window that came to the front, and when, each
+/// time the foreground window changes on the desktop, until the watch is
+/// dropped (Windows: a `WinEvent` hook on `EVENT_SYSTEM_FOREGROUND`). It
+/// runs on this thread, which must pump window messages, and hears only
+/// changes after it started. `None` where the OS cannot say or refuses.
+pub fn watch_foreground(moved: impl Fn(isize, std::time::Instant) + 'static) -> Option<Watch> {
+    #[cfg(windows)]
+    {
+        crate::win::window::watch_foreground(Box::new(moved)).map(|inner| Watch { _inner: inner })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = moved;
+        None
+    }
+}
+
+/// A [`watch_foreground`] that stops when dropped, on the thread that
+/// started it.
+pub struct Watch {
+    #[cfg(windows)]
+    _inner: crate::win::window::Watch,
+}
+
 /// Whether the window is shown.
 pub fn is_visible(handle: isize) -> bool {
     #[cfg(windows)]
@@ -200,11 +239,35 @@ mod tests {
         assert_eq!(monitor_at(0, 0), None);
         assert_eq!(create_owner(), None);
         assert!(!show_active(0) && !is_visible(0) && !set_rect(0, 0, 0, 1, 1));
+        assert_eq!(is_foreground(1), None);
+        assert!(watch_foreground(|_, _| {}).is_none());
+    }
+
+    /// The hook starts and stops on a thread of its own, and hears nothing
+    /// there: no foreground change is made, and the thread pumps no
+    /// messages, so nothing on the desktop is touched.
+    #[cfg(windows)]
+    #[test]
+    fn a_foreground_watch_starts_and_stops() {
+        std::thread::spawn(|| {
+            let heard = std::rc::Rc::new(std::cell::Cell::new(0));
+            let count = heard.clone();
+            let first = watch_foreground(move |_, _| count.set(count.get() + 1));
+            let second = watch_foreground(|_, _| {});
+            assert!(first.is_some() && second.is_some());
+            drop(first);
+            drop(second);
+            assert!(watch_foreground(|_, _| {}).is_some());
+            assert_eq!(heard.get(), 0);
+        })
+        .join()
+        .unwrap();
     }
 
     #[cfg(windows)]
     #[test]
     fn a_null_window_is_refused() {
         assert!(!show_active(0) && !is_visible(0) && !set_rect(0, 0, 0, 1, 1));
+        assert_eq!(is_foreground(0), Some(false));
     }
 }
