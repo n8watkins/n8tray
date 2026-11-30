@@ -138,7 +138,11 @@ pub fn send(name: &str, request: Request, wait: Duration) -> bool {
     }
     // The user just started this copy, so it may hand the foreground on: the
     // running copy's window then opens in front, where Escape reaches it.
-    unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+    // Only to show it: a copy that hides or exits the running one leaves no
+    // right to take the foreground behind (D39).
+    if request == Request::Show {
+        unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+    }
     if let Some(event) = event(&event_name(name, request)) {
         unsafe { SetEvent(event.raw()) };
         if request != Request::Exit {

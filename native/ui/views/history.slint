@@ -30,8 +30,10 @@ export component HistoryView inherits VerticalLayout {
                 accessible-label: "Range";
                 min-height: range-row.preferred-height;
                 range-row := ActionsRow {
+                    // In a plain `Rectangle` it takes its width, not the room.
+                    width: 100%;
                     // `style="padding-top: 2px"`.
-                    padding-top: 2px;
+                    top-padding: 2px;
                     // Each a toggle (`aria-pressed`): `checkable` and
                     // `checked` reach the screen reader.
                     SmallButton {

@@ -517,6 +517,14 @@ This entry records what was decided while fixing them; `native/ui/README.md` has
   The rest was the kit: Chromium rounds the font's ascent and descent to whole pixels and floors half the leading, so a 12 px line in a 16.8 px box has its baseline at 13 px, where Slint's unrounded 13.37 drew it up to a pixel lower; and Slint rounds a text's height up to a whole pixel (16.8 px lines became 17), which added up down the panel.
   `Label` and `WrapLabel` now place their text by Chromium's rule (`Theme.css-baseline`, exact in Edge for 8 sizes and 6 line heights) and report exact line heights, a tag is its font's content area tall as an inline `<span>` is, a `<small>` sits on its cell's baseline, and a heading's links meet its title on one baseline.
   The font's ascent and descent are theme tokens (Segoe UI's by default, the test font's in the golden tests), so the Linux pictures stay the same on every machine.
+- **Panel text no longer drifts down the page** (2026-11-29).
+  Against Edge on Windows the native panel's text sat 0 to 1 device px lower in the State card and up to 3 lower by the footer, growing down the page.
+  Measured at 8 times the scale, the card edges showed the cause: a `FlexboxLayout` rounds every item to whole logical pixels, so a 24.8 px small button was 25 and each row of buttons added 0.2 px (the three components 0.77 px, the Last 15 minutes card 0.5 px lower, and so on).
+  `ActionsRow` and a component's buttons now take `Theme.flex-height`, the exact height of their rows, and `SmallButton` draws its own height; the cards then sit within 0.2 px of Edge's.
+  What is left is a scatter of 1 device px either way that does not grow: Chromium and Slint both round a baseline to a device pixel, from a position that differs by a fraction of one, and no rule found yet reproduces Chromium's every time.
+  The watching note's rows are in the same `FlexboxLayout` (1.45 line boxes of 17.4 px become 17) and are not corrected.
+- **A group the arrow keys move within is one Tab stop.** Settings' window height (Short, Medium, Tall) was three stops with arrows between them as well; `Pressable` and `SmallButton` have `tab-stop` (default true), the group sets it false on all but the chosen one, so Tab lands on the chosen height and the arrows move within the group.
+  An update banner's button words are one helper, `format::update_buttons`, for the hub and Settings.
 - **Times in the pictures are the owner's** (the Details review, PR 53): Pacific Standard Time, a fixed UTC-8, on an American 12-hour clock ("08:01 AM"), instead of D36's UTC on a 24-hour clock.
   A picture then shows what the owner's window shows, and its widths ("08:01 AM" is wider than "16:01") match today's window rendered on his PC, which the side-by-side sheets pin to the same zone and locale.
   The window itself has always used the PC's time zone and the user's 12- or 24-hour setting (`format::since`, `n8tray_platform::locale::clock`), as today's `toLocaleTimeString` does.
@@ -546,3 +554,26 @@ Until now every app had one: the user's hand-edited override, else the manifest'
   That is wording only: nothing about what a manifest may contain changes, so the schema, the fixtures and the contract types are left alone, and `Budget::DEFAULT_WARN_MB` and `DEFAULT_MAX_MB` stay in the contract crate unused by the host.
 - **Only the native window has the control.** The Tauri window, which the native one replaces soon, gets the two new fields in its data and no row: its users get the new default and can still set `budget.warnMb` by hand.
 - The fixtures' Lead Scraper keeps "Over its 1 GB warning" through a user setting of 1 GB (`memoryWarningMb: 1024`, with 2 GB suggested), so the trouble pictures still show a reachable state; VoiceDock suggests 2 GB and has no warning.
+
+## D39. The native window hides on blur only after it had the focus, and moving between views never activates it (2026-11-29)
+
+A memory test on the owner's PC drove the native window with UI Automation's Invoke, as a screen reader does, while it was shown without the focus (`N8TRAY_NO_ACTIVATE`).
+Invoking Settings hid it at once, and it was dropped 10 s later: winit reported a lost focus (`Focused(false)`) right after each view change, though the window was never the foreground window, and the shell hid on every lost focus of a shown window.
+A run that ignored those blurs logged one after Settings and one after Back, and the window took the foreground after the hub's own row opened Status details.
+winit reports a lost focus only after it saw the window both activated and focused, so each view change activated the window inside N8 Tray's own process; Windows kept the foreground elsewhere twice and let it through once, while a copy started with `--show` had left the right to take the foreground to any process.
+The shell's own view change does not activate the window (it fills the view, moves Slint's focus to the view's top and calls `SetWindowPos` with `SWP_NOACTIVATE`), so the activation comes from below it, in Slint, winit or Windows; which call it is needs a live window to see.
+
+- **A blur hides the window only once it has had the focus since it was last shown** (`life::Life::had_focus`).
+  It has had the focus when an activating reveal put it in front (`show_active` says so), when the toolkit reports the focus while the window is the foreground window (`GetForegroundWindow`, asked when the event arrives, not a turn later), when a mouse press or touch lands in it while it is in front (the toolkit reports no new focus for a window it already saw activated inside the process), or when Windows reports it came to the front (below).
+  A focus inside the process that never reached the front does not count, so a window shown without the focus on purpose (`N8TRAY_NO_ACTIVATE`) stays until it is closed, the tray icon is clicked or the user clicks into it and then elsewhere.
+  Where the OS cannot say which window is in front, the toolkit's word counts, as before.
+- **Opening from the tray icon behaves as before**: it activates, the window is in front, and a click elsewhere hides it.
+- **A window Windows refused the foreground hides when another window comes to the front.**
+  Opening asked for the foreground, so the user expects a flyout that goes away when they click elsewhere; without the foreground no blur comes, and the window would stay on screen until the user found the tray icon.
+  While the window shows, a `WinEvent` hook on `EVENT_SYSTEM_FOREGROUND` (out of context, on the UI thread, removed on hide) hears every change of foreground window.
+  A change to another window after the refusal, by the event's own time, hides the window as a blur does, so the icon click that moved the foreground to the taskbar does not open it again; a change to the window itself counts as the focus, which also covers a focus event the toolkit never sends.
+  A click back into the window that kept the foreground changes nothing Windows reports, so the window stays then; the icon, and a click into the window and away, still hide it.
+- **Moving between views never activates the window.** A view change is a `Life` step (`navigated`), which only fits and places the window (`Step::Fit`) and does nothing while it is hidden; showing and activating stay with opening (`show_view` and the tray click).
+  A focus that brings the shown window to the front later than its opening is logged with the time since the last view change, so a desktop test can tell a user's click from an activation nobody asked for.
+- **A copy started to hide or exit N8 Tray no longer hands out the right to take the foreground** (`AllowSetForegroundWindow`); only a copy that shows the window does, as it must for the window to open in front.
+- Today's Tauri window hides on every lost focus of a shown window too (`app/src-tauri/src/hub.rs`); its views change inside one web page, with no window call, and it is replaced by the native window, so it is left as it is.

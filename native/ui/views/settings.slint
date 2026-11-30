@@ -12,9 +12,14 @@ import { SettingsModel, SettingsHeight } from "settings-model.slint";
 
 // One choice of the window's height: a toggle `SmallButton` that tells
 // the group which arrow key it was given (-1 back, 1 on, -2 the first, 2
-// the last).
+// the last). The three are one Tab stop: the chosen one (the first when none
+// is, so the group is never skipped), and the arrows move within the group.
 component HeightChoice inherits SmallButton {
     in property <SettingsHeight> choice;
+    // No height of the group is chosen (the host sent none that matches).
+    in property <bool> none-chosen;
+    in property <bool> first;
+    tab-stop: root.choice.checked || (root.first && root.none-chosen);
     callback step(by: int);
     text: root.choice.text;
     tooltip: root.choice.tooltip;
@@ -232,6 +237,8 @@ export component SettingsView inherits VerticalLayout {
                     ActionsRow {
                         h0 := HeightChoice {
                             choice: SettingsModel.heights[0];
+                            first: true;
+                            none-chosen: !SettingsModel.heights[0].checked && !SettingsModel.heights[1].checked && !SettingsModel.heights[2].checked;
                             enabled: SettingsModel.window-enabled;
                             step(by) => {
                                 if by > 1 {
@@ -243,6 +250,8 @@ export component SettingsView inherits VerticalLayout {
                         }
                         h1 := HeightChoice {
                             choice: SettingsModel.heights[1];
+                            first: false;
+                            none-chosen: !SettingsModel.heights[0].checked && !SettingsModel.heights[1].checked && !SettingsModel.heights[2].checked;
                             enabled: SettingsModel.window-enabled;
                             step(by) => {
                                 if by < 0 {
@@ -254,6 +263,8 @@ export component SettingsView inherits VerticalLayout {
                         }
                         h2 := HeightChoice {
                             choice: SettingsModel.heights[2];
+                            first: false;
+                            none-chosen: !SettingsModel.heights[0].checked && !SettingsModel.heights[1].checked && !SettingsModel.heights[2].checked;
                             enabled: SettingsModel.window-enabled;
                             step(by) => {
                                 if by < -1 {

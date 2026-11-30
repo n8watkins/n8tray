@@ -1,6 +1,10 @@
 //! A tool window with rounded corners, showing, hiding and placing it, and
 //! the monitors (see `crate::window`).
 
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
 use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
 use windows_sys::Win32::Graphics::Dwm::{
     DWMWA_EXTENDED_FRAME_BOUNDS, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
@@ -9,14 +13,17 @@ use windows_sys::Win32::Graphics::Dwm::{
 use windows_sys::Win32::Graphics::Gdi::{
     ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
 };
+use windows_sys::Win32::System::SystemInformation::GetTickCount;
 use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+use windows_sys::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForSystem, MDT_EFFECTIVE_DPI};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    BringWindowToTop, CreateWindowExW, GWL_EXSTYLE, GetClientRect, GetForegroundWindow,
-    GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsHungAppWindow, IsWindowVisible,
-    SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_NOZORDER, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_POPUP,
+    BringWindowToTop, CHILDID_SELF, CreateWindowExW, EVENT_SYSTEM_FOREGROUND, GWL_EXSTYLE,
+    GetClientRect, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId,
+    IsHungAppWindow, IsWindowVisible, OBJID_WINDOW, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE,
+    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, WINEVENT_OUTOFCONTEXT, WS_EX_APPWINDOW,
+    WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
 pub fn style_flyout(handle: isize) -> bool {
@@ -150,6 +157,89 @@ pub fn show_active(handle: isize) -> bool {
             AttachThreadInput(mine, front_thread, 0);
         }
         GetForegroundWindow() == hwnd
+    }
+}
+
+pub fn is_foreground(handle: isize) -> bool {
+    let hwnd = handle as HWND;
+    !hwnd.is_null() && unsafe { GetForegroundWindow() } == hwnd
+}
+
+type Moved = Box<dyn Fn(isize, Instant)>;
+
+thread_local! {
+    /// The foreground watches started on this thread, by hook.
+    static WATCHES: RefCell<Vec<(HWINEVENTHOOK, Rc<Moved>)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A `WinEvent` hook on this thread, removed when dropped. Neither `Send`
+/// nor `Sync` (the hook is a raw pointer): it must be removed on the thread
+/// that set it.
+pub struct Watch(HWINEVENTHOOK);
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        unsafe { UnhookWinEvent(self.0) };
+        let _ = WATCHES.try_with(|w| w.borrow_mut().retain(|(hook, _)| *hook != self.0));
+    }
+}
+
+pub fn watch_foreground(moved: Moved) -> Option<Watch> {
+    // Out of context: Windows queues the events to this thread and calls
+    // back while it takes its messages; no code goes into other processes.
+    let hook = unsafe {
+        SetWinEventHook(
+            EVENT_SYSTEM_FOREGROUND,
+            EVENT_SYSTEM_FOREGROUND,
+            std::ptr::null_mut(),
+            Some(on_foreground),
+            0,
+            0,
+            WINEVENT_OUTOFCONTEXT,
+        )
+    };
+    if hook.is_null() {
+        return None;
+    }
+    WATCHES.with(|w| w.borrow_mut().push((hook, Rc::new(moved))));
+    Some(Watch(hook))
+}
+
+unsafe extern "system" fn on_foreground(
+    hook: HWINEVENTHOOK,
+    event: u32,
+    hwnd: HWND,
+    object: i32,
+    child: i32,
+    _thread: u32,
+    time: u32,
+) {
+    if event != EVENT_SYSTEM_FOREGROUND
+        || hwnd.is_null()
+        || object != OBJID_WINDOW
+        || child != CHILDID_SELF as i32
+    {
+        return;
+    }
+    // The event's time is the tick count when it happened; one from the
+    // future or more than a minute old is taken as now.
+    let age = unsafe { GetTickCount() }.wrapping_sub(time);
+    let now = Instant::now();
+    let at = if age <= 60_000 {
+        now.checked_sub(Duration::from_millis(u64::from(age)))
+            .unwrap_or(now)
+    } else {
+        now
+    };
+    // Cloned out first: the callback may start or stop a watch.
+    let moved = WATCHES.with(|w| {
+        w.borrow()
+            .iter()
+            .find(|(h, _)| *h == hook)
+            .map(|(_, f)| f.clone())
+    });
+    if let Some(moved) = moved {
+        moved(hwnd as isize, at);
     }
 }
 

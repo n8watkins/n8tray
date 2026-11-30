@@ -95,7 +95,43 @@ pub const SHOTS: &[super::router::Shot] = &[
         stage: Some(stage_memory_on),
         ..super::router::Shot::of("memory-on", "busy")
     },
+    // Rows of buttons that wrap: the State section's, each component's and
+    // the memory warning's (seven values, one suggested), so each row keeps
+    // its exact height (`Theme.flex-height`) on two lines as on one.
+    super::router::Shot {
+        app: "voicedock",
+        height: WHOLE,
+        stage: Some(stage_wrap),
+        ..super::router::Shot::of("wrap", "busy")
+    },
 ];
+
+/// More of the app's own actions than fit on a line, per app and per
+/// component, and a memory warning set off the presets (3000 MB) with a
+/// suggestion off them too (900 MB): seven values.
+#[cfg(debug_assertions)]
+fn stage_wrap(stage: &mut super::router::Stage) {
+    use n8tray_core::model::{ActionKindView, ActionView};
+    let app = voicedock(stage);
+    let action = |id: &str, label: &str, per_component: bool| ActionView {
+        id: id.into(),
+        label: label.into(),
+        kind: ActionKindView::App,
+        enabled: true,
+        per_component,
+        confirm: false,
+    };
+    app.actions.extend([
+        action("reload", "Reload voices", false),
+        action("cache", "Clear the speech cache", false),
+        action("models", "Download the missing models", false),
+        action("test", "Speak a test line", false),
+        action("warm", "Warm up", true),
+        action("bench", "Run the benchmark", true),
+    ]);
+    app.suggested_warning_mb = Some(900);
+    app.memory_warning_mb = Some(3000);
+}
 
 #[cfg(debug_assertions)]
 fn stage_memory_on(stage: &mut super::router::Stage) {
