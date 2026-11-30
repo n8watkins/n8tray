@@ -109,6 +109,9 @@ export component SmallButton {
     // Pin and Unpin): it is at least as wide as that, so buttons in a column
     // keep one width and what is beside them does not move.
     in property <string> widest;
+    // False: the keyboard only, the mouse goes through to what is under it
+    // (All apps' Pin while it is not drawn).
+    in property <bool> mouse: true;
     in property <bool> demo-hover;
     in property <bool> demo-pressed;
     in property <bool> demo-focus;
@@ -152,6 +155,7 @@ export component SmallButton {
         width: 100%;
         height: 100%;
         enabled: root.enabled;
+        mouse: root.mouse;
         tooltip: root.tooltip;
         demo-hover: root.demo-hover;
         demo-pressed: root.demo-pressed;

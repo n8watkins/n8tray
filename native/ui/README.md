@@ -111,7 +111,7 @@ Their app icons are relative to the spec's examples (`icons/voicedock.svg`, as t
 
 ### Hub (copies `Hub.tsx`, the `HubHead` and `HubFoot` parts and `components/UpdateBanner.tsx`)
 
-- Title bar: logo, "N8 Tray", the level pill (`format::level_words(level)`), the summary (`format::title_summary(pinnedRunning, pinnedTotal, memory.n8Mb)`, "3/4 · 1.9 GB", the owner's short form of 2026-11-27, read in full by a screen reader from `format::title_summary_label`), Settings, Close.
+- Title bar: logo, "N8 Tray", the level pill (`format::level_words(level)`), the summary (`format::title_summary(memory.n8Mb)`, "1.9 GB" only, the owner's choice of 2026-11-29; hovering it shows `format::title_summary_label`, "3 of 4 running · N8 1.9 GB in all", which a screen reader reads too), Settings, Close.
   The hub's bar is tighter than a crumb's (6 px between its parts, 8 px from the logo to the title) and the summary takes the room before the buttons, so it fits on one line beside "Needs attention"; `hub::tests::the_summary_fits_beside_the_pill_on_one_line` checks every shot (`TitleProbe.summary-cut`), with Segoe UI too on Windows.
 - Under it, when something is wrong, the amber line with the reason only (`AlertLine`, `reason`); the summary stays in the title bar.
 - The watching note (`legacyTray`) with its own "Learn more" link, the update banner (`format::update_line(update)`), then the apps.
@@ -190,12 +190,16 @@ The tray menu and the logs (`tray.rs`, `shell.rs`, `main.rs`) are outside the wi
 
 ## Widgets
 
-- `TitleBar`: the hub's (logo, "N8 Tray", level pill, summary from `view::format::title_summary`, Settings, Close) and the crumbs' (`back`, an optional small app icon, the title elided, a pill, `actions` as `BarAction`s from `view::action`).
+- `TitleBar`: the hub's (logo, "N8 Tray", level pill, summary from `view::format::title_summary` (the memory), Settings, Close) and the crumbs' (`back`, an optional small app icon, the title elided, a pill, `actions` as `BarAction`s from `view::action`).
 - `BottomBar`: the sign-in box (`switch-*`) and `links` as `BarLink`s.
 - `AlertLine`: the one amber line under the title bar when something is wrong; only what is wrong.
 - `RowList` (a stable `[RowData]` model, rows built by `view::rows::row_data`), `AppRow`, `ProblemRow` (a manifest that could not be read; one line in Compact), `MoreLine`.
   An app row's text stops 10 px before its figures, or where they would be (today's empty grid column); a problem line wraps to two lines in Normal, as `.app .line.problem`; a row without an action keeps today's 26 px in Normal and a Compact button's 24 px in Compact, so N8 Tray's own figure lines up with the apps'.
   An `AppRow` may carry an `extra` text button after its action (All apps' Pin or Unpin): the row's third part for the arrow keys, its hover and `rows::refocus`, as wide as `extra-widest` in every row so the figures line up.
+  With `extra-on-hover` (All apps, off by default) the button shows only while the row is hovered or has the focus, drawn over the sparkline's slot (`ExtraPart`, `overlay`); it keeps its place in the tree, so Tab, the arrow keys and a screen reader reach it undrawn.
+  Undrawn, it takes no mouse: a press there (a touch, with no hover first) goes to the row and opens the app's panel, never to an unseen Pin (`all_apps::tests::pin_over_the_sparkline_acts_only_while_it_is_drawn`).
+  A row stays hovered while the mouse is on one of its buttons, as today's `.app:hover`.
+  Compact rows have no sparkline, so the button stays drawn there.
 - `Pill`, `Tag`, `AppIcon` (28, 24 small, 18 compact, with the level dot), `ProgressBar`.
 - `IconButton`, `SmallButton` (plain, primary, or a toggle that looks primary when `checked`; `widest` keeps one width across its words), `LinkButton`, `LinkSwitch`, `TextLink`, `HeadLink`; armed buttons show `armed`, which Rust sets.
 - `Banner` (`BannerKind` info, attention or problem; glyph, text, detail, progress, two buttons, a link that opens more text).

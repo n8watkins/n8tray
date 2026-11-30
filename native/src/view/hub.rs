@@ -243,9 +243,7 @@ pub fn fill(ui: &dyn Models, ctx: &mut Ctx) {
     let model = ui.hub();
     model.set_level(rows::level(s.level));
     model.set_level_text(format::level_words(s.level).into());
-    model.set_summary(
-        format::title_summary(s.pinned_running, s.pinned_total, s.memory.n8_mb).into(),
-    );
+    model.set_summary(format::title_summary(s.memory.n8_mb).into());
     model.set_summary_label(format::title_summary_label(s).into());
     // The reason only: the summary stays in the title bar.
     model.set_alert(s.reason.as_deref().unwrap_or_default().into());
@@ -427,7 +425,7 @@ mod tests {
 
     /// The summary is never cut beside the pill ("Needs attention" is the
     /// widest), in every shot, with the test font and, on Windows, with the
-    /// real Segoe UI; nor with two-digit counts and a two-digit memory.
+    /// real Segoe UI; nor with a two-digit memory.
     #[cfg(debug_assertions)]
     #[test]
     fn the_summary_fits_beside_the_pill_on_one_line() {
@@ -465,6 +463,77 @@ mod tests {
                 w.ui.hide().unwrap();
             }
         }
+    }
+
+    /// Hovering the summary shows its words in full, which follow the
+    /// figures while the tooltip is up; a click still opens Status details.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn the_summarys_tooltip_says_it_in_full_and_follows_the_figures() {
+        use super::super::gallery::{Font, Look, advance, view_window};
+        use crate::ui::{Nav, Tip, View};
+        use slint::platform::{Key, PointerEventButton, WindowEvent};
+        use slint::{ComponentHandle, LogicalPosition, SharedString};
+        let busy = SHOTS.iter().find(|s| s.state == "busy").unwrap();
+        let mut w = view_window(View::Hub, busy, Look::Light, Font::Test).unwrap();
+        w.draw().unwrap();
+        // The summary is the bars' leftmost control (Settings and Close
+        // follow it; the bottom bar's are lower down).
+        let probe = w.ui.focus_probe();
+        let mut at: Option<LogicalPosition> = None;
+        for _ in 0..30 {
+            let text: SharedString = Key::Tab.into();
+            w.window
+                .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+            w.window.dispatch_event(WindowEvent::KeyReleased { text });
+            w.draw().unwrap();
+            let (x, top) = (probe.get_focused_x(), probe.get_focused_top());
+            if probe.get_focused_in_bar() && top < 40.0 && at.is_none_or(|a| x + 4.0 < a.x) {
+                let middle = (top + probe.get_focused_bottom()) / 2.0;
+                at = Some(LogicalPosition::new(x + 4.0, middle));
+            }
+        }
+        let at = at.expect("the title bar has controls");
+        w.window
+            .dispatch_event(WindowEvent::PointerMoved { position: at });
+        w.draw().unwrap();
+        advance(std::time::Duration::from_millis(700));
+        w.draw().unwrap();
+        let tip = w.ui.global::<Tip>();
+        assert!(tip.get_shown(), "the tooltip shows");
+        assert_eq!(tip.get_text(), "3 of 4 running · N8 1.9 GB in all");
+        // New figures while it is up: its words follow.
+        let mut snapshot = w.snapshot.clone();
+        snapshot.pinned_running = 4;
+        snapshot.pinned_text = "4 of 4 running".into();
+        snapshot.memory.n8_mb = 2_150.0;
+        snapshot.memory.text = "N8 2.1 GB in all".into();
+        w.router.fill(&w.ui, &snapshot);
+        w.draw().unwrap();
+        assert_eq!(w.ui.hub().get_summary(), "2.1 GB");
+        assert!(tip.get_shown());
+        assert_eq!(tip.get_text(), "4 of 4 running · N8 2.1 GB in all");
+        // A click opens Status details, as before.
+        let went = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let log = went.clone();
+        w.ui.global::<Nav>()
+            .on_go(move |view, id| log.borrow_mut().push((view, id.to_string())));
+        for event in [
+            WindowEvent::PointerPressed {
+                position: at,
+                button: PointerEventButton::Left,
+            },
+            WindowEvent::PointerReleased {
+                position: at,
+                button: PointerEventButton::Left,
+            },
+        ] {
+            w.window.dispatch_event(event);
+        }
+        w.draw().unwrap();
+        assert!(!tip.get_shown(), "a click hides the tooltip");
+        assert_eq!(*went.borrow(), [(View::Details, String::new())]);
+        w.ui.hide().unwrap();
     }
 
     /// At the default height the trouble hub is taller than the window: N8

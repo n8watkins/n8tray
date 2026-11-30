@@ -239,6 +239,17 @@ export component Pressable {
     // The tooltip has shown once during this hover: not again until the
     // mouse leaves (and not after a click).
     property <bool> tip-done;
+    // The tooltip on screen is this control's: new words (the title bar's
+    // summary when the figures change) replace it at once.
+    property <bool> tip-mine;
+    changed tooltip => {
+        if root.tip-mine && Tip.shown {
+            Tip.text = root.tooltip;
+            if root.tooltip == "" {
+                Tip.shown = false;
+            }
+        }
+    }
 
     forward-focus: fs;
 
@@ -260,9 +271,10 @@ export component Pressable {
         changed has-hover => {
             if !self.has-hover {
                 root.tip-done = false;
-                if Tip.text == root.tooltip {
+                if root.tip-mine || Tip.text == root.tooltip {
                     Tip.shown = false;
                 }
+                root.tip-mine = false;
             }
         }
     }
@@ -327,6 +339,7 @@ export component Pressable {
             Tip.above = root.absolute-position.y;
             Tip.shown = true;
             root.tip-done = true;
+            root.tip-mine = true;
         }
     }
 

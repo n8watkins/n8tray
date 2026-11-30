@@ -294,22 +294,19 @@ mod tests {
             w.window.dispatch_event(WindowEvent::KeyReleased { text });
             w.draw().unwrap();
         };
-        // N8 Hotkeys is the first of "Not in the main view": its Pin is the
-        // third in-list stop at the right edge (after Lead Scraper's Pin and
-        // VoiceDock's Unpin).
+        // N8 Hotkeys is the first of "Not in the main view": Tab until its
+        // Pin (its row's part 2) has the focus.
+        let focus = w.ui.row_focus();
+        let on_pin = || focus.get_focused_id() == "n8hotkeys" && focus.get_focused_part() == 2;
         let hotkeys = w.snapshot.apps.iter().position(|a| a.id == "n8hotkeys");
         let hotkeys = hotkeys.unwrap();
-        let mut at_right = 0;
         for _ in 0..40 {
             tab(&w);
-            if !probe.get_focused_in_bar() && probe.get_focused_x() > 300.0 {
-                at_right += 1;
-                if at_right == 3 {
-                    break;
-                }
+            if on_pin() {
+                break;
             }
         }
-        assert_eq!(at_right, 3, "Tab reached N8 Hotkeys' Pin");
+        assert!(on_pin(), "Tab reached N8 Hotkeys' Pin");
         let pin_x = probe.get_focused_x();
         let pin_top = probe.get_focused_top();
         // The shell pins it: it moves into the first group, above VoiceDock.
@@ -321,10 +318,17 @@ mod tests {
         let items: Vec<AllAppsItem> = w.ui.all_apps().get_items().iter().collect();
         assert_eq!(items[1].row.id, "n8hotkeys", "it moved up");
         assert_eq!(items[1].pin_text, "Unpin");
+        // The focus is still on its button (now Unpin), so it stays drawn.
+        assert!(on_pin(), "the focus stayed on N8 Hotkeys' button");
         // Tab goes on from its button to VoiceDock's row, the next stop.
         let serial = probe.get_focused_serial();
         tab(&w);
         assert_ne!(probe.get_focused_serial(), serial, "Tab reached a control");
+        assert_eq!(
+            (focus.get_focused_id().to_string(), focus.get_focused_part()),
+            (items[2].row.id.to_string(), 0),
+            "Tab after the pin goes on to the next row"
+        );
         assert!(
             !probe.get_focused_in_bar()
                 && probe.get_focused_x() < pin_x
@@ -373,6 +377,104 @@ mod tests {
         assert_eq!(at(), (second, 2), "Right, Right from the row: its button");
         press(Key::Home);
         assert_eq!(at(), (first, 2), "Home: the first row's button");
+        w.ui.hide().unwrap();
+    }
+
+    /// Pin and Unpin over the sparkline's slot: drawn while the mouse is on
+    /// the row and on the button itself, and a press on the slot while it
+    /// is not drawn (a touch, with no hover first) never pins.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn pin_over_the_sparkline_acts_only_while_it_is_drawn() {
+        use slint::platform::{PointerEventButton, WindowEvent};
+        use slint::{ComponentHandle, LogicalPosition};
+        use std::cell::RefCell;
+        let (w, items) = filled("pinned");
+        let pins = Rc::new(RefCell::new(Vec::<String>::new()));
+        let seen = pins.clone();
+        w.ui.all_apps()
+            .on_pin(move |id, _| seen.borrow_mut().push(id.into()));
+        w.draw().unwrap();
+        let focus = w.ui.row_focus();
+        let probe = w.ui.focus_probe();
+        let first = items[0].row.id.to_string();
+        let second = items[1].row.id.to_string();
+        // Where the first row's Pin or Unpin is, from its focus.
+        focus.invoke_to_id(first.as_str().into(), 2);
+        w.draw().unwrap();
+        assert_eq!(focus.get_focused_part(), 2);
+        let (x, top, bottom) = (
+            probe.get_focused_x(),
+            probe.get_focused_top(),
+            probe.get_focused_bottom(),
+        );
+        let at = LogicalPosition::new(x + 10.0, (top + bottom) / 2.0);
+        // The focus on another row: the first shows its sparkline.
+        focus.invoke_to_id(second.as_str().into(), 0);
+        let slot = |p: &super::super::gallery::Picture| -> Vec<u8> {
+            let mut out = Vec::new();
+            for y in top as u32 + 2..bottom as u32 - 2 {
+                for px in x as u32 + 2..x as u32 + 30 {
+                    let i = ((y * p.width + px) * 3) as usize;
+                    out.extend_from_slice(&p.rgb[i..i + 3]);
+                }
+            }
+            out
+        };
+        let resting = slot(&w.draw().unwrap());
+        let press = |w: &super::super::gallery::ViewWindow, position: LogicalPosition| {
+            w.window.dispatch_event(WindowEvent::PointerPressed {
+                position,
+                button: PointerEventButton::Left,
+            });
+            w.window.dispatch_event(WindowEvent::PointerReleased {
+                position,
+                button: PointerEventButton::Left,
+            });
+            w.draw().unwrap();
+        };
+        // A touch: pressed where the button is, with no hover before.
+        press(&w, at);
+        assert!(pins.borrow().is_empty(), "a touch on the sparkline pinned");
+        w.window.dispatch_event(WindowEvent::PointerExited);
+        w.ui.hide().unwrap();
+        // The press opened the app's panel, as a click on the row does: a
+        // new All apps window for the mouse.
+        let (w, items) = filled("pinned");
+        let pins = Rc::new(RefCell::new(Vec::<String>::new()));
+        let seen = pins.clone();
+        w.ui.all_apps()
+            .on_pin(move |id, _| seen.borrow_mut().push(id.into()));
+        w.draw().unwrap();
+        assert_eq!(items[0].row.id.as_str(), first);
+        let resting_again = slot(&w.draw().unwrap());
+        assert!(resting == resting_again, "the same row at rest");
+        // The mouse on the row's text: the button is drawn.
+        let on_text = LogicalPosition::new(60.0, (top + bottom) / 2.0);
+        w.window
+            .dispatch_event(WindowEvent::PointerMoved { position: on_text });
+        let hovered = slot(&w.draw().unwrap());
+        assert!(hovered != resting, "hovering the row shows the button");
+        // The mouse on the button: still drawn.
+        w.window
+            .dispatch_event(WindowEvent::PointerMoved { position: at });
+        assert!(
+            slot(&w.draw().unwrap()) != resting,
+            "hovering the button keeps it drawn"
+        );
+        // A second move on it (the button now takes the mouse): still drawn.
+        let next = LogicalPosition::new(at.x + 1.0, at.y);
+        w.window
+            .dispatch_event(WindowEvent::PointerMoved { position: next });
+        assert!(
+            slot(&w.draw().unwrap()) != resting,
+            "moving on the button keeps it drawn"
+        );
+        press(&w, at);
+        assert_eq!(*pins.borrow(), [first], "a click on it pins");
+        // The mouse leaves the window: the sparkline is back.
+        w.window.dispatch_event(WindowEvent::PointerExited);
+        assert!(slot(&w.draw().unwrap()) == resting, "hover leaves cleanly");
         w.ui.hide().unwrap();
     }
 

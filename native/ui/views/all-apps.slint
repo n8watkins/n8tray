@@ -55,6 +55,9 @@ export component AllAppsView inherits VerticalLayout {
                     sub: item.row.sub;
                     spark-line: item.row.spark-line;
                     spark-fill: item.row.spark-fill;
+                    // Pin or Unpin takes the sparkline's slot while the row
+                    // is hovered or has the focus (the owner, 2026-11-29).
+                    extra-on-hover: true;
                     level: item.row.level;
                     icon: item.row.icon;
                     tooltip: item.row.tooltip;
