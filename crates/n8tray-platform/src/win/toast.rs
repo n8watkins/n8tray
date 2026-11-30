@@ -26,7 +26,9 @@ pub fn register(aumid: &str, display_name: &str) -> Result<(), String> {
         .map_err(|e| format!("registering {aumid}: {e}"))
 }
 
-/// Removes what [`register`] wrote.
+/// Removes what [`register`] wrote (the tests clean up after themselves; a
+/// test home keeps its registration, which is harmless).
+#[cfg(test)]
 pub fn unregister(aumid: &str) {
     let _ = RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(format!(r"{REGISTRATION}\{aumid}"));
 }
