@@ -76,7 +76,7 @@ Ask the shell lane for anything in the kit:
 - Lists are stable models updated in place by app id (`view::list::sync`); actions go through `Intent::Action`, which arms those that ask to confirm (`view::confirm`); after a sync that moved rows, `view::rows::refocus(focus, focused, model)` puts the focus back by id, in the same turn, and asks nothing for an app that left the list (a request no row takes expires after 250 ms).
 - `view::a11y` checks every shot of every view without a line from the lane: a title, a name for every control and group, a state for every switch, decorative pictures hidden, and Tab stops equal to the enabled buttons and switches the tree lists.
   Give a new control `accessible-role`, `accessible-label` and, if it has one, `accessible-checked`; a picture that only decorates gets `accessible-role: none`; a text that changes without focus (a result like "Copied") goes in a polite live region.
-  On Windows the same module reads the live window's UI Automation tree, as Narrator does.
+  On Windows the same module also shows 16 states of the views in the real window (off screen, never activated) and reads its UI Automation tree as Narrator does: the view's title, every enabled button by name and focusable, every switch by name with the same on/off state as Slint, the "Copied" announcement, and Settings with its toggles all on and all off.
 - No shared file changed.
 
 ## What a view may ask for: `view::intent`

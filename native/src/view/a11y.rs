@@ -6,12 +6,12 @@
 //! `uia` below.
 #![cfg(test)]
 
-use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementRoot};
+use i_slint_backend_testing::{AccessibleLiveness, AccessibleRole, ElementHandle, ElementRoot};
 use slint::platform::WindowEvent;
 use slint::{ComponentHandle, SharedString};
 
 use super::gallery::{Font, Look, VIEWS, ViewWindow, view_window};
-use super::router::Shot;
+use super::router::{Models, Shot};
 
 /// One element a screen reader sees: it has a role other than `none`.
 #[derive(Debug, Clone)]
@@ -23,6 +23,7 @@ pub struct Node {
     pub checkable: bool,
     pub checked: bool,
     pub type_name: SharedString,
+    pub live: Option<AccessibleLiveness>,
     /// Where it is in the window, logical pixels (top, bottom).
     pub top: f32,
     pub bottom: f32,
@@ -54,6 +55,7 @@ fn node(e: &ElementHandle, role: AccessibleRole) -> Node {
         checkable: e.accessible_checkable().unwrap_or(false),
         checked: e.accessible_checked().unwrap_or(false),
         type_name: e.type_name().unwrap_or_default(),
+        live: e.accessible_live_region(),
         top: pos.y,
         bottom: pos.y + size.height,
     }
@@ -74,11 +76,6 @@ pub fn key(w: &ViewWindow, k: slint::platform::Key) {
         .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
     w.window.dispatch_event(WindowEvent::KeyReleased { text });
     w.draw().unwrap();
-}
-
-/// Roles that name something the user acts on or reads.
-fn needs_name(role: AccessibleRole) -> bool {
-    !matches!(role, AccessibleRole::None)
 }
 
 /// Every view in every state gives a screen reader a title, names for every
@@ -103,9 +100,9 @@ fn every_view_names_everything_a_screen_reader_reaches() {
             assert_eq!(bars[0].label, first.label, "{what}: the title bar's name");
             for n in &tree {
                 // The live region that announces "Copied" is empty until
-                // there is something to say.
+                // there is something to say (`the_copy_result_is_announced`).
                 let announcer = n.role == AccessibleRole::Text && n.type_name == "Rectangle";
-                if needs_name(n.role) && !announcer {
+                if !announcer {
                     assert!(
                         !n.label.trim().is_empty(),
                         "{what}: a {:?} ({}) at {}..{} has no name",
@@ -120,9 +117,10 @@ fn every_view_names_everything_a_screen_reader_reaches() {
                         assert!(n.checkable, "{what}: switch {:?} says no state", n.label)
                     }
                     AccessibleRole::Image => {
-                        // Decorative pictures are hidden; one that stays
-                        // says what it shows.
-                        assert!(n.label.len() > 10, "{what}: image {:?}", n.label)
+                        // Decorative pictures are hidden; the only picture
+                        // left is a chart, and it says what it shows.
+                        assert_eq!(n.type_name, "Chart", "{what}: image {:?}", n.label);
+                        assert!(n.label.contains(" at most "), "{what}: chart {:?}", n.label);
                     }
                     _ => {}
                 }
@@ -135,8 +133,10 @@ fn every_view_names_everything_a_screen_reader_reaches() {
 /// The controls a screen reader lists (enabled buttons and switches) are the
 /// controls Tab stops at, so nothing that acts is out of the keyboard's
 /// reach and nothing takes the focus unnamed. A group the arrow keys move
-/// within is one Tab stop (Window height). Checked on the views that do not
-/// scroll: Slint's element tree holds what is on the screen.
+/// within is one Tab stop (Window height, the only one). Views whose list
+/// scrolls in the shot (`Stops::bottom > 0`) are skipped: Slint's element
+/// tree holds only what is inside the window, so it lists less than Tab
+/// reaches there. The tests of each view walk those with `tab_through`.
 #[test]
 fn tab_stops_match_the_controls_a_screen_reader_lists() {
     let mut checked = 0;
@@ -161,6 +161,8 @@ fn tab_stops_match_the_controls_a_screen_reader_lists() {
                 .iter()
                 .filter(|n| n.type_name == "HeightChoice" && n.enabled)
                 .count();
+            // Window height's three choices are one Tab stop; no other group.
+            assert!(group == 0 || group == 3, "{what}: {group} height choices");
             let expected = listed - group.saturating_sub(1);
             assert_eq!(
                 stops.in_bars + stops.in_list,
@@ -170,7 +172,43 @@ fn tab_stops_match_the_controls_a_screen_reader_lists() {
             checked += 1;
         }
     }
-    assert!(checked >= 18, "only {checked} shots checked");
+    assert!(checked >= CHECKED, "only {checked} shots checked");
+}
+
+/// How many of the first five shots of each view do not scroll: the number the
+/// tab-stop test must check, so a regression that skips more fails it.
+const CHECKED: usize = 25;
+
+/// Copy status announces its result: a polite live region with real bounds
+/// (a zero-size node can be dropped by UI Automation), empty until there is a
+/// result. The Windows test below finds the same words in the live tree.
+#[test]
+fn the_copy_result_is_announced() {
+    let shot = super::details::SHOTS
+        .iter()
+        .find(|s| s.state == "healthy")
+        .unwrap();
+    let w = drawn(crate::ui::View::Details, shot, Look::Light);
+    let announcer = |w: &ViewWindow| {
+        let found: Vec<_> = nodes(w)
+            .into_iter()
+            .filter(|n| n.role == AccessibleRole::Text && n.type_name == "Rectangle")
+            // The table's rows are Rectangles too; the region is 1 px.
+            .filter(|n| n.bottom - n.top <= 1.0)
+            .collect();
+        assert_eq!(found.len(), 1, "one live region");
+        found.into_iter().next().unwrap()
+    };
+    assert_eq!(announcer(&w).label, "");
+    for words in ["Copied", "Could not copy"] {
+        w.ui.details().set_copied(words.into());
+        w.draw().unwrap();
+        let n = announcer(&w);
+        assert_eq!(n.label, words);
+        assert_eq!(n.live, Some(AccessibleLiveness::Polite));
+        assert!(n.bottom - n.top == 1.0, "bounds {}..{}", n.top, n.bottom);
+    }
+    w.ui.hide().unwrap();
 }
 
 /// Prints the tree of every shot: `N8TRAY_A11Y_DUMP=1 cargo test a11y_dump -- --nocapture`.
@@ -204,12 +242,15 @@ fn a11y_dump() {
 
 /// The live window's UI Automation tree on Windows: what Narrator reads.
 ///
-/// The shell's real window (the winit backend, off screen and never
-/// activated, as `main.rs` creates it) shows each view in turn, and a client
-/// thread reads the window's tree through UI Automation, the way a screen
-/// reader does. For each view the tree's title is the view's title, and each
-/// enabled button or switch of Slint's own tree is in it by name, a control
-/// of a kind a user can act on and one the keyboard reaches.
+/// The shell's real window (the winit backend, off screen, owned by a hidden
+/// window and never activated, as `main.rs` creates it) shows a few states of
+/// each view in turn, and a client thread reads the window's tree through UI
+/// Automation, the way a screen reader does. For each state the view's title
+/// is in the tree, and each enabled button or switch of Slint's own tree is
+/// in it by name: a button the keyboard can focus, a switch that says
+/// whether it is on, the same as Slint says. Details with a copy result also
+/// has the result's words in the tree (the live region); Settings is read
+/// with its toggles all on and all off.
 #[cfg(windows)]
 #[allow(
     unsafe_code,
@@ -220,32 +261,117 @@ mod uia {
     use std::time::{Duration, Instant};
 
     use i_slint_backend_testing::{AccessibleRole, ElementRoot};
+    use n8tray_core::model::HostSnapshot;
     use slint::ComponentHandle;
     use windows::Win32::System::Com::{
         CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
     };
     use windows::Win32::UI::Accessibility::{
-        CUIAutomation, IUIAutomation, IUIAutomationElement, UIA_ButtonControlTypeId,
-        UIA_CheckBoxControlTypeId, UIA_TogglePatternId,
+        CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationTogglePattern,
+        ToggleState_On, UIA_ButtonControlTypeId, UIA_CheckBoxControlTypeId, UIA_TogglePatternId,
     };
 
     use crate::ui::{FlyoutWindow, Nav};
     use crate::view::gallery::{VIEWS, fixture};
-    use crate::view::router::{self, Router};
+    use crate::view::router::{self, Models, Router};
     use crate::view::theme;
 
-    /// What the client thread found for one view.
-    struct Found {
+    /// One state of a view to read: the shot it starts from, a change to the
+    /// snapshot, and a copy result for Details.
+    struct Case {
         view: &'static str,
-        title: String,
+        state: &'static str,
+        edit: Option<fn(&mut HostSnapshot)>,
+        copied: &'static str,
+    }
+
+    const fn case(view: &'static str, state: &'static str) -> Case {
+        Case {
+            view,
+            state,
+            edit: None,
+            copied: "",
+        }
+    }
+
+    fn toggles_on(s: &mut HostSnapshot) {
+        s.settings.notifications = true;
+        s.settings.check_updates = true;
+        s.settings.compact = true;
+        s.settings.update_channel = "beta".into();
+    }
+
+    fn toggles_off(s: &mut HostSnapshot) {
+        s.settings.notifications = false;
+        s.settings.check_updates = false;
+        s.settings.compact = false;
+        s.settings.update_channel = "stable".into();
+    }
+
+    fn cases() -> Vec<Case> {
+        vec![
+            case("view-hub", "busy"),
+            case("view-hub", "trouble"),
+            case("view-hub", "watching"),
+            case("view-hub", "empty"),
+            case("view-all-apps", "pinned"),
+            case("view-all-apps", "healthy"),
+            case("view-panel", "busy"),
+            case("view-panel", "off"),
+            case("view-panel", "memory-on"),
+            case("view-details", "healthy"),
+            Case {
+                copied: "Copied",
+                ..case("view-details", "healthy")
+            },
+            Case {
+                copied: "Could not copy",
+                ..case("view-details", "warnings")
+            },
+            Case {
+                edit: Some(toggles_on),
+                ..case("view-settings", "busy")
+            },
+            Case {
+                edit: Some(toggles_off),
+                ..case("view-settings", "busy")
+            },
+            case("view-about", "release"),
+            case("view-history", "app"),
+        ]
+    }
+
+    /// One control of the UI Automation tree.
+    struct Ctl {
+        name: String,
+        /// The keyboard can focus it, or it is a switch that says whether it
+        /// is on (Slint 1.19 gives a switch no Focus action, so UI
+        /// Automation calls it not focusable, and Tab reaches it all the
+        /// same: `tab_stops_match_...`).
+        reached: bool,
+        /// The toggle state, for a control that has one.
+        on: Option<bool>,
+    }
+
+    /// What the client thread found for one case.
+    struct Found {
+        what: String,
         /// The view's title as the shell says it.
         shown: String,
-        /// Names of the controls a user acts on, in the UI Automation tree.
-        controls: Vec<(String, bool)>,
+        controls: Vec<Ctl>,
         /// Every name in the tree, of any kind of element.
         all: Vec<String>,
-        /// What Slint's own tree lists as enabled buttons and switches.
-        expected: Vec<String>,
+        /// What Slint's own tree lists as enabled buttons and switches, and
+        /// whether a switch is on.
+        expected: Vec<(String, Option<bool>)>,
+        copied: &'static str,
+    }
+
+    /// What the UI thread says about the window.
+    #[derive(Default)]
+    struct Said {
+        title: String,
+        controls: Vec<(String, Option<bool>)>,
     }
 
     fn hwnd(window: &slint::Window) -> Option<isize> {
@@ -259,13 +385,13 @@ mod uia {
             .flatten()
     }
 
-    /// Every element under `el` that is a button or a check box (what a
-    /// switch is), with its name and whether the keyboard can focus it.
+    /// Every element under `el`: each name goes in `all`; each button or
+    /// check box (what a switch is) goes in `out`.
     fn controls(
         uia: &IUIAutomation,
         el: &IUIAutomationElement,
         depth: usize,
-        out: &mut Vec<(String, bool)>,
+        out: &mut Vec<Ctl>,
         all: &mut Vec<String>,
     ) {
         let Ok(walker) = (unsafe { uia.RawViewWalker() }) else {
@@ -274,23 +400,27 @@ mod uia {
         let mut child = unsafe { walker.GetFirstChildElement(el) }.ok();
         while let Some(c) = child {
             let kind = unsafe { c.CurrentControlType() }.unwrap_or_default();
-            if let Ok(n) = unsafe { c.CurrentName() } {
-                all.push(n.to_string());
+            let name = unsafe { c.CurrentName() }
+                .map(|n| n.to_string())
+                .unwrap_or_default();
+            if !name.is_empty() {
+                all.push(name.clone());
             }
             if kind == UIA_ButtonControlTypeId || kind == UIA_CheckBoxControlTypeId {
-                let name = unsafe { c.CurrentName() }
-                    .map(|n| n.to_string())
-                    .unwrap_or_default();
-                // Reached: the keyboard can focus it, or it is a switch that
-                // says whether it is on (Slint 1.19 gives a switch no Focus
-                // action, so UI Automation calls it not focusable, and Tab
-                // reaches it all the same: `tab_stops_match_...`).
                 let focusable = unsafe { c.CurrentIsKeyboardFocusable() }
                     .map(|b| b.as_bool())
                     .unwrap_or(false);
-                let toggles = unsafe { c.GetCurrentPattern(UIA_TogglePatternId) }.is_ok();
-                let focusable = focusable || toggles;
-                out.push((name, focusable));
+                let on = unsafe {
+                    c.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId)
+                }
+                .ok()
+                .and_then(|t| unsafe { t.CurrentToggleState() }.ok())
+                .map(|state| state == ToggleState_On);
+                out.push(Ctl {
+                    name,
+                    reached: focusable || on.is_some(),
+                    on,
+                });
             }
             if depth < 40 {
                 controls(uia, &c, depth + 1, out, all);
@@ -300,7 +430,7 @@ mod uia {
     }
 
     /// Slint's own tree for the window, read on the UI thread.
-    fn listed(ui: &FlyoutWindow) -> Vec<String> {
+    fn listed(ui: &FlyoutWindow) -> Vec<(String, Option<bool>)> {
         ui.root_element()
             .query_descendants()
             .find_all()
@@ -312,25 +442,35 @@ mod uia {
                 )
             })
             .filter(|e| e.accessible_enabled().unwrap_or(true))
-            .filter_map(|e| e.accessible_label())
-            .map(|l| l.to_string())
+            .filter_map(|e| {
+                let on = e
+                    .accessible_checkable()
+                    .unwrap_or(false)
+                    .then(|| e.accessible_checked().unwrap_or(false));
+                Some((e.accessible_label()?.to_string(), on))
+            })
             .collect()
     }
 
     #[test]
     fn the_live_ui_automation_tree_names_every_control() {
+        let owner = n8tray_platform::window::create_owner();
         slint::BackendSelector::new()
             .backend_name("winit".into())
             .renderer_name("software".into())
-            .with_winit_window_attributes_hook(|attributes| {
+            .with_winit_window_attributes_hook(move |attributes| {
                 use slint::winit_030::winit::dpi::PhysicalPosition;
                 use slint::winit_030::winit::platform::windows::WindowAttributesExtWindows;
-                attributes
+                let attributes = attributes
                     .with_active(false)
                     .with_resizable(false)
                     .with_decorations(false)
                     .with_skip_taskbar(true)
-                    .with_position(PhysicalPosition::new(-32000, -32000))
+                    .with_position(PhysicalPosition::new(-32000, -32000));
+                match owner {
+                    Some(owner) => attributes.with_owner_window(owner),
+                    None => attributes,
+                }
             })
             .select()
             .unwrap();
@@ -340,8 +480,14 @@ mod uia {
         // The native window exists once the event loop runs.
         let (hwnd_tx, hwnd_rx) = mpsc::channel::<isize>();
         let (found_tx, found_rx) = mpsc::channel::<Found>();
-        let (ask_tx, ask_rx) = mpsc::channel::<(Option<usize>, mpsc::Sender<Vec<String>>)>();
-        // The client: asks the UI thread to show a view, then reads the tree.
+        let (ask_tx, ask_rx) = mpsc::channel::<(Option<usize>, mpsc::Sender<Said>)>();
+        let all_cases = cases();
+        let count = all_cases.len();
+        let names: Vec<(String, &'static str)> = all_cases
+            .iter()
+            .map(|c| (format!("{} / {}", c.view, c.state), c.copied))
+            .collect();
+        // The client: asks the UI thread to show a case, then reads the tree.
         let client = std::thread::spawn(move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let handle = hwnd_rx
@@ -351,21 +497,20 @@ mod uia {
                 let uia: IUIAutomation =
                     unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }
                         .unwrap();
-                for (i, (name, _, _)) in VIEWS.iter().enumerate() {
+                for (i, (what, copied)) in names.iter().enumerate() {
                     let ask = |which: Option<usize>| {
                         let (reply_tx, reply_rx) = mpsc::channel();
                         ask_tx.send((which, reply_tx)).unwrap();
                         reply_rx.recv_timeout(Duration::from_secs(20)).unwrap()
                     };
-                    // Show the view, let it lay out, then ask what Slint lists:
-                    // its title first, then its enabled buttons and switches.
+                    // Show the case, let it lay out, then ask what Slint lists.
                     ask(Some(i));
                     std::thread::sleep(Duration::from_millis(300));
-                    let expected = ask(None);
+                    let said = ask(None);
                     // The tree follows the view a moment later: read it until
-                    // it has every control Slint lists.
+                    // it has every control Slint lists, in the state it lists.
                     let start = Instant::now();
-                    let (title, controls_found, all) = loop {
+                    let (controls_found, all) = loop {
                         let root = unsafe {
                             uia.ElementFromHandle(windows::Win32::Foundation::HWND(
                                 handle as *mut _,
@@ -375,25 +520,24 @@ mod uia {
                         let mut found = Vec::new();
                         let mut all = Vec::new();
                         controls(&uia, &root, 0, &mut found, &mut all);
-                        let title = unsafe { root.CurrentName() }
-                            .map(|n| n.to_string())
-                            .unwrap_or_default();
-                        let ready = expected[1..]
-                            .iter()
-                            .all(|w| found.iter().any(|(n, focus)| n == w && *focus));
+                        let ready = said.controls.iter().all(|(w, on)| {
+                            found
+                                .iter()
+                                .any(|c| &c.name == w && c.reached && (on.is_none() || c.on == *on))
+                        }) && (copied.is_empty() || all.iter().any(|n| n == copied));
                         if ready || start.elapsed() > Duration::from_secs(10) {
-                            break (title, found, all);
+                            break (found, all);
                         }
                         std::thread::sleep(Duration::from_millis(100));
                     };
                     found_tx
                         .send(Found {
-                            view: name,
-                            title,
-                            shown: expected[0].clone(),
+                            what: what.clone(),
+                            shown: said.title,
                             controls: controls_found,
                             all,
-                            expected: expected[1..].to_vec(),
+                            expected: said.controls,
+                            copied,
                         })
                         .unwrap();
                 }
@@ -407,7 +551,7 @@ mod uia {
                 std::panic::resume_unwind(e);
             }
         });
-        // The UI thread: shows the view asked for and says what Slint lists.
+        // The UI thread: shows the case asked for and says what Slint lists.
         let weak = ui.as_weak();
         let timer = slint::Timer::default();
         let mut sent = false;
@@ -424,27 +568,34 @@ mod uia {
                     return;
                 };
                 let Some(i) = which else {
-                    let mut said = vec![ui.global::<Nav>().get_title().to_string()];
-                    said.extend(listed(&ui));
-                    reply.send(said).ok();
+                    reply
+                        .send(Said {
+                            title: ui.global::<Nav>().get_title().to_string(),
+                            controls: listed(&ui),
+                        })
+                        .ok();
                     return;
                 };
-                let (_, view, shots) = VIEWS[i];
-                let shot = &shots[0];
+                let c = &all_cases[i];
+                let (_, view, shots) = VIEWS.iter().find(|(n, _, _)| *n == c.view).unwrap();
+                let shot = shots.iter().find(|s| s.state == c.state).unwrap();
                 let mut snapshot = fixture(shot.fixture).unwrap();
                 snapshot.settings.compact = shot.compact;
+                if let Some(edit) = c.edit {
+                    edit(&mut snapshot);
+                }
                 let mut router = Router::default();
-                router.open_at(view, shot.app);
+                router.open_at(*view, shot.app);
                 // No stage: some need the pictures' headless platform.
-                let warnings = Vec::new();
-                router.warnings = Some(warnings);
+                router.warnings = Some(Vec::new());
                 theme::apply_settings(&ui.global::<crate::ui::Theme>(), &snapshot.settings);
                 // Tall enough for the whole view: Slint's tree holds what is in
                 // the window, not what is scrolled out of it.
                 ui.window().set_size(slint::LogicalSize::new(380.0, 3000.0));
                 router.fill(&ui, &snapshot);
                 crate::window::arrived(&ui);
-                reply.send(Vec::new()).ok();
+                ui.details().set_copied(c.copied.into());
+                reply.send(Said::default()).ok();
             },
         );
         slint::run_event_loop().unwrap();
@@ -453,29 +604,33 @@ mod uia {
         let mut problems = Vec::new();
         while let Ok(found) = found_rx.try_recv() {
             seen += 1;
-            let names: Vec<&str> = found.controls.iter().map(|(n, _)| n.as_str()).collect();
-            if found.title.is_empty() {
-                problems.push(format!("{}: the window has no name", found.view));
-            }
-            if found.controls.iter().any(|(n, _)| n.trim().is_empty()) {
-                problems.push(format!("{}: an unnamed control", found.view));
+            let what = &found.what;
+            let names: Vec<&str> = found.controls.iter().map(|c| c.name.as_str()).collect();
+            if found.controls.iter().any(|c| c.name.trim().is_empty()) {
+                problems.push(format!("{what}: an unnamed control"));
             }
             if !found.all.contains(&found.shown) {
                 problems.push(format!(
-                    "{}: the view's title {:?} is not in the tree {:?}",
-                    found.view, found.shown, found.all
+                    "{what}: the view's title {:?} is not in the tree {:?}",
+                    found.shown, found.all
                 ));
             }
-            for want in &found.expected {
-                if !found.controls.iter().any(|(n, focus)| n == want && *focus) {
+            if !found.copied.is_empty() && !found.all.iter().any(|n| n == found.copied) {
+                problems.push(format!("{what}: {:?} is not announced", found.copied));
+            }
+            for (want, on) in &found.expected {
+                let ok = found
+                    .controls
+                    .iter()
+                    .any(|c| &c.name == want && c.reached && (on.is_none() || c.on == *on));
+                if !ok {
                     problems.push(format!(
-                        "{}: {want:?} is not a keyboard-reachable control of the tree {names:?}",
-                        found.view
+                        "{what}: {want:?} (on: {on:?}) is not a keyboard-reachable control in the same state in the tree {names:?}"
                     ));
                 }
             }
         }
         assert!(problems.is_empty(), "{}", problems.join("\n"));
-        assert_eq!(seen, VIEWS.len(), "every view was read");
+        assert_eq!(seen, count, "every case was read");
     }
 }
