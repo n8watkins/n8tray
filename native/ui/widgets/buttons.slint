@@ -153,9 +153,10 @@ export component SmallButton {
         font-size: Theme.text-small;
     }
 
+    // Its own height, not the whole pixel a `FlexboxLayout` rounds it up to.
     p := Pressable {
         width: 100%;
-        height: 100%;
+        height: root.height > l.preferred-height + 1px ? root.height : l.preferred-height;
         enabled: root.enabled;
         mouse: root.mouse;
         tab-stop: root.tab-stop;

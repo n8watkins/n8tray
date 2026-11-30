@@ -212,6 +212,7 @@ The tray menu and the logs (`tray.rs`, `shell.rs`, `main.rs`) are outside the wi
   The first column's min-content never asks for more than the room the others' max-contents leave, so the table never runs past its card.
   The widths come from hidden measures (`CellMeasure`, one `ColumnMeasure` for each of the six columns a `Table` can hold, `max-columns`), which measure a text at 8 times its size, because Slint rounds a text's widths up to a whole pixel, and with `Theme.tabular` (every "1" as wide as a "0"), because today's table has tabular figures and Slint's text has none; a number wraps where its tabular figures would.
   A seventh column is a mistake `Theme.misuse` reports: a panic in debug and test builds, an error in the log in release builds.
+  Rows of buttons (`ActionsRow`, a `ComponentRow`'s buttons) are a `FlexboxLayout`, which rounds every item to whole pixels (a 24.8 px button became 25, a pixel more every row); `Theme.flex-height` gives the rows their exact CSS height and `SmallButton` draws its own, so wrap such rows through those two and not with a bare `FlexboxLayout`.
 - `Spark`, `Chart` and `ChartLegend`: path commands from `view::format::spark` and `chart`, words from `chart_words`.
 - `ScrollArea`: the one scrolling part of a view.
 - `FocusProbe`: where the focused control is, for the keyboard test only; the headless platform's clock moves only when a test calls `gallery::advance`, so a smooth scroll or a timer ends exactly when the test says.
@@ -221,6 +222,7 @@ The tray menu and the logs (`tray.rs`, `shell.rs`, `main.rs`) are outside the wi
 
 - Every open by the tray icon shows the hub, as today; the tray's status line opens the status details; either way Back leads only to the hub.
 - A new view puts the keyboard focus at its top, where a screen reader says its title (`Nav.title`, which the router sets), and Tab goes on to its first control.
+- A group of controls the arrow keys move within is one Tab stop: `Pressable` and `SmallButton` take `tab-stop` (default true), and the group sets it false on all but one (Settings' window height: the chosen one, the first when none is chosen).
 - Keyboard: every control takes the focus from Tab and shows the ring; `AppRow` moves with Up, Down, Home, End, Left and Right as `keyboard.ts` does (`RowFocus`), and Rust can focus a row by app id (`RowFocus.to-id`), even a row a reorder just made anew.
 - Focusing a control in the list scrolls it into view, by the least distance that shows it; the title bar's and bottom bar's controls never scroll the list.
   The scroll is Slint's own (a newly focused item scrolls every `Flickable` around it into view, smoothly unless Windows' animations are off); the kit adds none, so there is one scroll, never two that add up.
