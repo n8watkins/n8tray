@@ -97,7 +97,7 @@ The stages, from the owner's plan, with the macOS and Linux work added:
 - **Tauri:** `tauri-plugin-notification` shows the host's `Event::Notify` (an app that stopped, a memory problem the user set; `app/src-tauri/src/main.rs:159` to `:172`).
 - **Native:** shows them as Windows toasts (`native/src/notify.rs`, `crates/n8tray-platform/src/win/toast.rs`).
   An unpackaged Win32 app's toasts need an AppUserModelID on its Start menu shortcut, which the installer writes; the real home uses the same ID as today's shortcut (`com.n8watkins.n8tray`) so the user's notification settings for N8 Tray carry over, and warns once in the log if that shortcut is missing.
-  A home of its own uses `com.n8watkins.n8tray.test`, registered under the current user at its first toast.
+  A home of its own uses `com.n8watkins.n8tray.test`, registered under the current user at its first toast; toasts from a test home are best effort and logged as unverified.
   Windows drops toasts from an unknown sender silently, so such a toast is logged as unverified, not as shown.
 
 ### Hosted apps: the lease and the contract

@@ -47,7 +47,7 @@ fn shortcut(appdata: &Path) -> PathBuf {
 }
 
 /// Prepares the sender once per run: a home of its own registers the test
-/// ID under the current user (so its toasts show without a shortcut), the
+/// ID under the current user (Windows then knows the sender; it may still report it as unverified, since only a shortcut gives a sender a notification setting), the
 /// real home checks that the installer's shortcut is there.
 fn prepare(isolated: bool) {
     static ONCE: Once = Once::new();
