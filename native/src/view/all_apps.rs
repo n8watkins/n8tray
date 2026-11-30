@@ -471,7 +471,7 @@ mod tests {
             "moving on the button keeps it drawn"
         );
         press(&w, at);
-        assert_eq!(*pins.borrow(), [first.clone()], "a click on it pins");
+        assert_eq!(*pins.borrow(), [first], "a click on it pins");
         // The mouse leaves the window: the sparkline is back.
         w.window.dispatch_event(WindowEvent::PointerExited);
         assert!(slot(&w.draw().unwrap()) == resting, "hover leaves cleanly");
