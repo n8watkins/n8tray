@@ -8,6 +8,9 @@ The owner's decision of 2026-11-29 sets the shape: Windows gets the native Slint
 He does not want native Mac and Linux versions built, and he wants all three systems offered and said so clearly in the repo and on the website.
 So the Tauri app is never deleted; only its Windows build retires, after the native one has had its stable stretch.
 
+His second decision of that day sets the rename: "Everything should be renamed. Nothing should be n8tray. n8 tray is dead."
+So the rename covers the data folders, the contract (which becomes contract 3), its crates and tools, and the owner's four apps that use the contract, on all three systems, with the old name left only in migration code that is later removed, and in history.
+
 File references are to main as of db738f5.
 If main has moved when you start a lane, check the references you rely on first.
 
@@ -27,8 +30,8 @@ The stages, from the owner's plan, with the macOS and Linux work added:
 | 2 | Keyboard and screen reader pass, end-to-end tests of the native window on Windows | CI, then the owner's desktop check |
 | 3 | Release machinery and the update bridge test: old app to new, new back to old | CI |
 | 4 | The switch on Windows: the owner installs a release candidate over his own copy first | The owner's go word |
-| 4b | The rename to Traybay, on every system (this plan recommends its own release right after the switch; decision 1) | The owner's go word |
-| 4c | The first macOS and Linux releases of the Tauri app, as Traybay (prepared in parallel from stage 2 on; released after 4b, decision 8) | The owner's go word |
+| 4b | The rename to Traybay, on every system, with contract 3 (R1, this plan recommends its own release right after the switch; decision 1), then the owner's apps on contract 3, then the end of the contract 2 bridge (R2) and of the migration code (R3) | The owner's go word for each release |
+| 4c | The first macOS and Linux releases of the Tauri app, as Traybay (prepared in parallel from stage 2 on; released after 4b, decision 5) | The owner's go word |
 | 5 | Retire the Tauri app's Windows build after the native one's stable stretch; the Tauri app stays for macOS and Linux | The owner's word |
 
 ## 1. What exists and what is missing
@@ -83,7 +86,8 @@ The stages, from the owner's plan, with the macOS and Linux work added:
 - **Tauri:** `tauri-plugin-single-instance` 2.4 names a mutex, a window class and a window after the identifier: `com.n8watkins.n8tray-sim`, `-sic`, `-siw` (plugin source `platform_impl/windows.rs:59` to `:71`; pinned by `native/src/main.rs`, test `the_names_never_meet_the_installed_apps`).
 - **Native:** a named mutex plus one event per request in `n8tray_platform::single` (`crates/n8tray-platform/src/single.rs`), named `N8TrayNative-<hash of the home>` (`native/src/main.rs`, `instance_name`), so it never meets the installed app.
 - **The host lock** `host.lock` in the runtime folder is what really keeps two hosts apart, whichever shell runs (spec 8.1, `crates/n8tray-core/src/lease.rs`).
-- **The PowerShell tray** is still detected through `Local\N8Tray_SingleInstance` (`crates/n8tray-platform/src/legacy.rs:5`, D13); that stays.
+- **The PowerShell tray** is still detected through `Local\N8Tray_SingleInstance` (`crates/n8tray-platform/src/legacy.rs:5`, D13).
+  It no longer runs on the owner's PC (checked 2026-11-29: the Tauri 0.6.0 app hosts the apps), so that detection and the contract 1 (`modular.json`) adapter go with the rename.
 - **At the switch** the native name for the real home can stay as it is: an update runs only after the old copy has exited, and `host.lock` covers any overlap.
   It also checks the Tauri mutex once at start, so a 0.6.x copy still running (a second user session, a failed exit) is asked to exit instead of fighting over the tray icon.
 
@@ -101,6 +105,27 @@ The stages, from the owner's plan, with the macOS and Linux work added:
 - Apps keep running while the tray restarts, so an update never stops VoiceDock or N8 Hotkeys.
   What users can see is the lease going stale during the install: an app with `hide-when-hosted` shows its own icon if the gap passes 15 s (spec 8.2).
   The bridge test measures that gap.
+
+### The owner's apps that use the contract
+
+Found by searching `~/projects`, the owner's Windows `Scripts` and `Projects\Tools` folders, the installed manifests in `%LOCALAPPDATA%\N8Tray\modules` and his GitHub repos, on 2026-11-29.
+Four apps are installed and hosted today, and each one has the old names compiled in.
+
+| App | Source repo | Installed at (manifest `installDir`) | Where it uses the contract |
+|---|---|---|---|
+| VoiceDock | `n8watkins/voicedock` (public), `~/projects/extensions/voicedock` | `C:\Users\natha\Projects\Tools\voicedock\servers` | `servers/piper/hub/n8tray.js` (run and modules folders, `N8TRAY_RUN_DIR`, `N8TRAY_MODULES_DIR`, the manifest), `servers/piper/n8tray-manifest.js` (writes `voicedock.json`), `servers/piper/tray/tray-core.js:176` to `:178` (the lease path), `servers/piper/hub-main.js`, `servers/piper/tray/voicedock-tray.js`, the `/engines` API's `memory: "n8tray"` value (`docs/API.md:170`), tests (`test/hub.test.mjs`, `tray-core.test.mjs`, `tray-lease.test.mjs`, `memory-caps.test.mjs`), CI (`.github/workflows/ci.yml:91` to `:141`: the kit from `n8watkins/n8tray` at `v0.1.0`, `n8tray-contract check`, `host`, `probe`), docs (`API.md`, `NAMING.md`, `TRAY_PLAN.md`) |
+| N8 Hotkeys | the archived private repo `n8watkins/n8tray-v1` (was `n8tray-modules`), folder `n8hotkeys/`; checked out at `C:\Users\natha\Scripts\n8tray`; an older archived `n8watkins/n8hotkeys` | `C:\Users\natha\Scripts\n8tray\n8hotkeys` (runs `bin\n8hotkeys.exe`) | `helper/src/contract.rs:49` to `:57` (the run folder) and `:348` to `:363` (the lease), `install-helper.ps1:20` (the modules folder) and `:43` (its build output in `%LOCALAPPDATA%\N8Tray\build\n8hotkeys`), `n8hotkeys.ps1`, `README.md`, `SETUP.md` |
+| N8 Commentary | the same archived repo, folder `n8commentary/` | `C:\Users\natha\Scripts\n8tray\n8commentary` | `contract.cs:25` to `:27` (the run folder) and `:267` (the lease), `install.ps1`, `uninstall.ps1`, `packaging.ps1`, its Chrome native messaging host `com.n8tray.commentary` (`native/native-host.json`, `chrome-extension/background.js:11`, and the registry entry the installer writes), paths in `native/launcher.txt`, words in `background.js:21` |
+| Lead Scraper | `Appturnity/n8leadscraper` (private), checked out at `C:\Users\natha\Scripts\n8leadscraper` | the same folder | `contract.cs:26` to `:28` and `:268` (a copy of N8 Commentary's), `install.ps1`, `tools/probe-leadscraper.ps1`, CI (`.github/workflows/ci.yml`, the conformance kit), `README.md`; the scraper it starts lives in the TechForPros monorepo (`~/projects/techforpros/sourcing-engine`), which mentions N8 Tray only in words (`docs/LEAD_SCRAPER.md`, `src/lib/n8status.js`) |
+
+Other places that carry the name, none of them a contract user:
+
+- the PowerShell tray's checkout `C:\Users\natha\Scripts\n8tray` itself (the archived repo, with `n8tray.ps1`, `n8voice` and the WSL Memory module), which also holds the Hotkeys and Commentary installs;
+- PowerShell-era leftovers in the data folder: `%LOCALAPPDATA%\N8Tray\build` and `cache\N8Tray.Types.*.dll`, and `settings.pre-import-*.json`;
+- `%LOCALAPPDATA%\com.n8watkins.n8tray` (the WebView data) and `%LOCALAPPDATA%\com.n8watkins.n8tray.measure` (left by a measuring run);
+- the website (`~/n8builds/n8builds-web`: `data/loadout.tsx`, its tests and `docs/DECISIONS.md`);
+- the owner's ops notes (`~/ops/STATUS.md`, `HANDOFF.md`; older handoffs are history), a test string in `~/dotfiles/home/.claude/hooks/confirm-destructive-git.test.sh`, a vocabulary sample in Scribe (`app/src/lib/promptBudget.test.ts:19`), a reference page in Pulse (`docs/reference/panel-preview.html`), and the agents' memory files;
+- the password store entries under `n8tray/` (names only; the owner's to move).
 
 ### macOS and Linux
 
@@ -230,7 +255,7 @@ Stage 5 no longer deletes the Tauri app; it stops building it for Windows, after
 
 - **macOS:** a `.dmg` with `Traybay.app`, one universal build (Apple Silicon and Intel, `--target universal-apple-darwin`), plus the updater's `Traybay.app.tar.gz` and its `.sig` (`createUpdaterArtifacts`).
 - **Linux:** an AppImage (runs on most distributions, updates itself) and a `.deb` (Debian, Ubuntu and their family), both x86_64.
-  An `.rpm` and arm64 are left out until someone asks (decision 9).
+  An `.rpm` and arm64 are left out until someone asks (decision 6).
 - `tauri.conf.json` gets the per-system targets (`dmg`, `app`, `appimage`, `deb`), with `nsis` kept until stage 5, and `bundle.macOS` with ad-hoc signing (see "Signing").
 
 ### CI on macOS and Linux runners
@@ -245,12 +270,15 @@ Stage 5 no longer deletes the Tauri app; it stops building it for Windows, after
 
 ### Update feeds per system
 
-- **Windows keeps `latest.json`**: every 0.6.x install reads that name, so it stays Windows' feed for good, and it names only `windows-x86_64`.
-- **macOS reads `latest-macos.json`** (`darwin-aarch64` and `darwin-x86_64`, both naming the universal `.tar.gz`), **Linux reads `latest-linux.json`** (`linux-x86_64-appimage` and `linux-x86_64-deb`, Tauri's names for the two kinds, so each install takes its own format).
-- Beta: `beta.json`, `beta-macos.json` and `beta-linux.json` in the `beta` release.
+- **Each system has its own feed, named for Traybay:** `traybay-windows.json` (`windows-x86_64`), `traybay-macos.json` (`darwin-aarch64` and `darwin-x86_64`, both naming the universal `.tar.gz`) and `traybay-linux.json` (`linux-x86_64-appimage` and `linux-x86_64-deb`, Tauri's names for the two kinds, so each install takes its own format).
+- Beta: `traybay-beta-windows.json`, `traybay-beta-macos.json` and `traybay-beta-linux.json` in a release tagged `beta`.
+- **The old feeds become a stepping stone.** Every install from before the rename (0.6.x, 0.7.x) reads `latest.json` and `beta.json` at the old repo address, which GitHub redirects.
+  Those two files are frozen: every release re-publishes them naming the last release that still carries the install migration (the "stepping-stone release", see "The data folder"), never a later one.
+  An old install updates to the stepping stone, which migrates it and then reads the Traybay feed, so later releases can drop the migration code without stranding anyone.
+  The stepping-stone release is never deleted from GitHub.
 - `crates/n8tray-core/src/update.rs` picks the feed name by system, and `scripts/updater-feed.mjs` writes one feed per system.
 - **One version line, separate feeds.** Every release has one version (release-kit's), but a system gets a new build only when something it ships changed since its last build (anything under `crates/`, `spec/`, or its own shell: `native/` for Windows, `app/` for macOS and Linux).
-  When nothing changed, the release re-publishes that system's last feed as it was, still naming the older build, so `releases/latest/download/latest-macos.json` always exists and a Mac is never offered a rebuild that changes nothing.
+  When nothing changed, the release re-publishes that system's last feed as it was, still naming the older build, so `releases/latest/download/traybay-macos.json` always exists and a Mac is never offered a rebuild that changes nothing.
   So a Mac can run 0.9.0 while Windows runs 0.11.0, and both are up to date.
 - A deb install updates through `pkexec` (the system asks for the user's password), as Tauri's updater does; the release notes say so.
 - The same minisign key signs every system's updates.
@@ -268,22 +296,26 @@ The owner has no Apple Developer membership, so the Mac app cannot carry a Devel
   - Macs managed by a company may forbid apps that are not notarized, and then Traybay cannot run there;
   - an ad-hoc signature changes with every build, so any permission macOS keys to the signature is asked for again after an update (Traybay needs none today: notifications are keyed to the bundle id);
   - antivirus and macOS's own malware check treat an unknown, unsigned app with more suspicion, so a false alarm is possible.
-- If the owner ever pays for the Apple program, lane `bundles` adds the Developer ID signature and notarization in the macOS release job with no other change (decision 10).
+- If the owner ever pays for the Apple program, lane `bundles` adds the Developer ID signature and notarization in the macOS release job with no other change (decision 7).
 - **Linux** needs no platform signature: the minisign signature covers updates, and the release's checksum file covers downloads.
 
 ### Where these fit
 
 - The preparation runs in parallel with stages 2 and 3, because it touches only `app/`, the core's feed choice and new CI jobs: lanes `tauri-catch-up`, `bundles`, `parity-list`.
 - The feed split (`feeds-per-system`) lands after the switch, because the switch rewrites `app-release.yml` first.
-- The first macOS and Linux release comes after the rename (decision 8), so those systems start as Traybay with nothing to migrate: no `N8 Tray.app` to rename in place, no LaunchAgent or `.desktop` file to move, no bundle id to change.
-- They go to the beta channel first (`beta-macos.json`, `beta-linux.json`), then stable on the owner's word.
+- The first macOS and Linux release comes after the rename (decision 5), so those systems start as Traybay with nothing to migrate: no `N8 Tray.app` to rename in place, no LaunchAgent or `.desktop` file to move, no bundle id to change.
+- They go to the beta channel first (`traybay-beta-macos.json`, `traybay-beta-linux.json`), then stable on the owner's word.
+- They speak contract 3 from the start and have no migration code: nothing named N8 Tray ever existed on those systems.
 
 ## 5. The rename to Traybay
 
 The owner chose **Traybay**, one word, in the interface too, and the repo `n8watkins/traybay`.
-The rename covers both shells on every system: the native app on Windows and the Tauri app on macOS and Linux.
-The rule this plan keeps: everything people see and everything the host owns becomes Traybay; the contract's wire names stay, because other apps already depend on them and changing any of them is a new contract major (spec 10).
-The rule is the same on every system; only Windows has installs to migrate, because macOS and Linux start after the rename (decision 8).
+His rule (2026-11-29): "Everything should be renamed. Nothing should be n8tray. n8 tray is dead."
+So the rename covers every name on every system: both shells, the installers and packages, the data folders, the contract itself (its folders, environment variables, placeholders, lease and crates), the owner's apps that use it, and the docs.
+The old name may remain in exactly two places: the migration code that finds old installs, and history ("Where the old name may remain").
+
+Renaming the contract's folders, environment variables and placeholders changes what every app must do, so it is a new contract major (spec 10): **contract 3**, which is contract 2 with the names changed and nothing else.
+Only Windows has installs to migrate, because macOS and Linux start after the rename (decision 5).
 
 ### What changes
 
@@ -298,61 +330,128 @@ The rule is the same on every system; only Windows has installs to migrate, beca
 | macOS sign-in entry | `~/Library/LaunchAgents/com.n8watkins.n8tray.plist`, label `com.n8watkins.n8tray` (`autostart.rs`, never released) | `dev.n8builds.traybay.plist`, label `dev.n8builds.traybay` |
 | Linux packages | (never released) | `Traybay_<v>_amd64.AppImage`, a deb package named `traybay` |
 | Linux sign-in entry and menu entry | `$XDG_CONFIG_HOME/autostart/n8tray.desktop`, `Name=N8 Tray` (never released) | `traybay.desktop`, `Name=Traybay` |
-| Install folder | `%LOCALAPPDATA%\N8 Tray` | `%LOCALAPPDATA%\Traybay` |
+| Install folder | `%LOCALAPPDATA%\N8 Tray` | `%LOCALAPPDATA%\Programs\Traybay` (the data folder is `%LOCALAPPDATA%\Traybay`, below) |
 | Installer and update files | `N8Tray_<v>_x64-setup.exe`, `.sig`, `N8Tray_<v>_SHA256SUMS.txt` | `Traybay_<v>_x64-setup.exe` and so on |
 | Installed-apps entry | N8 Tray, publisher n8builds.dev | Traybay, publisher n8builds.dev |
-| Start menu shortcut and its AppUserModelID | N8 Tray, `com.n8watkins.n8tray` | Traybay, `dev.n8builds.traybay` (or the owner's choice) |
+| Start menu shortcut and its AppUserModelID (the notification id) | N8 Tray, `com.n8watkins.n8tray` | Traybay, `dev.n8builds.traybay` |
 | Sign-in entry | value `N8 Tray` under `Run` | value `Traybay` |
-| Single-instance names | `N8TrayNative-<hash>` | `Traybay-<hash>` |
+| Single-instance names | `N8TrayNative-<hash>`; Tauri's `com.n8watkins.n8tray-sim` | `Traybay-<hash>`; `dev.n8builds.traybay-sim` |
 | Thread names, log file names | `n8tray-*` | `traybay-*` |
-| Feed addresses | `github.com/n8watkins/n8tray/...` | `github.com/n8watkins/traybay/...` |
+| Feeds | `latest.json`, `beta.json` at `github.com/n8watkins/n8tray/...` | `traybay-windows.json`, `traybay-macos.json`, `traybay-linux.json` and their beta feeds at `github.com/n8watkins/traybay/...`; the old two frozen as the stepping stone |
 | `RELEASES_PAGE`, `repository` in Cargo, `package.json`, `.release.json`, `releases.json` | `n8watkins/n8tray` | `n8watkins/traybay` |
 | `app-release.yml`'s guard | `github.repository == 'n8watkins/n8tray'` | `'n8watkins/traybay'` (otherwise the first release after the rename publishes no installer, silently) |
-| Host-only environment variables (`N8TRAY_HOME`, `N8TRAY_UPDATE_FEED`, `N8TRAY_RENDERER`, `N8TRAY_THEME` and the other test switches) | `N8TRAY_*` | `TRAYBAY_*`, with `N8TRAY_HOME` still read as a fallback for one release |
+| Host-only environment variables (`N8TRAY_HOME`, `N8TRAY_UPDATE_FEED`, `N8TRAY_RENDERER`, `N8TRAY_THEME`, `N8TRAY_WINDOW`, `N8TRAY_ANCHOR` and the other test switches) | `N8TRAY_*` | `TRAYBAY_*`, no fallback |
+| The Tauri window's WebView data | `%LOCALAPPDATA%\com.n8watkins.n8tray` | gone on Windows (deleted at the switch); `dev.n8builds.traybay` on macOS and Linux |
+| PowerShell tray support | `Local\N8Tray_SingleInstance` detection (D13), the contract 1 `modular.json` adapter, `--import-settings` | deleted |
 
-### What stays, and why
+The contract, contract 3:
 
-These are the contract's names (contract 2): apps, their installers and their CI already use them, so renaming any of them would break every app that ships a manifest today.
+| Thing | Contract 2 | Contract 3 |
+|---|---|---|
+| Name and spec | "N8 Tray contract, version 2", `spec/contract-v2.md` | "Traybay contract, version 3", `spec/contract-v3.md` |
+| `contract` in manifests, status documents and the lease | `2` | `3` |
+| Windows folders | `%LOCALAPPDATA%\N8Tray\modules`, `run`, `apps`, `tools` | `%LOCALAPPDATA%\Traybay\modules`, `run`, `apps`, `tools` |
+| macOS folders | `~/Library/Application Support/N8Tray/...` | `~/Library/Application Support/Traybay/...` |
+| Linux folders | `$XDG_DATA_HOME/n8tray/modules`, `apps`, `tools`; `$XDG_RUNTIME_DIR/n8tray` | `$XDG_DATA_HOME/traybay/...`; `$XDG_RUNTIME_DIR/traybay` |
+| The host's own folders | inside the Windows and macOS folders above; `$XDG_CONFIG_HOME/n8tray`, `$XDG_STATE_HOME/n8tray` on Linux | the same places under `Traybay` and `traybay` |
+| Environment variables | `N8TRAY_RUN_DIR`, `N8TRAY_MODULES_DIR` | `TRAYBAY_RUN_DIR`, `TRAYBAY_MODULES_DIR` |
+| Placeholders | `%N8TRAY_APPS%`, `%N8TRAY_TOOLS%` | `%TRAYBAY_APPS%`, `%TRAYBAY_TOOLS%` |
+| The lease | `run/host.json`, `"host": "n8tray"` | `run/host.json`, `"host": "traybay"` |
+| The control plane | `/n8/v2/status`, `/n8/v2/actions/...`, `/n8/v2/pressure` | `/traybay/v3/...` (decision 10) |
+| Schema ids and `$schema` | `https://raw.githubusercontent.com/n8watkins/n8tray/main/spec/schema/*.json` | `.../n8watkins/traybay/main/spec/schema/*.json` |
+| Job Objects | `Local\N8Tray.App.<id>` | `Local\Traybay.App.<id>` |
+| Crates and commands | `n8tray-contract` (library and command), `n8tray-conformance`, `n8tray-fake-module` | `traybay-contract`, `traybay-conformance`, `traybay-fake-module` |
+| What the host shows for a newer major | "Needs a newer N8 Tray" | "Needs a newer Traybay" |
 
-- **The contract's folders, on every system** (spec 2), because installers write manifests into the modules folder, apps write tokens and status files into the runtime folder and read the lease from it, and the apps the host installed run from the apps folder:
+- Everything else in the contract stays exactly as it is: the fields, the rules, the vocabulary, the status protocol, the security rules and the rule codes.
+  An app's change is then mechanical: new names, `contract: 3`, nothing to redesign.
+- Spec 10's "a host supports its own major and the one before it" becomes: a host supports contract 3; the rename release also hosts contract 2 apps for a time-boxed window ("The contract 2 bridge"), which then ends.
+- `spec/contract-v2.md`, the contract 2 schemas and fixtures, and the contract 1 schema leave the tree when the bridge ends; contract 3 names its predecessor in one line, by tag, so history stays findable.
 
-  | System | Contract folders (stay) | The host's own files |
-  |---|---|---|
-  | Windows | `%LOCALAPPDATA%\N8Tray\modules`, `run`, `apps`, `tools` | `settings.json`, `status.json`, `logs`, `history` in the same `%LOCALAPPDATA%\N8Tray` (stay: one folder, no move) |
-  | macOS | `~/Library/Application Support/N8Tray/modules`, `run`, `apps`, `tools` | in the same `N8Tray` folder (stay, as on Windows) |
-  | Linux | `~/.local/share/n8tray/modules`, `apps`, `tools`; `$XDG_RUNTIME_DIR/n8tray` | `$XDG_CONFIG_HOME/n8tray/settings.json`, `$XDG_STATE_HOME/n8tray` (not the contract's; kept as `n8tray` for one rule on every system, decision 11) |
+### The releases that carry the rename
 
-  On Windows the folder also cannot be moved while hosted apps run: their executables in `apps\` and their files in `run\` are open, and Windows will not rename a folder with running programs in it (decision 2).
-  On macOS and Linux nothing has shipped, so no folder would move, but an app built for one system reads the same spec on all three, so the names stay there too.
-- **`N8TRAY_RUN_DIR`, `N8TRAY_MODULES_DIR`, `%N8TRAY_APPS%`, `%N8TRAY_TOOLS%`** (spec 2, 3.2).
-- **The lease:** `host.json`, `"host": "n8tray"` and `host.lock` (spec 8).
-  The schema allows any id there, but an app could compare it, and nothing is gained by changing it.
-- **Job Object names** `Local\N8Tray.App.<id>`: the host finds the jobs of apps that kept running by these names after a restart, including the restart into the renamed build; no user ever sees them.
-- **The PowerShell tray's mutex** `Local\N8Tray_SingleInstance`, which is that old program's name.
-- **The contract's crates and tools:** `n8tray-contract` (the library and the `n8tray-contract` command), `n8tray-conformance` and `n8tray-fake-module`.
-  Adopters install them with `cargo install --git https://github.com/n8watkins/n8tray --tag vX.Y.Z n8tray-conformance` (`crates/n8tray-conformance/README.md:13`); the git address redirects after the rename, the crate and command names would not (decision 3).
-- **The schema ids** `https://raw.githubusercontent.com/n8watkins/n8tray/main/spec/schema/*.json` and manifests' `$schema` keys pointing there: after the rename, add a line to the spec that the ids are names, not addresses to fetch, so a redirect that stops working breaks nothing.
-- The spec's prose says "Traybay contract, version 2" and "Needs a newer Traybay", with one sentence saying the identifiers keep the `n8tray` name for contract 2.
+| Release | What it is | Old names it still knows |
+|---|---|---|
+| R0, 0.7.0 | The switch: native on Windows, still named N8 Tray, still contract 2 | All; it also already reads `traybay-windows.json` at `n8watkins/traybay` first and falls back to `latest.json` |
+| (repo rename) | `n8watkins/n8tray` becomes `n8watkins/traybay` on the owner's word | |
+| R1, 0.8.0 | The rename: Traybay names everywhere, contract 3, the data folder migration, the contract 2 bridge | The migration code and the bridge |
+| App releases | VoiceDock, N8 Hotkeys, N8 Commentary and Lead Scraper on contract 3, each installed on the owner's PC | One line each that removes the app's own old manifest |
+| R2 | The bridge ends; the old data folder is removed | The install migration only; R2 is the **stepping stone** the frozen `latest.json` and `beta.json` name from then on |
+| R3 | The install migration code is removed | None |
 
-### Migrating an existing install
+The first macOS and Linux releases come after R1 and speak contract 3 only.
 
-Only Windows has installs to migrate.
-On macOS and Linux the first release already uses every Traybay name; if the owner chooses to release them before the rename instead (decision 8), the rename lane must also move the LaunchAgent or `.desktop` file, and the Tauri updater would keep replacing `N8 Tray.app` at its old path, so the app would keep its old name on disk until reinstalled.
+### The data folder, on Windows
 
-On Windows the rename release is installed by the previous release's updater, like any update, and the migration is split between the installer (files and the Installed-apps entry) and the app's first start (what the host owns).
+The owner's PC has `%LOCALAPPDATA%\N8Tray` with `settings.json`, `status.json`, `history`, `logs`, `modules` (four manifests), `run` (the lease, the apps' tokens and status files) and PowerShell-era leftovers (`build`, `cache`, `settings.pre-import-*.json`); `apps` and `tools` do not exist there.
+None of his apps runs from inside the folder (their `installDir`s are under `C:\Users\natha\Scripts` and `C:\Users\natha\Projects\Tools`), but N8 Hotkeys keeps its build output in `N8Tray\build`, and all four keep open files in `run`.
 
-- **Installer, in update mode:** installs into `%LOCALAPPDATA%\Traybay`, writes the Traybay Installed-apps entry and shortcut, then removes the N8 Tray entry, shortcut and the old install folder's files (the old exe has exited; if a file is still locked it is left for the app to remove on a later start), and starts `traybay.exe` with `/ARGS`.
-  It never touches `%LOCALAPPDATA%\N8Tray`.
-- **First start of `traybay.exe`:**
-  - the sign-in entry: if the value `N8 Tray` under `Run` names an `n8tray.exe` (ours, by `autostart.rs`'s rule), it is removed and `Traybay` written with the new command, following the user's setting; a foreign `N8 Tray` value is left alone and logged;
-  - `autostart.rs`'s classifier also recognizes `traybay.exe` as ours;
+**Why not move the whole folder at once.** The apps that are still on contract 2 compute `N8Tray\run` and `N8Tray\modules` themselves; if the folder moved under them, they would recreate it at the next start and stop being hosted.
+So R1 moves what Traybay owns, and leaves `modules` and `run` to the contract 2 apps until each has its contract 3 release.
+
+**What R1's first start does, in order, journaled in `%LOCALAPPDATA%\Traybay\migration.json`:**
+
+1. **Check.** If another host holds `N8Tray\run\host.lock` (an old copy is running), ask it to exit (`--exit` through its single-instance names), wait, and migrate only once the lock is free; otherwise start without migrating, say so in Details, and try again at the next start.
+2. **Journal.** Write `{ "from": "<old folder>", "step": "copy", "started": "<time>" }`.
+3. **Copy Traybay's own files** (`settings.json`, `status.json`, `history`, `logs`) into `%LOCALAPPDATA%\Traybay`, then flush them; the originals stay untouched.
+   Settings keep every key; app ids do not change.
+4. **Move the host-installed apps** (`apps`, `tools`), if there are any: stop the apps the host started from them (their manifest's normal stop, waiting for their processes), rename each folder into `Traybay` (same volume, so a rename, not a copy), record which apps were running, and start those again from the new place.
+   `%N8TRAY_APPS%` and `%N8TRAY_TOOLS%` in a contract 2 manifest resolve to the new folders from then on.
+5. **Done.** Write `"step": "done"`; from here only the new folder is Traybay's.
+
+**A crash halfway.** The journal says where it stopped, and every step can be done again:
+
+- before "done", the old folder is the one in charge: the copy starts again from the originals and overwrites the half-written targets;
+- if it stopped inside step 4, the journal lists the apps that were running; each folder is either already renamed or not, so the step renames what is left and starts the listed apps from wherever their folder now is;
+- there is never a moment where both folders are in charge.
+
+**Rollback to a pre-rename N8 Tray** (someone runs the 0.7.0 installer by hand):
+
+- until R2, it finds its old files as they were at the moment of migration (later changes are lost), and it hosts the apps still on contract 2; apps already on contract 3 are invisible to it and show their own icons;
+- after R2 the old folder is gone, so it starts empty;
+- the release notes for R1 and R2 say this; a supported rollback after R1 is a Traybay fix release.
+
+**An old copy that starts after the move:**
+
+- while Traybay runs, it holds both host locks (`Traybay\run\host.lock` and, for the bridge, `N8Tray\run\host.lock`), so an old copy finds "another N8 Tray is running" and exits, as it always has;
+- if an old copy starts while Traybay is not running (only possible after a by-hand reinstall, since the installer removes the old one), it hosts the contract 2 apps from the old folder and may rewrite the old `Run` value; the next Traybay start finds the old lock held, asks that copy to exit, removes its `Run` value again, and logs it.
+
+**What R2 does.** At its first start (and at every later start of a release that still has the install migration):
+
+- if `migration.json` says "done" and `N8Tray` holds only what R1 copied, empty `modules` and `run`, and the known PowerShell leftovers (`build`, `cache`, `settings.pre-import-*.json`), it deletes the folder and logs every path it deleted;
+- if anything else is left (a manifest of an app still on contract 2, a file it does not know), it leaves the folder, logs what is there, and shows one line in Details naming the app or file to deal with;
+- an install that skipped R1 and arrives straight at R2 through the stepping stone runs steps 1 to 5 first, without the bridge: its contract 2 apps run standalone with their own icons until they are updated.
+
+**macOS and Linux** have nothing to migrate: their first release creates `Traybay` and `traybay` folders directly.
+
+### The install itself, on Windows
+
+R1 is installed by R0's updater, like any update, and the migration is split between the installer (files and the Installed-apps entry) and the first start (what the host owns).
+
+- **Installer, in update mode:** installs into `%LOCALAPPDATA%\Programs\Traybay` (the per-user program folder Windows itself suggests, so the program and the data folder `%LOCALAPPDATA%\Traybay` never share a name or an uninstall), writes the Traybay Installed-apps entry and shortcut with the AppUserModelID `dev.n8builds.traybay`, then removes the N8 Tray entry, shortcut and the old install folder's files (the old exe has exited; a still-locked file is left for the first start to remove), and starts `traybay.exe` with `/ARGS`.
+- **First start of `traybay.exe`**, besides the data folder:
+  - the sign-in entry: if the value `N8 Tray` under `Run` names an `n8tray.exe` (ours, by `autostart.rs`'s rule), it is removed and `Traybay` written with the new command, following the user's setting; a foreign value is left alone and logged;
   - a leftover `%LOCALAPPDATA%\N8 Tray` folder with only our files in it is deleted, and logged;
-  - settings need no migration: same file, same folder;
-  - the single instance takes the new name and also checks the old native name once at start, so a leftover old copy is asked to exit.
-- **Windows' tray icon settings:** Windows remembers "show this icon on the taskbar" per executable path, so the user may have to drag the icon out of the overflow again once.
-  The release notes say so; it cannot be carried over without Explorer's private settings.
-- **Notifications:** a new AppUserModelID means Windows treats Traybay as a new sender, with default notification settings.
-  Keeping the old ID (`com.n8watkins.n8tray`) avoids that at the cost of an old name in a place no one sees; this plan recommends the new ID (decision 5).
+  - the old single-instance names (`N8TrayNative-<hash>`, `com.n8watkins.n8tray-sim`) are checked once, so a leftover old copy is asked to exit;
+  - `%LOCALAPPDATA%\com.n8watkins.n8tray` and `com.n8watkins.n8tray.measure`, if still there, are deleted and logged.
+- **Windows' tray icon settings:** Windows remembers "show this icon on the taskbar" per executable path, so the user may have to drag the icon out of the overflow once; the release notes say so.
+- **Notifications:** the new AppUserModelID makes Windows treat Traybay as a new sender, with default notification settings, once.
+
+### The contract 2 bridge (R1 only, time-boxed)
+
+So that no app breaks between R1 and its own contract 3 release, R1 also hosts contract 2 apps exactly as N8 Tray did:
+
+- it reads manifests from `N8Tray\modules` as well as `Traybay\modules`; when one id has both, the contract 3 manifest wins and the old one is ignored, with a log line;
+- for a contract 2 app it reads the token and status file from `N8Tray\run`, sends control requests to `/n8/v2/...`, and keeps writing the old lease `N8Tray\run\host.json` (`"contract": 2`, `"host": "n8tray"`) listing only contract 2 apps, next to the new lease listing contract 3 apps;
+- it opens Job Objects by their old names (`Local\N8Tray.App.<id>`) for apps that kept running across the update; an app started again gets a job under the new name;
+- it holds the old `host.lock` as well as the new one;
+- an app's panel says "Uses the old contract: update this app" while it is on contract 2.
+
+All of it lives in one module, `crates/traybay-core/src/legacy/`, with one call site per concern, so ending it is deleting that folder and those calls.
+
+**The time box.** R2 ends the bridge.
+R2 is cut as soon as every app in "The owner's apps" has shipped its contract 3 release and the owner's PC shows no contract 2 app, and at the latest as the second Traybay release after R1.
+An app not updated by then runs standalone, with its own icon, until it is: nothing crashes, it is only not hosted.
 
 ### The update feed after the repo rename
 
@@ -363,17 +462,69 @@ On Windows the rename release is installed by the previous release's updater, li
   - GitHub documents them as a convenience, not a promise, so the plan does not depend on them alone;
   - links in other repos, the conformance kit's `cargo install --git` lines and `$schema` addresses also live on the redirect.
 - **So the rename is ordered to need no redirect for updates:**
-  1. the last release under the old repo name (the switch release, or a small one before the rename) already carries the new feed addresses and falls back to the old ones when the new one cannot be reached;
+  1. R0, the last release under the old repo name, already reads `traybay-windows.json` at the new address and falls back to `latest.json` when the new one cannot be reached;
   2. then the repo is renamed;
-  3. then the rename release is cut in `n8watkins/traybay`.
-  An install older than step 1 still reaches the new feed through the redirect, and one update later it reads the new address directly.
-- The bridge test covers the rename too: an install of the release before it updates to the rename release from a feed served under the old path, and every check in "What changes" is asserted.
+  3. then R1 is cut in `n8watkins/traybay`.
+  An install older than R0 still reaches the stepping stone through the redirect, and one update later it reads the new address directly.
+- The bridge test covers the rename too: an R0 install updates to R1 from a feed served under the old path, with the fake module on contract 2 kept hosted through the bridge, and every row of "What changes" asserted; a second run goes from 0.6.0 through the stepping stone to the current release.
 
-### Apps that already ship manifests
+### The owner's apps: what each must change
 
-Nothing changes for them: the contract stays version 2, with the same folders, environment variables, placeholders, lease and status protocol.
-A manifest valid today is valid after the rename, an installer that writes to `%LOCALAPPDATA%\N8Tray\modules` keeps working, and an app reading `run\host.json` keeps seeing its host.
-The conformance kit keeps its crate names; its README shows the `traybay` git address.
+Each app gets one lane in its own repo, and each lane makes the same contract 3 changes plus its own:
+
+- the runtime and modules folders' defaults and their variables: `%LOCALAPPDATA%\Traybay\run` and `modules`, `~/Library/Application Support/Traybay/...`, `$XDG_RUNTIME_DIR/traybay`, `$XDG_DATA_HOME/traybay/modules`, `TRAYBAY_RUN_DIR`, `TRAYBAY_MODULES_DIR`;
+- the manifest: `"contract": 3`, the new `$schema`, `%TRAYBAY_APPS%` and `%TRAYBAY_TOOLS%` where used, and the status URL on the new control-plane path;
+- the lease: read from the new runtime folder, `"contract": 3`;
+- the control plane served on the new path;
+- the installer writes the manifest to the new modules folder and deletes the app's own old manifest `N8Tray\modules\<id>.json` if it is there (this line is the app's only migration code, removed in its first release after R2);
+- CI: `cargo install --locked --git https://github.com/n8watkins/traybay --tag vX.Y.Z traybay-conformance` at the first contract 3 kit, `traybay-contract check`, `host` and `probe`, `traybay-fake-module`, the `TRAYBAY_*` variables;
+- every word "N8 Tray" becomes "Traybay".
+
+| Lane | App and repo | Its own changes beyond the common list |
+|---|---|---|
+| A1 `voicedock` | VoiceDock, `n8watkins/voicedock` | rename `servers/piper/hub/n8tray.js` to `hub/traybay.js` and `servers/piper/n8tray-manifest.js` to `traybay-manifest.js` (and `npm run setup`); `servers/piper/tray/tray-core.js:176` to `:178` reads the new lease path, and also honors `TRAYBAY_RUN_DIR` (today it ignores `N8TRAY_RUN_DIR`); `hub-main.js` texts; the `/engines` API's `memory` value `"n8tray"` becomes `"traybay"`, in `docs/API.md` and in any reader; the four test files; the `.gitignore` comment; `docs/API.md`, `NAMING.md`, `TRAY_PLAN.md`; the installed checkout at `C:\Users\natha\Projects\Tools\voicedock` runs `npm run setup` again |
+| A2 `n8hotkeys` | N8 Hotkeys, moved out of the archived `n8watkins/n8tray-v1` into a repo of its own (decision 11) | `helper/src/contract.rs` (run folder, lease); `install-helper.ps1` (modules folder; its build output moves from `N8Tray\build\n8hotkeys` to `%LOCALAPPDATA%\N8Hotkeys\build`); `n8hotkeys.ps1`, `README.md`, `SETUP.md`; it is installed again outside `Scripts\n8tray`, for example `C:\Users\natha\Scripts\n8hotkeys`, so its `installDir` carries no old name |
+| A3 `n8commentary` | N8 Commentary, moved out of the same archived repo (decision 11) | `contract.cs` (run folder, lease); `install.ps1`, `uninstall.ps1`, `packaging.ps1`; the Chrome native messaging host `com.n8tray.commentary` becomes `dev.n8builds.commentary` (`native/native-host.json`, the registry entry the installer writes under Chrome's `NativeMessagingHosts`, `chrome-extension/background.js:11`), its paths in `native/launcher.txt` and `native-host.json` follow the new install folder, the words in `background.js:21`, and the extension is reloaded; installed again outside `Scripts\n8tray` |
+| A4 `leadscraper` | Lead Scraper, `Appturnity/n8leadscraper`, and its scraper in the TechForPros monorepo | `contract.cs` (the same code as N8 Commentary's: changed the same way); `install.ps1`; `tools/probe-leadscraper.ps1`; CI; `README.md`; in `~/projects/techforpros/sourcing-engine`, the words in `docs/LEAD_SCRAPER.md` and `src/lib/n8status.js` |
+
+**The order, so nothing breaks in between:**
+
+1. R1 is installed on the owner's PC first: from then on it hosts contract 2 apps through the bridge and contract 3 apps natively.
+2. The four app lanes then ship in any order, each installed on his PC as soon as it merges; each app moves from the bridge to contract 3 by itself, with one restart of that app.
+   An app updated before R1 would find no Traybay lease and show its own icon, so no app release goes out before R1 is on his PC.
+3. R2 follows the last of them (the time box above).
+4. Each app's next release after R2 removes its old-manifest line.
+
+**After the apps move:** the PowerShell tray's checkout `C:\Users\natha\Scripts\n8tray`, which still holds `n8tray.ps1`, `n8voice` and the WSL Memory module, is no longer used by anything; on the owner's word it goes to the trash (`trash`, never a delete), and the archived repo is renamed (decision 12).
+
+### The contract crates' new names
+
+- `traybay-contract` (the library), `traybay-conformance` (the kit, with the commands `traybay-contract` and `traybay-fake-module`); all three names are free on crates.io (checked 2026-11-29).
+- **Versioning:** as today (D10), the kit's version is the repo's release version; R1's tag is the first kit for contract 3, and the kit's README has a table of which kit versions check which contract.
+  The kit checks contract 3 only; the bridge's contract 2 reading lives in the host, not the kit.
+- **Publishing:** installed from a git tag, as today, so nothing needs a new secret and every runner can install it; publishing to crates.io stays possible later (decision 13).
+- **Other apps' CI** switches in its app lane, in one commit: the install line, the cache key, the command names, the variables.
+  Until then an app's CI keeps installing `n8tray-conformance` `v0.1.0` from the old address through the redirect, which is only that app's own check and stops mattering once its lane merges.
+
+### Where the old name may remain
+
+Only in these places, and each one has an end:
+
+| Place | What | Removed in |
+|---|---|---|
+| `crates/traybay-core/src/legacy/` | The contract 2 bridge | R2 |
+| `crates/traybay-core/src/migrate/`, the installer's migration section | Finding old installs: the data folder, the install folder, the `Run` value, the Installed-apps entry and shortcut, the old single-instance names, the old WebView folders, an old copy's lock | R3 |
+| One line in each app's installer | Deleting its own old manifest | That app's first release after R2 |
+| History | Git history, tags, old GitHub releases and their notes, `CHANGELOG.md` and `releases.json` entries (generated, never edited by hand), `docs/DECISIONS.md` D1 to D38 (never rewritten; D39 records the rename), archived repos | never |
+
+The stepping-stone feeds `latest.json` and `beta.json` carry no old name in them; only the address old installs use to reach them does, and that address is compiled into those old installs.
+
+**Enforced:** `scripts/check-text.mjs` fails on `n8tray`, `N8Tray`, `N8 Tray` or `N8TRAY` (any case) in a tracked file outside an allowlist of exactly the places above; R2 and R3 shrink the allowlist, and after R3 only history is on it.
+Each app lane adds the same check to its repo.
+
+**When the migration code goes:** R3 is the first release after R2 that the owner names, once R2 has run on his PC without a fault (owner step 8).
+After R3, an install from before the rename still has a way: its feed names R2, the stepping stone, which migrates it; R2 then updates to the current release.
+So R2 must never be deleted from GitHub, and the Bridge job's 0.6.0 run goes through it on every pull request that touches the update code.
 
 ### With the switch or as the next release
 
@@ -416,7 +567,7 @@ Then reply "desktop ok", or what looked wrong.
 ### Owner step 2 (stage 4): install the release candidate over his own copy
 
 - In his installed N8 Tray 0.6.0: Settings, turn on "Beta versions", then Install when the update shows (this is the real bridge, signed with the real key).
-  If he prefers, the agent gives him the installer to run by hand instead (decision 4).
+  If he prefers, the agent gives him the installer to run by hand instead (decision 2).
 - Then, in normal use for as long as he likes: the icon is in the same place, his apps kept running, it starts at sign-in after a restart, his settings are there, Installed apps has one N8 Tray entry, and a notification shows when an app stops.
 - If anything is wrong: Settings, "Beta versions" off, and the agent publishes the rollback build to the beta channel.
 
@@ -426,18 +577,34 @@ Then reply "desktop ok", or what looked wrong.
 
 ### Owner step 4 (stage 4b): the rename's go word
 
-His word before the repo is renamed on GitHub, since the rename changes public links; the same flow as steps 2 and 3 for the rename release candidate.
+- His word before the repo is renamed on GitHub, since the rename changes public links.
+- R1's release candidate goes to his PC through the beta channel, as in steps 2 and 3: his four apps stay hosted (through the bridge), his settings and history are there, `%LOCALAPPDATA%\Traybay` exists, Installed apps shows one Traybay entry, and the tray icon is back on the taskbar (dragged out of the overflow once if Windows hid it).
+- Then his go word for R1 to stable.
 
 ### Owner step 5 (stage 4c): the first macOS and Linux releases
 
 - His word to put the first macOS and Linux builds on the beta channel, then his word to move them to stable.
-- He is not asked to try them himself: CI's install, start and update tests are the evidence, and what CI cannot show (a real Mac's first-open prompt, a real GNOME or KDE tray) is listed in the release notes as not yet tried on real hardware, until someone has (decision 12).
+- He is not asked to try them himself: CI's install, start and update tests are the evidence, and what CI cannot show (a real Mac's first-open prompt, a real GNOME or KDE tray) is listed in the release notes as not yet tried on real hardware, until someone has (decision 8).
 - His word on the website copy that says Traybay runs on Windows, macOS and Linux, with the Mac first-open steps (lane `site-copy`, in the website's own repo).
 
 ### Owner step 6 (stage 5): retire the Windows Tauri build
 
 His word after the native shell's stable stretch on Windows.
 The Tauri app itself stays, for macOS and Linux.
+
+### Owner step 7 (after R1): his apps on contract 3, then the end of the bridge
+
+- As each app lane merges, the agent installs the new version on his PC the way that app installs (VoiceDock's `npm run setup`, the PowerShell installers for N8 Hotkeys, N8 Commentary and Lead Scraper), with his word for each, since they are his running apps; N8 Commentary's extension also needs one reload in Chrome.
+- His word for R2 once Details shows no app on the old contract.
+
+### Owner step 8 (after R2): the end of the migration code
+
+His word for R3, once R2 has run on his PC without a fault.
+
+### Owner step 9: the old names outside the repos
+
+- Rename the password store entries under `n8tray/` to `traybay/` (`pass mv`), since agents never touch the store; any `.env.pass` naming them is updated in the same lane as the code that reads it.
+- His word to move `C:\Users\natha\Scripts\n8tray` to the trash once N8 Hotkeys and N8 Commentary run from their new folders, and to rename the archived repos (decision 12).
 
 ## 7. Lanes
 
@@ -456,21 +623,27 @@ Each lane follows the agent-brief playbook's rules, keeps the native shell out o
 | 3c | `installer` | `native/installer/**` (NSIS script, build script), a build-the-installer step in CI's Native job | 0, 2a, 2b, 3a, 3b | the script reproduces 0.6.0's install (folder, Installed-apps key, shortcut and its AppUserModelID, exe name), as read from a real 0.6.0 install on a runner and compared in CI; accepts `/P`, `/S`, `/UPDATE`, `/R`, `/ARGS`; closes only `n8tray.exe` from its own folder; the uninstaller keeps `%LOCALAPPDATA%\N8Tray` |
 | 3d | `bridge` | `native/tests/bridge/**`, the Bridge (Windows) job in `ci.yml` | after 3b and 3c | old-to-new, new-to-old, safe mode and by-hand runs from "Testing both ways" all pass on the runner |
 | 3e | `rc-channel` | `.github/workflows/rc.yml` (new), `scripts/updater-feed.mjs` (a `--feed-name` option) | after 3c; with 3d | "Run workflow" with a commit and a version such as `0.7.0-rc.1` builds the native installer, signs it with the real key in a read-only job, and publishes it to the `beta` release as `beta.json` plus uniquely named files (replacing only `beta.json`); a dry run leaves nothing published |
-| 4 | `switch` | `native/src/home.rs` (guard removed), `native/src/main.rs`, the exe name, `native/scripts/check-release.mjs` (inverted), `.github/workflows/app-release.yml` (builds the native installer), `README.md`, a D entry | after all of stage 3 and owner step 1 | the bridge job passes on this commit; `rc-channel` has given the owner this commit (owner step 2); App release on a test tag in a fork or a dry run produces the same file names and `latest.json`; the PR is merged only after owner step 3 |
-| 4b | `rename` | everything in "What changes", in both shells, the spec's prose, the conformance README, the installer's migration, the first-start migration | built during owner step 2; merged after owner step 4 | the bridge job's rename run passes (install of the previous release, update, every row of "What changes" asserted, the contract names unchanged); the macOS and Linux bundles from `bundles` carry only Traybay names; `git grep -n 'N8 Tray'` finds only history and the contract-name note |
-| M1 | `tauri-catch-up` | `app/ui/**`, `app/src-tauri/src/tray.rs`, `hub.rs`, `main.rs` (macOS and Linux parts) | 0 to 3e; not with `shell-common` | the Tauri window shows pins, compact rows, the height limit and the per-app memory warning (D32, D35, D38); the tray menu has "Open N8 Tray" at the top; on macOS the app is an accessory (no Dock icon) with a template tray icon; on Wayland the window opens at the top right of the work area; the WebDriver tests on Linux cover the new views |
+| 4 | `switch` | `native/src/home.rs` (guard removed), `native/src/main.rs`, the exe name, `native/scripts/check-release.mjs` (inverted), `.github/workflows/app-release.yml` (builds the native installer), `crates/n8tray-core/src/update.rs` (reads `traybay-windows.json` at `n8watkins/traybay` first, then `latest.json`), `README.md`, a D entry | after all of stage 3 and owner step 1 | the bridge job passes on this commit; `rc-channel` has given the owner this commit (owner step 2); App release on a test tag in a fork or a dry run produces the same file names and `latest.json`; the PR is merged only after owner step 3 |
+| 4b-1 | `contract-v3` | `spec/**` (contract 3, its schemas, fixtures and examples), `crates/n8tray-contract` and `crates/n8tray-conformance` renamed to `traybay-contract` and `traybay-conformance` with the new commands, the kit's README | built during owner step 2; merged after owner step 4, just before 4b-2, with no release between | the kit checks and probes contract 3 only; every fixture is contract 3; the fake module and the test tray speak contract 3; `cargo install` from a branch build works on all three runners |
+| 4b-2 | `rename` | everything else in "What changes", in both shells and the installer; `crates/traybay-core/src/migrate/` (the data folder and install migration); `crates/traybay-core/src/legacy/` (the contract 2 bridge); the name check in `scripts/check-text.mjs` with its allowlist; README and a D39 entry | after 4b-1 | the bridge job's rename runs pass (R0 to R1 with a contract 2 fake module hosted through the bridge and a contract 3 one natively; a crash injected after each migration step, then a clean finish; an old copy started after the move is asked to exit); the macOS and Linux bundles carry only Traybay names; the name check passes with only the allowlisted places |
+| A1 to A4 | `voicedock`, `n8hotkeys`, `n8commentary`, `leadscraper` (each in its own repo) | as "The owner's apps: what each must change" | with each other; released only after R1 is on the owner's PC | each app's CI runs the contract 3 kit; installed on the owner's PC, the app is hosted on contract 3 and its old manifest is gone; its repo's name check passes |
+| R2 | `end-bridge` | `crates/traybay-core/src/legacy/` (deleted), its call sites, `spec/contract-v2.md` and the contract 1 and 2 schemas and fixtures (deleted), the old-folder removal in `migrate/`, the allowlist | after A1 to A4 and owner step 7 | no contract 2 code; on the bridge job an R1 install with the old folder holding only known files updates and the folder is gone; one holding an unknown file keeps it and shows the Details line |
+| R3 | `end-migration` | `crates/traybay-core/src/migrate/` and the installer's migration section (deleted), the allowlist (history only), App release freezing `latest.json` and `beta.json` at R2 | after owner step 8 | the name check's allowlist holds only history; the Bridge job's 0.6.0 run reaches the current release through R2 |
+| X | `name-sweep` (other repos) | the owner's ops notes (`STATUS.md`, `HANDOFF.md`), the dotfiles hook test string, Scribe's vocabulary sample, Pulse's reference page, the agents' memory files | after R1 | no live mention of the old name outside history in those repos |
+| M1 | `tauri-catch-up` | `app/ui/**`, `app/src-tauri/src/tray.rs`, `hub.rs`, `main.rs` (macOS and Linux parts) | 0 to 3e; not with `shell-common` | the Tauri window shows pins, compact rows, the height limit and the per-app memory warning (D32, D35, D38); the tray menu has an "Open" item at the top; on macOS the app is an accessory (no Dock icon) with a template tray icon; on Wayland the window opens at the top right of the work area; the WebDriver tests on Linux cover the new views |
 | M2 | `bundles` | `tauri.conf.json` bundle targets and `bundle.macOS`, new macOS and Linux jobs in `ci.yml`, `app/ui/tests/e2e/` install and update scripts for both, a test-only `--install-update` | 0 to 3e, M1 | on every pull request touching `app/`: a universal dmg and `.tar.gz`, an AppImage and a deb are built; each installs and starts with the fake module hosted; old-to-new updates pass on both systems with a throwaway key |
 | M3 | `parity-list` | `docs/PARITY.md` (new), `README.md` (the systems it runs on and what each has) | anything | every window feature is listed with the shells that have it; the README says plainly: Windows (native), macOS and Linux (the same app in a web view), with the Mac first-open steps |
 | 5a | `shell-common` | `crates/n8tray-shell` (new), the copied files in `native/src` and `app/src-tauri/src` (`logs.rs`, `recent.rs`, `open.rs`, `report.rs`, the menu model, the badge, the command checks) | after 4 and M1 | each copied file exists once; both shells' tests pass unchanged; one settings-and-commands list with each shell's exceptions |
-| 5b | `feeds-per-system` | `crates/n8tray-core/src/update.rs` (the feed by system), `scripts/updater-feed.mjs`, `.github/workflows/app-release.yml` (macOS and Linux jobs, the carry-forward), `rc.yml` | after 4 and M2 | a release builds only the systems whose files changed and carries the other feeds forward; `latest.json` still names only Windows; a dry run shows every feed and the files it names exist |
+| 5b | `feeds-per-system` | `scripts/updater-feed.mjs`, `.github/workflows/app-release.yml` (macOS and Linux jobs, the carry-forward, the `traybay-*.json` feeds next to `latest.json`), `rc.yml` | after 4 and M2 | a release builds only the systems whose files changed and carries the other feeds forward; `latest.json` names only Windows; a dry run shows every feed and the files it names exist |
 | 4c | `first-mac-linux` | the release itself: `npm run release`, App release, the beta feeds; the release notes' first-open steps | after 4b, 5b and owner step 5 | the beta feeds for macOS and Linux name the new builds; installed from the release page on runners, each starts and updates to the next beta; then stable on the owner's word |
 | 5 | `retire-tauri-windows` | the Windows parts of the Tauri app and of its CI jobs and App release, the Bridge job's rollback run, `native/scripts/check-release.mjs` | after owner step 6 | as "What retiring the Windows Tauri build means": no Windows Tauri build in CI or App release, the Tauri app green on macOS and Linux, the native shell green on Windows |
 | S | `site-copy` (the website's repo, not this one) | the Traybay page | after M3 | the page says Windows, macOS and Linux, links each download, and has the Mac first-open steps, approved by the owner |
 
-Merge order: `tidy`, then `focus`, `a11y`, `notify`, `installer`, `tauri-catch-up`, `parity-list` in any order, then `updater` (after `notify`), `e2e-windows` (after `focus`), `bundles` (after `tauri-catch-up`), then `bridge` and `rc-channel`, then `switch`, then `shell-common` and `feeds-per-system`, then `rename`, then `first-mac-linux`, then `site-copy`, then `retire-tauri-windows`.
+Merge order: `tidy`, then `focus`, `a11y`, `notify`, `installer`, `tauri-catch-up`, `parity-list` in any order, then `updater` (after `notify`), `e2e-windows` (after `focus`), `bundles` (after `tauri-catch-up`), then `bridge` and `rc-channel`, then `switch` (R0), then `shell-common` and `feeds-per-system`, then the repo rename, `contract-v3` and `rename` back to back (R1), then the app lanes A1 to A4 and `first-mac-linux`, then `name-sweep` and `site-copy`, then `end-bridge` (R2), then `retire-tauri-windows` and, on the owner's word, `end-migration` (R3).
 `a11y` and `e2e-windows` may touch the same view files through test helpers; if so, `a11y` merges first and `e2e-windows` rebases.
 `tauri-catch-up` and `shell-common` both touch `app/src-tauri/src/tray.rs`, so `shell-common` waits for it.
-`rename` touches every lane's files: it is built on its branch during owner step 2, rebased once the lanes before it have merged, and nothing else merges while it is in its final review.
+`contract-v3` and `rename` touch every lane's files: they are built on their branches during owner step 2, rebased once the lanes before them have merged, and nothing else merges while they are in their final review.
+The app lanes are in other repos, so they run in parallel with each other and with this repo's lanes; only their releases wait for R1.
 Tell running lanes when main moves under them.
 
 ## 8. Risks
@@ -482,48 +655,56 @@ Tell running lanes when main moves under them.
 | The signing key is lost or a different key is used | Installed copies can never update again (D27) | The same `TAURI_SIGNING_PRIVATE_KEY`, its backup in the password store; the bridge job fails on a key mismatch |
 | Hosted apps stop or show their own icons during an update | VoiceDock restarts or flickers an icon | The installer closes only `n8tray.exe`; Job Objects reopened by name; the bridge job asserts the fake module's pid and a lease gap under 15 s |
 | A native release cannot start | The tray is gone until the user reinstalls | Safe mode installs the next fix after two failed starts; the rollback build is always publishable until stage 5 |
-| The rename breaks apps | Apps' manifests ignored, apps show their own icons | The contract's names stay (section 3); the bridge job's rename run hosts the fake module through the update |
-| The feed redirect stops working | Old installs never see an update | The release before the rename carries the new addresses; never reuse the `n8tray` repo name |
+| The rename breaks apps | Apps' manifests ignored, apps show their own icons | The contract 2 bridge in R1; no app release before R1 is on the owner's PC; the bridge job hosts a contract 2 and a contract 3 fake module through the update |
+| The data folder migration stops halfway | Settings or history lost, or apps left stopped | Copy first, originals untouched until R2; a journal that makes every step repeatable; the bridge job injects a crash after each step |
+| An old N8 Tray starts after the move | Two hosts, apps hosted twice | Traybay holds both host locks while it runs, asks an old copy to exit when it finds one, and removes its `Run` value |
+| Someone else's app on contract 2 (the contract was public) | Not hosted after R2 | No such app is known; R1's release notes and the README announce contract 3 and the date the bridge ends by release; such an app still runs standalone |
+| An app is forgotten | It runs standalone after R2 | The list in "The owner's apps" was built from the installed manifests on his PC, his projects and his repos; R2 waits until Details shows no contract 2 app |
+| N8 Commentary's native messaging host is renamed | The Chrome extension cannot reach its host | Lane `n8commentary` changes the host name, the registry entry and the extension together, and its CI checks the three match |
+| An install skips R1 | No bridge for it | The stepping stone R2 migrates it; its contract 2 apps run standalone until updated |
+| The feed redirect stops working | Old installs never see an update | R0 already reads the new address; never reuse the old repo name under `n8watkins` |
 | The repo rename skips App release | A release with no installer and no feed (`if: github.repository == 'n8watkins/n8tray'`) | Lane `rename` changes the guard; its rename run checks App release on a dry run |
 | The native window feels different on the real desktop (focus, a frame at the wrong size on a mixed-scale setup, D33, D36) | The owner's daily use suffers | The focus lane, owner step 1, and the candidate stretch before the go word |
 | Windows forgets the tray icon's taskbar placement after the rename | The icon moves into the overflow once | Said in the rename's release notes |
-| Mac users give up at the first-open prompt | Fewer Mac users, or a report that the app is "damaged" | The steps before the download button and in the README; Developer ID and notarization stay a one-lane addition (decision 10) |
+| Mac users give up at the first-open prompt | Fewer Mac users, or a report that the app is "damaged" | The steps before the download button and in the README; Developer ID and notarization stay a one-lane addition (decision 7) |
 | A Linux desktop shows no tray icon (GNOME without the AppIndicator extension) or the AppImage needs FUSE | Traybay runs with no way to open it | The download page names both needs; the deb pulls in the AppIndicator library; the app logs a clear line when no tray host answers |
 | The two shells drift | A fix or a setting on one system only, unnoticed | One host, one shell crate (`shell-common`), one settings list with declared exceptions, `docs/PARITY.md` |
 | The feed carry-forward breaks | A Mac or Linux install sees no updates, or a needless one | `feeds-per-system`'s dry run checks every feed names a file that exists on a release; the macOS and Linux update tests read the published feeds' shape |
-| macOS and Linux releases are tried only in CI | A real-desktop bug ships | Beta first; the notes say what was not tried on real hardware (decision 12) |
+| macOS and Linux releases are tried only in CI | A real-desktop bug ships | Beta first; the notes say what was not tried on real hardware (decision 8) |
 
 ## Decisions for the owner
+
+Settled by the owner on 2026-11-29 and no longer open: everything is renamed, the data folders on all three systems, the contract (now contract 3), its crates and tools, the notification id (`dev.n8builds.traybay`) and the Linux folders included.
 
 Reply with the number and "yes" to take the recommendation, or your choice.
 
 1. **When the rename ships.**
-   Recommendation: its own release right after the switch is confirmed on your PC, built in one lane while you try the switch candidate, because the switch can then roll back to the Tauri app as an ordinary update and a failure has one cause.
+   Recommendation: its own release (R1) right after the switch is confirmed on your PC, built while you try the switch candidate, because the switch can then roll back to the Tauri app as an ordinary update and a failure has one cause.
    The other way is both in one release: one migration for users, and no Tauri rollback after it.
-2. **The data folder keeps its name, `%LOCALAPPDATA%\N8Tray`, and so do the contract's folders on macOS and Linux.**
-   Recommendation: keep them, with the contract's other names, because apps' installers and apps themselves use them, the Windows one cannot be moved while your apps run from it, and renaming them means a contract 3 that every app must adopt.
-   Only the install folder (`%LOCALAPPDATA%\N8 Tray` to `%LOCALAPPDATA%\Traybay`), the app bundles and packages, the sign-in entries and what people see change.
-3. **The contract's crate and tool names stay `n8tray-contract`, `n8tray-conformance`, `n8tray-fake-module`.**
-   Recommendation: keep them for contract 2, because adopters' CI installs them by those names; the spec's prose says Traybay.
-4. **How you get the release candidate.**
-   Recommendation: through the "Beta versions" switch in your installed N8 Tray, so your own copy runs the exact update every user will; the alternative is running the installer by hand.
-5. **The notification sender id after the rename.**
-   Recommendation: a new one for Traybay (`dev.n8builds.traybay`), accepting that Windows shows Traybay's notifications with default settings once; the alternative keeps `com.n8watkins.n8tray` out of sight forever.
-   The same id becomes the macOS bundle id from the first Mac release.
-6. **Version numbers.**
-   Recommendation: the switch is 0.7.0, the rename 0.8.0, and the first macOS and Linux builds come with the next minor after that; one version line for all three, with each system's feed naming its own last build; 1.0 stays a separate decision.
-7. **The Windows rollback path until stage 5.**
+2. **How you get each release candidate.**
+   Recommendation: through the "Beta versions" switch in your installed copy, so it runs the exact update every user will; the alternative is running the installer by hand.
+3. **Version numbers.**
+   Recommendation: R0 (the switch) is 0.7.0, R1 (the rename) 0.8.0, R2 and R3 the next releases after them, and the first macOS and Linux builds come in the release after R1; one version line for all three systems, each system's feed naming its own last build; 1.0 stays a separate decision.
+4. **The Windows rollback path until stage 5.**
    Recommendation: keep the Tauri app's Windows build and its Windows CI jobs until stage 5, so a rollback release can be published at once if it is ever needed; after stage 5 a Windows rollback is a native fix release.
-8. **First macOS and Linux releases: before or after the Windows switch.** (New.)
-   Recommendation: after the switch and after the rename, prepared in parallel from now on, so they start as Traybay with nothing to migrate, the release machinery is reworked once, and the Windows switch is not held up by them.
-   Releasing them before the switch would get Mac and Linux users sooner, but as N8 Tray, with a second rename migration on two systems that cannot be tested on real hardware here.
-9. **Formats.** (New.)
+5. **First macOS and Linux releases: before or after the Windows switch.**
+   Recommendation: after the switch and after R1, prepared in parallel from now on, so they start as Traybay on contract 3 with nothing to migrate, and the Windows switch is not held up by them.
+   Releasing them earlier would get Mac and Linux users sooner, but under the old name, with a second migration on two systems that cannot be tested on real hardware here.
+6. **Formats.**
    Recommendation: a universal dmg for macOS, an AppImage and a deb for Linux, x86_64 only on Linux; rpm and Linux arm64 when someone asks.
-10. **Apple signing.** (New.)
-    Recommendation: ship ad-hoc signed, not notarized, with the first-open steps on the page and in the README; add Developer ID and notarization only if you ever join the Apple program, which changes nothing else.
-11. **Linux's own folders.** (New.)
-    Recommendation: keep `n8tray` for the settings and state folders on Linux too, although they are not the contract's, so one rule ("the folders keep the n8tray name") holds on every system; they could be `traybay` for free before the first Linux release, at the cost of a split that needs explaining.
-12. **How macOS and Linux are verified.** (New.)
-    Recommendation: CI's install, start and update tests on each system, beta first, and the release notes listing what was not tried on a real Mac or Linux desktop until someone has; you are not asked to test them.
-13. **Feature pace.** (New.)
-    Recommendation: new window features on Windows first; core fixes reach every system in the next release; the Tauri window gets features in batches, through port lanes you call for, tracked in `docs/PARITY.md`.
+7. **Apple signing.**
+   Recommendation: ship ad-hoc signed, not notarized, with the first-open steps on the page and in the README; add Developer ID and notarization only if you ever join the Apple program, which changes nothing else.
+8. **How macOS and Linux are verified.**
+   Recommendation: CI's install, start and update tests on each system, beta first, and the release notes listing what was not tried on a real Mac or Linux desktop until someone has; you are not asked to test them.
+9. **Feature pace.**
+   Recommendation: new window features on Windows first; core fixes reach every system in the next release; the Tauri window gets features in batches, through port lanes you call for, tracked in `docs/PARITY.md`.
+10. **The control-plane path.** (New.)
+    Recommendation: `/traybay/v3/` instead of `/n8/v2/`, since every app changes its routes for contract 3 anyway and the path then names the contract it belongs to; the alternative is `/n8/v3/`, which keeps the n8 prefix (not the old product name).
+11. **Where N8 Hotkeys and N8 Commentary live.** (New.)
+    Recommendation: each gets a repo of its own (`n8watkins/n8hotkeys`, unarchived, and a new `n8watkins/n8commentary`), moved out of the archived PowerShell tray repo with their history, and each is installed outside `Scripts\n8tray`; the alternative is unarchiving the PowerShell repo for their changes, which keeps them inside a repo and a folder with the old name.
+12. **The archived repos.** (New.)
+    Recommendation: rename the archived `n8watkins/n8tray-v1` to `n8watkins/traybay-v1` (still archived, history kept, the old address redirecting), so no live repo name carries the old name; archived repos are history either way, so keeping the name is also within your rule.
+13. **Publishing the contract kit.** (New.)
+    Recommendation: keep installing it from a git tag, as today, which needs no new secret; publish `traybay-contract` and `traybay-conformance` to crates.io (the names are free) only if an app outside your own wants `cargo install traybay-conformance`.
+14. **The bridge's time box.** (New.)
+    Recommendation: R2 follows the last of your four apps' contract 3 releases, and comes no later than the second release after R1 whatever is left; an app not updated by then runs standalone until it is.
