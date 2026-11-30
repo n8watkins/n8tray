@@ -212,16 +212,37 @@ Var NoShortcutMode
 
 ; Ends the n8tray.exe that runs from $INSTDIR, and nothing else: the Restart Manager is asked about
 ; that one file, so a copy running from another folder and the hosted apps are never touched.
-; No file in use (or no such file) is a success. Aborts the install when the process stays.
+; No file in use (or no such file) is a success.
+;
+; The Restart Manager can also report a failure when nothing of ours runs: a virus scanner that is
+; still looking at a file written a moment ago holds a handle, and it cannot be shut down. So a
+; failure is tried again a few times, and then:
+;   - a normal (interactive) run says so and stops, so the user can close the app;
+;   - a passive or silent run never shows a dialog (an update has nobody to click it, and one
+;     here once hung a CI run for good): it goes on, and the file copy that follows fails the
+;     install (and starts the old app again with /R) if the exe really is still in use.
 !macro CloseAppFunction un
 Function ${un}CloseApp
   ${If} ${FileExists} "$INSTDIR\${MAIN_BINARY}.exe"
-    !insertmacro RestartManager_ShutdownFile "$INSTDIR\${MAIN_BINARY}.exe" $0
-    ${If} $0 <> 0
-      ${IfNot} ${Silent}
-        MessageBox MB_ICONSTOP "${PRODUCT_NAME} is running and could not be closed (error $0). Close it and try again."
+    StrCpy $1 0
+    ${Do}
+      !insertmacro RestartManager_ShutdownFile "$INSTDIR\${MAIN_BINARY}.exe" $0
+      ${If} $0 = 0
+        ${ExitDo}
       ${EndIf}
-      Abort "${PRODUCT_NAME} is running and could not be closed (error $0)."
+      IntOp $1 $1 + 1
+      ${If} $1 >= 5
+        ${ExitDo}
+      ${EndIf}
+      Sleep 1000
+    ${Loop}
+    ${If} $0 <> 0
+      ${If} $PassiveMode <> 1
+      ${AndIfNot} ${Silent}
+        MessageBox MB_ICONSTOP "${PRODUCT_NAME} is running and could not be closed (error $0). Close it and try again."
+        Abort "${PRODUCT_NAME} is running and could not be closed (error $0)."
+      ${EndIf}
+      DetailPrint "The Restart Manager reported error $0 for ${MAIN_BINARY}.exe; going on."
     ${EndIf}
   ${EndIf}
 FunctionEnd

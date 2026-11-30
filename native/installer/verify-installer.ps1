@@ -151,7 +151,14 @@ function To-Json($o) { $o | ConvertTo-Json -Depth 6 }
 function Run([string]$file, [string]$arguments, [int]$timeoutSec = 120) {
     Write-Host "> $(Split-Path -Leaf $file) $arguments"
     $p = Start-Process -FilePath $file -ArgumentList $arguments -PassThru
-    if (-not $p.WaitForExit($timeoutSec * 1000)) { $p.Kill(); throw "$file did not finish in $timeoutSec s" }
+    if (-not $p.WaitForExit($timeoutSec * 1000)) {
+        # A hang is a dialog or a lock: say which windows and which processes were there.
+        Write-Host "---- processes with a window, and the installer's children, at the time-out ----"
+        Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { Write-Host ("{0} [{1}] '{2}'" -f $_.ProcessName, $_.Id, $_.MainWindowTitle) }
+        Get-CimInstance Win32_Process | Where-Object { $_.ParentProcessId -eq $p.Id } | ForEach-Object { Write-Host ("child {0} [{1}]" -f $_.Name, $_.ProcessId) }
+        $p.Kill()
+        throw "$file did not finish in $timeoutSec s"
+    }
     if ($p.ExitCode -ne 0) { throw "$file exited with $($p.ExitCode)" }
 }
 
