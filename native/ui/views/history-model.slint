@@ -3,6 +3,43 @@
 // No component in a model file (README, "Your types reach Rust"). It ends
 // the kit's export chain: it re-exports no other file.
 
+// What a section shows under its heading.
+export enum HistoryState {
+    // "Reading": no reply yet.
+    reading,
+    // The chart and its legend.
+    chart,
+    // "Nothing recorded in the last 24 hours."
+    nothing,
+}
+
+// One app's section. `week` is the range its data is for: while it is not
+// the range chosen (`HistoryModel.week`), the section reads again, as
+// today's section remounts on a range change.
+export struct HistorySection {
+    id: string,
+    name: string,
+    icon: image,
+    week: bool,
+    state: HistoryState,
+    memory-line: string,
+    memory-fill: string,
+    cpu-line: string,
+    chart-label: string,
+    legend-memory: string,
+    legend-cpu: string,
+    // "Nothing recorded in the last 24 hours." (the words of the range
+    // the data is for).
+    nothing: string,
+}
+
 export global HistoryModel {
-    in-out property <string> note: "Resource history comes with its own lane.";
+    // The one app shown (from the panel), or empty for every app.
+    in-out property <string> app-id;
+    // The range chosen: 7 days when true, else 24 hours.
+    in-out property <bool> week;
+    in-out property <[HistorySection]> sections;
+
+    // The range buttons: the other range was chosen (`week` is already set).
+    callback range-chosen(app: string, week: bool);
 }
