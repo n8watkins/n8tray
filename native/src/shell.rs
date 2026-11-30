@@ -165,9 +165,7 @@ impl Shell {
                 self.latest = Some(snapshot);
             }
             Event::Notify { title, body } => {
-                // Toasts come with a later lane; the Tauri app shows them
-                // through its notification plugin.
-                info!("Notification (not shown by the native shell yet): {title}: {body}");
+                crate::notify::show(&self.folders, &title, &body);
             }
         }
     }

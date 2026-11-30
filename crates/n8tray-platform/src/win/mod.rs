@@ -11,6 +11,7 @@ pub mod process;
 pub mod single;
 pub mod system;
 pub mod theme;
+pub mod toast;
 pub mod window;
 
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
