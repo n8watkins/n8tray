@@ -30,5 +30,11 @@ pub mod update;
 pub mod util;
 pub mod verify;
 
+/// The product's name as the host words it in its tooltip, notices, refusals
+/// and log lines: the one place to change it (the rename to Traybay is this
+/// line). Words that name the PowerShell tray or the installed Tauri app are
+/// not the product and keep theirs.
+pub const PRODUCT_NAME: &str = "N8 Tray";
+
 /// This host's version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

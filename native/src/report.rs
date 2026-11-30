@@ -6,6 +6,7 @@
 
 use std::fmt::Write as _;
 
+use n8tray_core::PRODUCT_NAME;
 use n8tray_core::model::{HostSnapshot, WarningView};
 
 fn mb(value: Option<f64>) -> String {
@@ -14,7 +15,7 @@ fn mb(value: Option<f64>) -> String {
 
 pub fn status_text(s: &HostSnapshot, warnings: &[WarningView]) -> String {
     let mut out = String::new();
-    let _ = writeln!(out, "N8 Tray {}: {}", s.version, s.headline);
+    let _ = writeln!(out, "{PRODUCT_NAME} {}: {}", s.version, s.headline);
     if let Some(reason) = &s.reason {
         let _ = writeln!(out, "Reason: {reason}");
     }
@@ -114,7 +115,7 @@ mod tests {
             count: 3,
         }];
         let text = status_text(&s, &warnings);
-        assert!(text.starts_with(&format!("N8 Tray {}: {}\n", s.version, s.headline)));
+        assert!(text.starts_with(&format!("{PRODUCT_NAME} {}: {}\n", s.version, s.headline)));
         for app in &s.apps {
             assert!(text.contains(&format!("- {} ", app.name)), "{}", app.name);
         }
