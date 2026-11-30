@@ -194,6 +194,8 @@ The tray menu and the logs (`tray.rs`, `shell.rs`, `main.rs`) are outside the wi
   An app row's text stops 10 px before its figures, or where they would be (today's empty grid column); a problem line wraps to two lines in Normal, as `.app .line.problem`; a row without an action keeps today's 26 px in Normal and a Compact button's 24 px in Compact, so N8 Tray's own figure lines up with the apps'.
   An `AppRow` may carry an `extra` text button after its action (All apps' Pin or Unpin): the row's third part for the arrow keys, its hover and `rows::refocus`, as wide as `extra-widest` in every row so the figures line up.
   With `extra-on-hover` (All apps, off by default) the button shows only while the row is hovered or has the focus, drawn over the sparkline's slot (`ExtraPart`, `overlay`); it keeps its place in the tree, so Tab, the arrow keys and a screen reader reach it undrawn.
+  Undrawn, it takes no mouse: a press there (a touch, with no hover first) goes to the row and opens the app's panel, never to an unseen Pin (`all_apps::tests::pin_over_the_sparkline_acts_only_while_it_is_drawn`).
+  A row stays hovered while the mouse is on one of its buttons, as today's `.app:hover`.
   Compact rows have no sparkline, so the button stays drawn there.
 - `Pill`, `Tag`, `AppIcon` (28, 24 small, 18 compact, with the level dot), `ProgressBar`.
 - `IconButton`, `SmallButton` (plain, primary, or a toggle that looks primary when `checked`; `widest` keeps one width across its words), `LinkButton`, `LinkSwitch`, `TextLink`, `HeadLink`; armed buttons show `armed`, which Rust sets.
