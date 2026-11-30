@@ -41,6 +41,10 @@ pub enum Intent {
     },
     /// The window's height limit by preset name: `short`, `medium` or `tall`.
     WindowHeight(String),
+    /// An app's memory warning in MiB, or `None` to turn it off (D38):
+    /// refused for an app the snapshot does not have and for a value outside
+    /// `settings::MEMORY_WARNING_MB` (`commands::set_memory_warning`).
+    MemoryWarning { app: String, mb: Option<u32> },
     /// `reloadSettings` or `checkUpdates` (`commands::host_command`).
     HostCommand(String),
     /// The footer's "Start at sign-in" switch: turns it the other way, while
@@ -132,6 +136,13 @@ pub fn resolve(
         }
         Intent::Setting { key, on, app } => commands::set_setting(&key, on, app).map(Effect::Send),
         Intent::WindowHeight(name) => commands::set_window_height(&name).map(Effect::Send),
+        Intent::MemoryWarning { app, mb } => {
+            let snapshot = snapshot.ok_or("not ready")?;
+            if !snapshot.apps.iter().any(|a| a.id == app) {
+                return Err("no such app".into());
+            }
+            commands::set_memory_warning(app, mb.map(u64::from)).map(Effect::Send)
+        }
         Intent::HostCommand(name) => commands::host_command(&name).map(Effect::Send),
         Intent::ToggleSignIn => crate::tray::sign_in_command(snapshot)
             .map(Effect::Send)
@@ -387,6 +398,51 @@ mod tests {
         assert_eq!(
             send(Intent::HostCommand("reloadSettings".into())),
             Ok(Effect::Send(Command::ReloadSettings))
+        );
+        assert_eq!(
+            send(Intent::MemoryWarning {
+                app: "voicedock".into(),
+                mb: Some(2048)
+            }),
+            Ok(Effect::Send(Command::SetMemoryWarning {
+                app: "voicedock".into(),
+                mb: Some(2048)
+            }))
+        );
+        assert_eq!(
+            send(Intent::MemoryWarning {
+                app: "voicedock".into(),
+                mb: None
+            }),
+            Ok(Effect::Send(Command::SetMemoryWarning {
+                app: "voicedock".into(),
+                mb: None
+            }))
+        );
+        for (app, mb) in [
+            ("voicedock", Some(0)),
+            ("voicedock", Some(15)),
+            ("nope", Some(1024)),
+        ] {
+            assert!(
+                send(Intent::MemoryWarning {
+                    app: app.into(),
+                    mb
+                })
+                .is_err(),
+                "{app} {mb:?}"
+            );
+        }
+        assert!(
+            resolve(
+                Intent::MemoryWarning {
+                    app: "voicedock".into(),
+                    mb: None
+                },
+                None,
+                &folders()
+            )
+            .is_err()
         );
         assert!(send(Intent::HostCommand("shutdown".into())).is_err());
         assert!(send(Intent::WindowHeight("500".into())).is_err());

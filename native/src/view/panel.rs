@@ -19,7 +19,8 @@ use super::list;
 use super::router::{Ctx, Models};
 use super::rows;
 use crate::ui::{
-    BarAction, GlyphName, Level, OpenItem, PanelButton, PanelComponent, PanelSay, TableRow,
+    BarAction, GlyphName, Level, OpenItem, PanelButton, PanelComponent, PanelMemoryChoice,
+    PanelSay, TableRow,
 };
 
 /// The view's golden images (`router::Shot`); the fixtures' icons are the
@@ -86,7 +87,21 @@ pub const SHOTS: &[super::router::Shot] = &[
         app: "n8hotkeys",
         ..super::router::Shot::of("watching", "watching")
     },
+    // The memory warning turned on at the app's suggestion (D38); `whole`
+    // shows it off, `alert` on at 1 GB with 2 GB suggested.
+    super::router::Shot {
+        app: "voicedock",
+        height: WHOLE,
+        stage: Some(stage_memory_on),
+        ..super::router::Shot::of("memory-on", "busy")
+    },
 ];
+
+#[cfg(debug_assertions)]
+fn stage_memory_on(stage: &mut super::router::Stage) {
+    let app = voicedock(stage);
+    app.memory_warning_mb = app.suggested_warning_mb;
+}
 
 /// The height limit of the pictures that show the whole panel: more than
 /// the tallest (`full`) needs, so the window fits its content and the
@@ -324,6 +339,64 @@ pub fn processes(app: &AppView) -> Vec<TableRow> {
         .collect()
 }
 
+/// The memory warning's values to choose from (D38), in MiB.
+pub const MEMORY_PRESETS: [u32; 5] = [250, 500, 1024, 2048, 4096];
+
+/// The warning a switch turns on when the app suggests none.
+pub const MEMORY_DEFAULT: u32 = 1024;
+
+/// The MiB the memory warning takes when it is turned on: the app's
+/// suggestion, else 1 GB.
+pub fn memory_default(app: &AppView) -> u32 {
+    app.suggested_warning_mb.unwrap_or(MEMORY_DEFAULT)
+}
+
+/// What the Memory warning row says under its name.
+pub fn memory_hint(app: &AppView) -> String {
+    match app.memory_warning_mb {
+        None => "Off: no warning, however much memory it uses".into(),
+        Some(_) => "Needs attention when memory stays above this".into(),
+    }
+}
+
+/// The presets, with the app's suggestion and the value in force when they
+/// are not presets (a manifest's 900 MB, a hand-set 3000), smallest first;
+/// the suggestion is marked "suggested".
+pub fn memory_choices(app: &AppView) -> Vec<PanelMemoryChoice> {
+    let mut values: Vec<u32> = MEMORY_PRESETS.to_vec();
+    values.extend(app.suggested_warning_mb);
+    values.extend(app.memory_warning_mb);
+    values.sort_unstable();
+    values.dedup();
+    values
+        .into_iter()
+        .map(|mb| {
+            let text = n8tray_core::alerts::mb_text(mb as f64);
+            let suggested = app.suggested_warning_mb == Some(mb);
+            PanelMemoryChoice {
+                mb: mb.min(i32::MAX as u32) as i32,
+                label: if suggested {
+                    format!("{text}, suggested")
+                } else {
+                    text.clone()
+                }
+                .into(),
+                text: text.into(),
+                checked: app.memory_warning_mb == Some(mb),
+                note: if suggested { "suggested" } else { "" }.into(),
+            }
+        })
+        .collect()
+}
+
+/// The callback's MiB as an intent: 0 (or less) turns the warning off.
+pub fn memory_intent(app: &str, mb: i32) -> Intent {
+    Intent::MemoryWarning {
+        app: app.into(),
+        mb: u32::try_from(mb).ok().filter(|mb| *mb > 0),
+    }
+}
+
 pub fn opens(app: &AppView) -> Vec<OpenItem> {
     let files = app.open.iter().map(|o| OpenItem {
         key: o.key.as_str().into(),
@@ -424,6 +497,7 @@ pub fn fill(ui: &dyn Models, ctx: &mut Ctx) {
         m.set_processes(ModelRc::default());
         m.set_opens(ModelRc::default());
         m.set_lines(ModelRc::default());
+        m.set_memory_choices(ModelRc::default());
     }
     m.set_app_id(app.id.as_str().into());
     m.set_name(app.name.as_str().into());
@@ -511,6 +585,13 @@ pub fn fill(ui: &dyn Models, ctx: &mut Ctx) {
     m.set_auto_start(app.auto_start);
     m.set_hosted(app.hosted);
     m.set_enabled(app.enabled);
+    m.set_memory_warning(app.memory_warning_mb.is_some());
+    m.set_memory_hint(memory_hint(app).into());
+    m.set_memory_default(memory_default(app).min(i32::MAX as u32) as i32);
+    m.set_memory_noted(app.suggested_warning_mb.is_some());
+    if let Some(new) = sync(m.get_memory_choices(), memory_choices(app), |c| c.mb) {
+        m.set_memory_choices(new);
+    }
     m.set_version_line(format!("{} {}", app.name, app.version).into());
 }
 
@@ -551,6 +632,7 @@ pub fn wire(ui: &dyn Models) {
     });
     m.on_open(|app, key| intent::send(open_intent(&app, &key)));
     m.on_setting(|app, key, on| intent::send(setting_intent(&app, &key, on)));
+    m.on_set_memory_warning(|app, mb| intent::send(memory_intent(&app, mb)));
 }
 
 #[cfg(test)]
@@ -820,6 +902,164 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn the_memory_warning_is_off_until_set_and_offers_the_suggestion() {
+        // Off, with a suggestion: turning it on takes the suggestion.
+        let mut vd = app("busy", "voicedock");
+        assert_eq!(vd.memory_warning_mb, None);
+        assert_eq!(vd.suggested_warning_mb, Some(2048));
+        assert_eq!(memory_default(&vd), 2048);
+        assert_eq!(
+            memory_hint(&vd),
+            "Off: no warning, however much memory it uses"
+        );
+        let choices = memory_choices(&vd);
+        let texts: Vec<String> = choices.iter().map(|c| c.text.to_string()).collect();
+        assert_eq!(texts, ["250 MB", "500 MB", "1 GB", "2 GB", "4 GB"]);
+        assert!(!choices.iter().any(|c| c.checked));
+        let marked: Vec<&PanelMemoryChoice> =
+            choices.iter().filter(|c| c.note == "suggested").collect();
+        assert_eq!(marked.len(), 1);
+        assert_eq!(
+            (marked[0].mb, marked[0].label.as_str()),
+            (2048, "2 GB, suggested")
+        );
+
+        // No suggestion: 1 GB, nothing marked.
+        vd.suggested_warning_mb = None;
+        assert_eq!(memory_default(&vd), MEMORY_DEFAULT);
+        assert!(memory_choices(&vd).iter().all(|c| c.note.is_empty()));
+
+        // A suggestion and a hand-set value that are not presets join the
+        // list in order; the value in force is the checked one.
+        vd.suggested_warning_mb = Some(900);
+        vd.memory_warning_mb = Some(3000);
+        let choices = memory_choices(&vd);
+        let mbs: Vec<i32> = choices.iter().map(|c| c.mb).collect();
+        assert_eq!(mbs, [250, 500, 900, 1024, 2048, 3000, 4096]);
+        let checked: Vec<i32> = choices.iter().filter(|c| c.checked).map(|c| c.mb).collect();
+        assert_eq!(checked, [3000]);
+        assert_eq!(choices[2].note, "suggested");
+        assert_eq!(choices[5].text, "2.9 GB");
+        assert_eq!(
+            memory_hint(&vd),
+            "Needs attention when memory stays above this"
+        );
+
+        // The fixture's Lead Scraper: the user's 1 GB, 2 GB suggested.
+        let ls = app("busy", "leadscraper");
+        let choices = memory_choices(&ls);
+        let checked: Vec<&str> = choices
+            .iter()
+            .filter(|c| c.checked)
+            .map(|c| c.text.as_str())
+            .collect();
+        assert_eq!(checked, ["1 GB"]);
+    }
+
+    #[test]
+    fn the_memory_warning_asks_by_app_and_mib() {
+        assert_eq!(
+            memory_intent("voicedock", 2048),
+            Intent::MemoryWarning {
+                app: "voicedock".into(),
+                mb: Some(2048)
+            }
+        );
+        for off in [0, -1] {
+            assert_eq!(
+                memory_intent("voicedock", off),
+                Intent::MemoryWarning {
+                    app: "voicedock".into(),
+                    mb: None
+                }
+            );
+        }
+    }
+
+    /// The panel with VoiceDock's memory warning on at `mb`.
+    fn memory_window(mb: Option<u32>) -> crate::view::gallery::ViewWindow {
+        use crate::view::gallery::{Font, Look, view_window};
+        let shot = Shot {
+            app: "voicedock",
+            height: WHOLE,
+            ..Shot::of("memory-focus", "busy")
+        };
+        let mut w = view_window(crate::ui::View::Panel, &shot, Look::Light, Font::Test).unwrap();
+        set_memory(&mut w, mb);
+        crate::window::arrived(&w.ui);
+        w.draw().unwrap();
+        w
+    }
+
+    fn set_memory(w: &mut crate::view::gallery::ViewWindow, mb: Option<u32>) {
+        let vd = w
+            .snapshot
+            .apps
+            .iter_mut()
+            .find(|a| a.id == "voicedock")
+            .unwrap();
+        vd.memory_warning_mb = mb;
+        w.router.fill(&w.ui, &w.snapshot);
+        w.draw().unwrap();
+    }
+
+    /// The Memory warning row and its choices are in the section's Tab
+    /// order, after Turned on, and a refill keeps the focus on the control
+    /// that had it: the host's reply to a choice (another one checked) and
+    /// to turning it on.
+    #[test]
+    fn the_focus_stays_on_the_memory_warning_through_a_refill() {
+        let w = memory_window(Some(2048));
+        let mut stops = vec![tab(&w)];
+        loop {
+            let s = tab(&w);
+            // Past the last control the probe stays where it was.
+            if s == stops[0] || Some(&s) == stops.last() || stops.len() > 80 {
+                break;
+            }
+            stops.push(s);
+        }
+        w.ui.hide().unwrap();
+        // The list's last six stops: the switch, then 250 MB to 4 GB.
+        let last = stops.iter().rposition(|s| s.2).unwrap();
+        let switch = last - MEMORY_PRESETS.len();
+        assert!(stops[switch].2, "{stops:?}");
+        // Each choice sits right of the one before, on one line under the switch.
+        for k in switch + 2..=last {
+            assert!(stops[k].0 > stops[k - 1].0, "{stops:?}");
+            assert_eq!(stops[k].1, stops[switch + 1].1, "{stops:?}");
+        }
+        assert!(stops[switch + 1].1 > stops[switch].1);
+
+        for k in switch..last {
+            for to in [Some(500), Some(4096)] {
+                let mut w = memory_window(Some(2048));
+                for _ in 0..=k {
+                    tab(&w);
+                }
+                set_memory(&mut w, to);
+                let next = tab(&w);
+                w.ui.hide().unwrap();
+                assert_eq!(
+                    next,
+                    stops[k + 1],
+                    "after stop {k}, set to {to:?}, the focus was lost"
+                );
+            }
+        }
+
+        // Turned on from off: the switch keeps the focus, Tab goes to 250 MB.
+        let mut w = memory_window(None);
+        for _ in 0..=switch {
+            tab(&w);
+        }
+        set_memory(&mut w, Some(2048));
+        let next = tab(&w);
+        w.ui.hide().unwrap();
+        assert_eq!(next, stops[switch + 1]);
     }
 
     /// The panel's bars never move its list, and its controls scroll into

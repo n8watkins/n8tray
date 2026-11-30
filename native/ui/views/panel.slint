@@ -5,7 +5,7 @@
 import {
     Theme, TitleBar, ScrollArea, Section, SectionHeading, Say, SayLine, ActionsRow,
     SmallButton, ComponentRow, Chart, ChartLegend, HeadLink, Table, OpenLinks,
-    ToggleRow, Level, Product
+    ToggleRow, Level, Product, Label
 } from "../widgets.slint";
 import { Nav, View } from "../nav.slint";
 import { PanelModel } from "panel-model.slint";
@@ -176,6 +176,39 @@ export component PanelView inherits VerticalLayout {
                     checked: PanelModel.enabled;
                     toggled => {
                         PanelModel.setting(PanelModel.app-id, "enabled", !PanelModel.enabled);
+                    }
+                }
+                // The user's memory warning (D38): off by default; on, the
+                // values to choose from, the app's suggestion marked.
+                ToggleRow {
+                    text: "Memory warning";
+                    hint: PanelModel.memory-hint;
+                    checked: PanelModel.memory-warning;
+                    toggled => {
+                        PanelModel.set-memory-warning(PanelModel.app-id, PanelModel.memory-warning ? 0 : PanelModel.memory-default);
+                    }
+                }
+                if PanelModel.memory-warning: ActionsRow {
+                    padding-top: 0px;
+                    for choice in PanelModel.memory-choices: VerticalLayout {
+                        alignment: start;
+                        SmallButton {
+                            text: choice.text;
+                            label: choice.label;
+                            tooltip: choice.note == "" ? "" : "Suggested by the app";
+                            checkable: true;
+                            checked: choice.checked;
+                            clicked => {
+                                PanelModel.set-memory-warning(PanelModel.app-id, choice.mb);
+                            }
+                        }
+                        if PanelModel.memory-noted: Label {
+                            text: choice.note;
+                            font-size: Theme.text-tag;
+                            color: Theme.muted;
+                            horizontal-alignment: center;
+                            line-height: Theme.line-height-fig;
+                        }
                     }
                 }
             }

@@ -2,6 +2,10 @@
 # The native shell's own workspace (D33).
 /native/target/
 node_modules/
+# ts-rs's own default folder, written when cargo runs from outside the repo
+# (a Windows build from a C: folder) and so misses `.cargo/config.toml`;
+# the committed bindings are in `app/ui/src/bindings`.
+/crates/*/bindings/
 /release-artifacts/
 /app/ui/dist/
 /app/ui/screens/

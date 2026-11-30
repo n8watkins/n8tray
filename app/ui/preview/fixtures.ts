@@ -61,6 +61,8 @@ const base: Omit<AppView, "id" | "name"> = {
   namespacedMb: null,
   processes: [],
   alert: null,
+  memoryWarningMb: null,
+  suggestedWarningMb: null,
   history: null,
   notes: [],
 };
@@ -87,6 +89,7 @@ const voicedock: AppView = {
   icon: "icons/voicedock.svg",
   version: "1.3.0",
   summary: "Kokoro ready · Piper idle",
+  suggestedWarningMb: 2048,
   memoryMb: 643,
   privateMb: 627,
   cpuPercent: 12,
@@ -157,6 +160,9 @@ const leadscraper: AppView = {
   level: "attention",
   summary: "Sweeping pool cell 14 of 40",
   alert: "Over its 1 GB warning",
+  // The user's warning (D38); the manifest suggests twice that.
+  memoryWarningMb: 1024,
+  suggestedWarningMb: 2048,
   memoryMb: 0,
   namespacedMb: 1230,
   cpuPercent: 3,

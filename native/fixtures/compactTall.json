@@ -83,6 +83,8 @@
         }
       ],
       "alert": null,
+      "memoryWarningMb": null,
+      "suggestedWarningMb": null,
       "history": null,
       "notes": [],
       "id": "audiobridge",
@@ -156,6 +158,8 @@
         }
       ],
       "alert": null,
+      "memoryWarningMb": null,
+      "suggestedWarningMb": null,
       "history": null,
       "notes": [],
       "id": "clipkeeper",
@@ -229,6 +233,8 @@
         }
       ],
       "alert": null,
+      "memoryWarningMb": null,
+      "suggestedWarningMb": null,
       "history": null,
       "notes": [],
       "id": "n8hotkeys",
@@ -302,6 +308,8 @@
         }
       ],
       "alert": null,
+      "memoryWarningMb": null,
+      "suggestedWarningMb": null,
       "history": null,
       "notes": [],
       "id": "leadscraper",
@@ -375,6 +383,8 @@
         }
       ],
       "alert": null,
+      "memoryWarningMb": null,
+      "suggestedWarningMb": null,
       "history": null,
       "notes": [],
       "id": "mailroom",
@@ -448,6 +458,8 @@
         }
       ],
       "alert": null,
+      "memoryWarningMb": null,
+      "suggestedWarningMb": null,
       "history": null,
       "notes": [],
       "id": "notesync",
@@ -521,6 +533,8 @@
         }
       ],
       "alert": null,
+      "memoryWarningMb": null,
+      "suggestedWarningMb": null,
       "history": null,
       "notes": [],
       "id": "pulse",
@@ -594,6 +608,8 @@
         }
       ],
       "alert": null,
+      "memoryWarningMb": null,
+      "suggestedWarningMb": null,
       "history": null,
       "notes": [],
       "id": "voicedock",
@@ -667,6 +683,8 @@
         }
       ],
       "alert": null,
+      "memoryWarningMb": null,
+      "suggestedWarningMb": null,
       "history": null,
       "notes": [],
       "id": "whisperhub",
@@ -727,6 +745,8 @@
       "namespacedMb": null,
       "processes": [],
       "alert": null,
+      "memoryWarningMb": null,
+      "suggestedWarningMb": null,
       "history": null,
       "notes": [],
       "id": "n8commentary",
@@ -787,6 +807,8 @@
       "namespacedMb": null,
       "processes": [],
       "alert": null,
+      "memoryWarningMb": null,
+      "suggestedWarningMb": null,
       "history": null,
       "notes": [],
       "id": "screenshelf",
@@ -847,6 +869,8 @@
       "namespacedMb": null,
       "processes": [],
       "alert": null,
+      "memoryWarningMb": null,
+      "suggestedWarningMb": null,
       "history": null,
       "notes": [],
       "id": "tabtidy",
