@@ -8,8 +8,14 @@
 //! N8 Tray carry over. A copy in a home of its own (tests, `N8TRAY_HOME`)
 //! uses a test ID instead and never borrows the real sender's.
 //!
-//! A toast that fails is logged and nothing else.
+//! A home of its own registers its test ID under the current user the first
+//! time it shows a toast (Windows drops toasts from a sender it does not
+//! know), and the real home logs a warning once if the installer's shortcut
+//! is missing. A toast that fails is logged and nothing else.
 #![forbid(unsafe_code)]
+
+use std::path::{Path, PathBuf};
+use std::sync::Once;
 
 use n8tray_core::folders::Folders;
 use n8tray_platform::toast::{self, Shown};
@@ -29,21 +35,57 @@ pub fn aumid(folders: &Folders) -> &'static str {
     }
 }
 
+/// The installer's Start menu shortcut, which gives the real sender its
+/// name (per user, under `%APPDATA%`).
+fn shortcut(appdata: &Path) -> PathBuf {
+    appdata
+        .join("Microsoft")
+        .join("Windows")
+        .join("Start Menu")
+        .join("Programs")
+        .join("N8 Tray.lnk")
+}
+
+/// Prepares the sender once per run: a home of its own registers the test
+/// ID under the current user (so its toasts show without a shortcut), the
+/// real home checks that the installer's shortcut is there.
+fn prepare(isolated: bool) {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        if isolated {
+            if let Err(e) = toast::register_test_sender(TEST_AUMID, "N8 Tray (test home)") {
+                warn!("The test sender could not be registered: {e}");
+            }
+        } else if cfg!(windows) {
+            match std::env::var_os("APPDATA").map(PathBuf::from) {
+                Some(appdata) if shortcut(&appdata).exists() => {}
+                _ => warn!(
+                    "The Start menu shortcut of N8 Tray is missing: Windows may drop its notifications until the installer is run again"
+                ),
+            }
+        }
+    });
+}
+
 /// Shows a toast without blocking the caller (WinRT runs on a thread of its
 /// own, which Windows needs for a COM call).
 pub fn show(folders: &Folders, title: &str, body: &str) {
     let aumid = aumid(folders);
+    let isolated = folders.isolated;
     let (title, body) = (title.to_string(), body.to_string());
-    let spawned =
-        std::thread::Builder::new()
-            .name("toast".into())
-            .spawn(move || match toast::show(aumid, &title, &body) {
-                Ok(Shown::Shown) => info!("Notification shown: {title}: {body}"),
-                Ok(Shown::Blocked(why)) => {
-                    info!("Notification not shown ({why} for {aumid}): {title}: {body}")
-                }
-                Err(e) => warn!("Notification could not be shown: {e}: {title}: {body}"),
-            });
+    let spawned = std::thread::Builder::new().name("toast".into()).spawn(move || {
+        prepare(isolated);
+        match toast::show(aumid, &title, &body) {
+            Ok(Shown::Shown) => info!("Notification shown: {title}: {body}"),
+            Ok(Shown::Blocked(why)) => {
+                info!("Notification not shown ({why} for {aumid}): {title}: {body}")
+            }
+            Ok(Shown::Unverified) => warn!(
+                "Notification handed over, but the sender {aumid} is not registered; Windows may drop it: {title}: {body}"
+            ),
+            Err(e) => warn!("Notification could not be shown: {e}: {title}: {body}"),
+        }
+    });
     if let Err(e) = spawned {
         warn!("Notification could not be shown: no thread: {e}");
     }
@@ -57,6 +99,14 @@ mod tests {
     #[test]
     fn a_home_of_its_own_never_uses_the_installed_sender() {
         assert_eq!(aumid(&Folders::under(Path::new("/tmp/n8-a"))), TEST_AUMID);
+    }
+
+    #[test]
+    fn the_shortcut_is_where_the_installer_puts_it() {
+        let path = shortcut(Path::new("C:/Users/x/AppData/Roaming"));
+        assert!(path.ends_with("Start Menu/Programs/N8 Tray.lnk"));
+        let nsi = include_str!("../installer/n8tray.nsi");
+        assert!(nsi.contains("$SMPROGRAMS\\${PRODUCT_NAME}.lnk"));
     }
 
     #[test]

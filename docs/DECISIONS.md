@@ -346,8 +346,12 @@ Its shape:
 - Single instance is a named mutex plus one named event per request (show, hide, exit) in `n8tray_platform::single`.
   The name is derived from the N8 Tray home, so the native shell never meets the installed app's lock, and two test homes never meet each other.
   The first copy opens the events before it takes the mutex, so a request from a copy started at the same moment is never lost; if the mutex cannot be created at all, the copy runs as the first one and logs it.
-- Until the switch the native shell never writes the sign-in entry (the installed app owns it), shows notifications as Windows toasts (WinRT `ToastNotifier`, from a thread of its own; the sender is the installer's AppUserModelID `com.n8watkins.n8tray` in the real home and `com.n8watkins.n8tray.test` in a home of its own; a failure is logged only) and opens the release page for Install update instead of installing in place (D27).
+- Until the switch the native shell never writes the sign-in entry (the installed app owns it), shows no notifications (they are logged) and opens the release page for Install update instead of installing in place (D27).
   It runs on Windows only; on macOS and Linux it is compiled and tested in CI.
+- Amendment (2026-11-30, native switch lane `notify`): the native shell now shows the host's notifications as Windows toasts (WinRT `ToastNotifier`, handed over from a thread of its own; title cut to 100 and body to 300 characters), so the line above about logging only no longer holds.
+  The sender is the installer's AppUserModelID `com.n8watkins.n8tray` in the real home, which logs a warning once if the Start menu shortcut is missing, and `com.n8watkins.n8tray.test` in a home of its own, which registers that ID under `HKCU\Software\Classes\AppUserModelId` at its first toast.
+  Windows drops toasts from a sender it has no record of without an error, so a toast whose sender cannot be asked for its setting is logged as unverified, never as shown.
+  A failure is logged only.
 - Nothing users get contains the native shell: `native/scripts/check-release.mjs` checks that the installer bundles no native file (`bundle.externalBin`, `bundle.resources`), that the bundle's build step is unchanged, and that App release's commands (not its comments) run `tauri build` and nothing that builds the native shell.
   It is tested against bad samples in the same CI step.
 - Left for the lanes that build the screens: the copied code (`logs.rs`, `recent.rs`, `open.rs`, the menu model, the badge drawing and the command checks) should move to a crate both shells share, or go with the Tauri app at the switch.
