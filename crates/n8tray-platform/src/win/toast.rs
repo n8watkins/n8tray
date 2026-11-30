@@ -23,9 +23,12 @@ pub fn show(aumid: &str, xml: &str) -> Result<Shown, String> {
     };
     let notifier = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(aumid))
         .map_err(fail("creating the notifier"))?;
-    let setting = notifier.Setting().map_err(fail("reading the setting"))?;
-    if setting != NotificationSetting::Enabled {
-        return Ok(Shown::Blocked(format!("{setting:?}")));
+    // A sender Windows has no record of (no shortcut, no registration) cannot
+    // be asked for its setting; showing is still tried and has the last word.
+    match notifier.Setting() {
+        Ok(NotificationSetting::Enabled) => {}
+        Ok(setting) => return Ok(Shown::Blocked(format!("{setting:?}"))),
+        Err(_) => {}
     }
     let doc = XmlDocument::new().map_err(fail("creating the toast's XML"))?;
     doc.LoadXml(&HSTRING::from(xml))
@@ -54,8 +57,14 @@ mod tests {
             eprintln!("not on CI: the toast is not shown");
             return;
         }
-        // Any outcome but an error is right: a fresh runner may block an
-        // unregistered sender.
+        // A throwaway runner has no shortcut for the test sender: register
+        // it as an unpackaged app does without one, under HKCU.
+        let key = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
+            .create_subkey(r"Software\Classes\AppUserModelId\com.n8watkins.n8tray.test")
+            .unwrap()
+            .0;
+        key.set_value("DisplayName", &"N8 Tray test").unwrap();
+        // Shown, or blocked by the runner's settings; never an error.
         let shown = show(
             "com.n8watkins.n8tray.test",
             &toast_xml("N8 Tray test", "A test toast"),
