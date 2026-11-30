@@ -484,6 +484,7 @@ This entry records what was decided while fixing them; `native/ui/README.md` has
   Each row also carries Start or Stop and Pin, and the always-visible Pin cut the status line short ("Over its 1 GB war...").
   The row keeps its sparkline like the hub's; while it is hovered or has the focus (on the row or any of its parts) the button is drawn over the sparkline's slot, which is as wide as the button, so nothing else moves.
   The button stays in the row when not drawn: Tab, the arrow keys and a screen reader reach it, and focusing it shows it (a pin that moves the row to its other group keeps the focus).
+  Undrawn, it takes no mouse: a press there with no hover first (a touch) opens the app's panel, as anywhere else on the row, and never pins unseen; touch has no hover, so there Pin is reached in Compact or by the keyboard.
   A Compact row has no sparkline, so there the button stays drawn.
   The kit's switch is `AppRow.extra-on-hover`, off by default.
 - **Fixture icons** are made absolute by `gallery::fixture`, as the host gives the real window absolute paths, so no view rewrites them.
