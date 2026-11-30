@@ -31,11 +31,11 @@ all = { level = "warn", priority = -1 }
 name = "n8tray-native"
 path = "src/main.rs"
 
-# Both renderers are in the default build so one binary can be measured with
-# either (`N8TRAY_RENDERER`); a build with one of them only is the way to see
-# what linking the other costs (docs/DECISIONS.md, D33).
+# The shipped build links the software renderer only (docs/DECISIONS.md, D41).
+# `skia-software` stays an opt-in feature so one binary can still be measured
+# with either (`--features skia-software`, then `N8TRAY_RENDERER`).
 [features]
-default = ["software", "skia-software"]
+default = ["software"]
 software = ["slint/renderer-software"]
 skia-software = ["slint/renderer-skia-software"]
 
@@ -54,6 +54,18 @@ tracing-appender = "0.2.5"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "std", "ansi", "registry"] }
 # Pulse's version (D33).
 tray-icon = "0.27.0"
+
+# The accessibility test walks the window's element tree (roles, labels,
+# states) as a screen reader gets it; the crate is slint's own and is already
+# in the lockfile through the backend selector. It needs the compiler's debug
+# info, which build.rs turns on in debug and test builds.
+[dev-dependencies]
+i-slint-backend-testing = "=1.19.1"
+
+# The Windows test reads the live window's UI Automation tree, as Narrator
+# does (`view::a11y`); the version is the lockfile's (slint's winit backend).
+[target.'cfg(windows)'.dev-dependencies]
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Accessibility"] }
 
 [build-dependencies]
 slint-build = "=1.19.1"

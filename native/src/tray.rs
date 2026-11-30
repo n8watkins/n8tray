@@ -9,6 +9,7 @@
 
 use std::collections::HashMap;
 
+use n8tray_core::PRODUCT_NAME;
 use n8tray_core::host::Command;
 use n8tray_core::model::{ActionKindView, AppView, HostSnapshot, LevelName};
 use n8tray_platform::theme::Taskbar;
@@ -75,7 +76,7 @@ pub fn shape(lines: &[Line]) -> Vec<String> {
 /// The menu before the host's first snapshot.
 pub fn starting() -> Vec<Line> {
     vec![
-        Line::item("status", "N8 Tray: starting", false),
+        Line::item("status", format!("{PRODUCT_NAME}: starting"), false),
         Line::Separator,
         Line::item("exit", "Exit", true),
     ]
@@ -92,7 +93,10 @@ fn memory_text(mb: Option<f64>) -> String {
 /// The menu's first line: "N8 Tray: Healthy · 310 MB in all", N8's own memory
 /// (the tray and its apps), never the PC's (D34). Today's app says the same.
 fn status_line(headline: &str, n8_mb: f64) -> String {
-    format!("N8 Tray: {headline} · {} in all", memory_text(Some(n8_mb)))
+    format!(
+        "{PRODUCT_NAME}: {headline} · {} in all",
+        memory_text(Some(n8_mb))
+    )
 }
 
 fn app_lines(app: &AppView) -> Line {
@@ -206,12 +210,12 @@ pub fn model_with(snapshot: &HostSnapshot, sign_in_editable: bool) -> Vec<Line> 
         let (text, enabled) = match u.install.as_str() {
             "downloading" => (
                 match u.progress {
-                    Some(p) => format!("Downloading N8 Tray {version}: {p}%"),
-                    None => format!("Downloading N8 Tray {version}"),
+                    Some(p) => format!("Downloading {PRODUCT_NAME} {version}: {p}%"),
+                    None => format!("Downloading {PRODUCT_NAME} {version}"),
                 },
                 false,
             ),
-            "installing" => (format!("Installing N8 Tray {version}"), false),
+            "installing" => (format!("Installing {PRODUCT_NAME} {version}"), false),
             "failed" => (format!("Update to {version} failed: try again"), true),
             _ => (format!("Install update {version}"), true),
         };
@@ -229,7 +233,11 @@ pub fn model_with(snapshot: &HostSnapshot, sign_in_editable: bool) -> Vec<Line> 
     lines.push(Line::item("folder", "Open tray folder", true));
     lines.push(Line::item("log", "Open tray log", true));
     lines.push(Line::Separator);
-    lines.push(Line::item("restart", "Restart N8 Tray", true));
+    lines.push(Line::item(
+        "restart",
+        format!("Restart {PRODUCT_NAME}"),
+        true,
+    ));
     lines.push(Line::item("exit", "Exit (apps keep running)", true));
     lines
 }
@@ -343,7 +351,7 @@ impl Tray {
         let (menu, handles) = build(&lines).map_err(|e| e.to_string())?;
         let mut builder = TrayIconBuilder::new()
             .with_id("n8tray")
-            .with_tooltip("N8 Tray")
+            .with_tooltip(PRODUCT_NAME)
             .with_menu(Box::new(menu))
             .with_menu_on_left_click(false);
         if let Some(icon) = crate::badge::tray_icon(taskbar, LevelName::Off) {
@@ -357,7 +365,7 @@ impl Tray {
             handles,
             level: LevelName::Off,
             taskbar,
-            tooltip: "N8 Tray".into(),
+            tooltip: PRODUCT_NAME.into(),
         })
     }
 
@@ -557,10 +565,14 @@ mod tests {
         let lines = model(&s);
         let t = texts(&lines);
         // N8's own memory, said once (D34); the healthy fixture has 780 MB.
-        assert_eq!(t[0], "N8 Tray: Healthy · 780 MB in all", "the status line");
+        assert_eq!(
+            t[0],
+            format!("{PRODUCT_NAME}: Healthy · 780 MB in all"),
+            "the status line"
+        );
         assert_eq!(
             status_line("Needs attention", 1950.0),
-            "N8 Tray: Needs attention · 1.9 GB in all"
+            format!("{PRODUCT_NAME}: Needs attention · 1.9 GB in all")
         );
         assert_eq!(t[1], "-");
         let hosted: Vec<_> = s
@@ -685,19 +697,27 @@ mod tests {
             line(&s),
             Some(Line::item(
                 "update",
-                "Downloading N8 Tray 0.6.0: 42%",
+                format!("Downloading {PRODUCT_NAME} 0.6.0: 42%"),
                 false
             ))
         );
         s.update.progress = None;
         assert_eq!(
             line(&s),
-            Some(Line::item("update", "Downloading N8 Tray 0.6.0", false))
+            Some(Line::item(
+                "update",
+                format!("Downloading {PRODUCT_NAME} 0.6.0"),
+                false
+            ))
         );
         s.update.install = "installing".into();
         assert_eq!(
             line(&s),
-            Some(Line::item("update", "Installing N8 Tray 0.6.0", false))
+            Some(Line::item(
+                "update",
+                format!("Installing {PRODUCT_NAME} 0.6.0"),
+                false
+            ))
         );
         s.update.install = "failed".into();
         assert_eq!(
@@ -865,7 +885,10 @@ mod tests {
 
     #[test]
     fn the_starting_menu_offers_exit() {
-        assert_eq!(texts(&starting()), ["N8 Tray: starting", "-", "Exit"]);
+        assert_eq!(
+            texts(&starting()),
+            [&format!("{PRODUCT_NAME}: starting"), "-", "Exit"]
+        );
         assert_eq!(clicked("exit"), Clicked::Exit);
     }
 }

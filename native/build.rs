@@ -9,12 +9,17 @@ fn main() {
     // test builds): `debug.slint` is `main.slint` plus the gallery, one
     // compilation, so both share the same Rust types. Release builds compile
     // `main.slint` alone and carry no gallery (the CI Native job checks it).
-    let entry = if std::env::var_os("CARGO_CFG_DEBUG_ASSERTIONS").is_some() {
+    let debug = std::env::var_os("CARGO_CFG_DEBUG_ASSERTIONS").is_some();
+    let entry = if debug {
         "ui/debug.slint"
     } else {
         "ui/main.slint"
     };
-    slint_build::compile(entry).unwrap_or_else(|e| panic!("{entry} compiles: {e}"));
+    // Debug and test builds keep each element's name and type, which the
+    // accessibility test reads (`view::a11y`); release builds do not.
+    let config = slint_build::CompilerConfiguration::new().with_debug_info(debug);
+    slint_build::compile_with_config(entry, config)
+        .unwrap_or_else(|e| panic!("{entry} compiles: {e}"));
     compile_test_font();
     embed_windows_resources();
 }
@@ -51,6 +56,7 @@ fn embed_windows_resources() {
     let manifest_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let out_dir = PathBuf::from(std::env::var("OUT_DIR").unwrap());
     let version = root_version(&manifest_dir.join("../Cargo.toml"));
+    let product = product_name(&manifest_dir.join("../crates/n8tray-core/src/lib.rs"));
     let mut numbers = version
         .split(['.', '-', '+'])
         .map(|part| part.parse::<u16>().unwrap_or(0));
@@ -83,12 +89,12 @@ BEGIN
     BLOCK "040904b0"
     BEGIN
       VALUE "CompanyName", "n8builds.dev"
-      VALUE "FileDescription", "N8 Tray"
+      VALUE "FileDescription", "{product}"
       VALUE "FileVersion", "{version}"
       VALUE "InternalName", "n8tray-native"
       VALUE "LegalCopyright", "Copyright (c) 2026 n8builds.dev"
       VALUE "OriginalFilename", "n8tray-native.exe"
-      VALUE "ProductName", "N8 Tray"
+      VALUE "ProductName", "{product}"
       VALUE "ProductVersion", "{version}"
     END
   END
@@ -108,6 +114,25 @@ END
 
 #[cfg(not(windows))]
 fn embed_windows_resources() {}
+
+/// The product's name: `PRODUCT_NAME` in n8tray-core's lib.rs, read as text so
+/// the exe's version details and the host's words have one source (the build
+/// script cannot link the crate it builds with).
+#[cfg(windows)]
+fn product_name(path: &std::path::Path) -> String {
+    println!("cargo:rerun-if-changed={}", path.display());
+    let text = std::fs::read_to_string(path).expect("n8tray-core's lib.rs is readable");
+    for line in text.lines() {
+        if let Some(rest) = line.trim().strip_prefix("pub const PRODUCT_NAME: &str =") {
+            return rest
+                .trim()
+                .trim_end_matches(';')
+                .trim_matches('"')
+                .to_string();
+        }
+    }
+    panic!("no PRODUCT_NAME in {}", path.display());
+}
 
 /// N8 Tray's version: `[workspace.package] version` in the root Cargo.toml,
 /// which release-kit keeps (this crate is a workspace of its own, D33).
