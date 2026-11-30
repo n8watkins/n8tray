@@ -208,6 +208,32 @@ Var NoShortcutMode
   Push $3
 !macroend
 
+; ---- failing without waiting for anyone -----------------------------------------------------
+
+; Abort ends the install, but a passive install then stays on its "failed" page until someone
+; clicks Close or Cancel (and .onInstFailed only runs on that click): nobody does in an update. So
+; passive and silent runs leave at once with exit code 2, and the installer starts the app that
+; was there again first (/R), as .onInstFailed's comment promises.
+!macro FailInstall message
+  ${If} $PassiveMode = 1
+  ${OrIf} ${Silent}
+    DetailPrint "${message}"
+    Call RestartApp
+    SetErrorLevel 2
+    Quit
+  ${EndIf}
+  Abort "${message}"
+!macroend
+
+!macro FailUninstall message
+  ${If} $PassiveMode = 1
+  ${OrIf} ${Silent}
+    SetErrorLevel 2
+    Quit
+  ${EndIf}
+  Abort "${message}"
+!macroend
+
 ; ---- closing the running app ----------------------------------------------------------------
 
 ; Ends the n8tray.exe that runs from $INSTDIR, and nothing else: the Restart Manager is asked about
@@ -250,7 +276,7 @@ Function ${un}CloseApp
         ${EndIf}
         DetailPrint "The Restart Manager reported error $0 for ${MAIN_BINARY}.exe; going on."
       !else
-        Abort "${PRODUCT_NAME} is running and could not be closed (error $0)."
+        !insertmacro FailUninstall "${PRODUCT_NAME} is running and could not be closed (error $0)."
       !endif
     ${EndIf}
   ${EndIf}
@@ -337,7 +363,7 @@ Section Install
   Delete "$INSTDIR\${MAIN_BINARY}.exe"
   ${If} ${FileExists} "$INSTDIR\${MAIN_BINARY}.exe"
     Delete "$INSTDIR\${MAIN_BINARY}.exe.new"
-    Abort "${PRODUCT_NAME}: could not replace ${MAIN_BINARY}.exe (is it still running?)."
+    !insertmacro FailInstall "${PRODUCT_NAME}: could not replace ${MAIN_BINARY}.exe (is it still running?)."
   ${EndIf}
   Rename "$INSTDIR\${MAIN_BINARY}.exe.new" "$INSTDIR\${MAIN_BINARY}.exe"
   WriteUninstaller "$INSTDIR\uninstall.exe"
@@ -459,7 +485,7 @@ Section Uninstall
   ; An exe that could not be deleted must not leave the Installed-apps entry gone: stop here, with
   ; the entry, the shortcuts and the uninstaller still in place, so the uninstall can be run again.
   ${If} ${FileExists} "$INSTDIR\${MAIN_BINARY}.exe"
-    Abort "${PRODUCT_NAME}: could not delete ${MAIN_BINARY}.exe (is it still running?)."
+    !insertmacro FailUninstall "${PRODUCT_NAME}: could not delete ${MAIN_BINARY}.exe (is it still running?)."
   ${EndIf}
   Delete "$INSTDIR\${MAIN_BINARY}.exe.new"
   Delete "$INSTDIR\uninstall.exe"
