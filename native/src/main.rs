@@ -317,7 +317,7 @@ fn wait_for_exit(pid: u32, limit: Duration) {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    warn!("The previous N8 Tray (pid {pid}) did not exit within {limit:?}");
+    warn!("The previous {PRODUCT_NAME} (pid {pid}) did not exit within {limit:?}");
 }
 
 #[cfg(test)]
