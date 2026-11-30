@@ -154,6 +154,22 @@ impl Tray {
         snapshot.apps.iter().find(|a| a.id == id).unwrap().clone()
     }
 
+    /// Waits until `count` notifications contain `text`.
+    fn wait_notices(&self, what: &str, text: &str, count: usize) {
+        let end = Instant::now() + DEADLINE;
+        loop {
+            let notices = self.notices.lock().unwrap().clone();
+            if notices.iter().filter(|n| n.contains(text)).count() >= count {
+                return;
+            }
+            assert!(
+                Instant::now() < end,
+                "timed out waiting for {what}: {notices:?}"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
     fn lease(&self) -> Option<n8tray_contract::lease::Lease> {
         let text = std::fs::read_to_string(self.run_dir().join("host.json")).ok()?;
         n8tray_contract::lease::parse(&text)
@@ -879,14 +895,9 @@ fn a_failure_in_the_host_is_shown_and_the_host_starts_again() {
     });
     assert_eq!(snapshot.headline, "Problem");
     assert!(snapshot.tooltip.contains("Problem"), "{}", snapshot.tooltip);
-    assert!(
-        tray.notices
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|n| n.contains("app monitor")),
-        "a notification says so"
-    );
+    // The supervisor shows the failure before it reads the settings file
+    // and notifies, so the notice can come a moment after the snapshot.
+    tray.wait_notices("a notification of the failure", "app monitor", 1);
 
     // The new host finds the running app again (its own snapshots list the
     // running apps in the tooltip) and acts on commands.
@@ -915,19 +926,7 @@ fn a_failure_in_the_host_is_shown_and_the_host_starts_again() {
     // What the user chose stands across a restart: the app they stopped is
     // not started again by its start-with-N8-Tray setting.
     tray.send(HostCommand::FailForTest);
-    let end = Instant::now() + DEADLINE;
-    while tray
-        .notices
-        .lock()
-        .unwrap()
-        .iter()
-        .filter(|n| n.contains("app monitor"))
-        .count()
-        < 2
-    {
-        assert!(Instant::now() < end, "the second failure is shown");
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    tray.wait_notices("the second failure is shown", "app monitor", 2);
     // Long enough for an unwanted start to show (the fake reports in 1 s).
     std::thread::sleep(Duration::from_secs(4));
     let app = tray.wait_app("steady", "the app", |_| true);
