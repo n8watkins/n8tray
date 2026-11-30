@@ -103,6 +103,18 @@ pub fn set_window_height(name: &str) -> Result<Command, String> {
         .ok_or_else(|| format!("unknown window height {name}"))
 }
 
+/// An app's memory warning in MiB, or `None` to turn it off (D38). A value
+/// outside `settings::MEMORY_WARNING_MB` is refused, never clamped. Only the
+/// native window offers it; the Tauri app's panel has no such row.
+pub fn set_memory_warning(app: String, mb: Option<u64>) -> Result<Command, String> {
+    match mb {
+        Some(mb) if !n8tray_core::settings::MEMORY_WARNING_MB.contains(&mb) => {
+            Err(format!("a memory warning of {mb} MB is out of range"))
+        }
+        _ => Ok(Command::SetMemoryWarning { app, mb }),
+    }
+}
+
 /// Reloads the settings file, or checks for an update now.
 pub fn host_command(name: &str) -> Result<Command, String> {
     match name {

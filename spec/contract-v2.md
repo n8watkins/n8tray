@@ -202,8 +202,9 @@ A manifest can only name a check, never a command, so it can never make the host
 ```
 
 - `budget`: suggested alert thresholds for the app's whole process tree, which the user can override.
-  Memory over `warnMb` for `sustainSeconds` is attention, over `maxMb` is a problem; CPU over `cpuWarnPercent` for two minutes is attention.
-  Without a budget the host uses warn 500 MB, max 1500 MB and CPU 50%.
+  The host raises no memory alert unless the user has set a memory warning for the app; `warnMb` is the value it suggests when the user turns one on, and `maxMb` is not used.
+  With a warning set, memory over it for `sustainSeconds` is attention.
+  CPU over `cpuWarnPercent` (50% without a budget) for two minutes is attention.
 - `hardCapMb`: a ceiling the OS enforces for the whole tree where it can (a Windows Job Object, a Linux cgroup).
 - `warnMb` MUST be below `maxMb`, and `maxMb` MUST NOT be above `hardCapMb`.
 

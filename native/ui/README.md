@@ -87,6 +87,7 @@ A reply comes back on the UI thread to a closure that gets the window's models (
 |---|---|---|
 | A setting, N8 Tray's or an app's | `send(Intent::Setting { key, on, app })` | `Intent::Setting { key: "pinned".into(), on: false, app: Some(id) }`; keys: `notifications`, `checkUpdates`, `betaUpdates`, `compact` (no app), and `launchAtSignIn`, refused while the installed N8 Tray owns the sign-in entry (D33); `enabled`, `autoStart`, `hosted`, `pinned` (an app) |
 | The window height | `send(Intent::WindowHeight(name))` | `Intent::WindowHeight("medium".into())`; `short`, `medium` or `tall` |
+| An app's memory warning | `send(Intent::MemoryWarning { app, mb })` | `Intent::MemoryWarning { app: id, mb: Some(1024) }`, in MiB, or `mb: None` to turn it off (D38); refused for an app the snapshot does not have and outside 16 MB to 1 TB (`settings::MEMORY_WARNING_MB`) |
 | A host command | `send(Intent::HostCommand(name))` | `Intent::HostCommand("checkUpdates".into())`; or `reloadSettings` |
 | The footer's sign-in switch | `send(Intent::ToggleSignIn)` | turns Start at sign-in the other way, while the native shell may (D33) |
 | An app's action | `send(Intent::Action { app, action, component })` | `Intent::Action { app: id, action: "stop".into(), component: None }`; armed by the first press when it asks to confirm, shown armed on the next fill (`ctx.confirms`). A row's button carries both ids: `RowData.action-id` (set by `rows::row_data`) comes back in `RowList.act(id, action)`, so a view keeps no map of its own |
@@ -135,7 +136,9 @@ Their app icons are relative to the spec's examples (`icons/voicedock.svg`, as t
 ### App panel (copies `Panel.tsx`, with `PanelHead`)
 
 - Title bar: Back, the app's small icon, its name (elided), the pill with `pending` or `words`, its Start or Stop and Restart (`format::row_action`, `format::restart_action`), Close.
-- Sections as today: State (`format::row_line`, the detail, `format::panel_figures`, GPU, description, notes, the app's other actions), Components (`ComponentRow` with `format::component_actions`), Last 15 minutes (`Chart` from `format::chart`, `chart_words`, with "24 hours, 7 days" opening this app's history), Processes (`Table`, `format::table_row_label`), Open (`OpenLinks`, `Intent::OpenItem`), and the app's settings (`ToggleRow`s: `enabled`, `autoStart`, `hosted`).
+- Sections as today: State (`format::row_line`, the detail, `format::panel_figures`, GPU, description, notes, the app's other actions), Components (`ComponentRow` with `format::component_actions`), Last 15 minutes (`Chart` from `format::chart`, `chart_words`, with "24 hours, 7 days" opening this app's history), Processes (`Table`, `format::table_row_label`), Open (`OpenLinks`, `Intent::OpenItem`), and the app's settings (`ToggleRow`s: `enabled`, `autoStart`, `hosted`, then Memory warning).
+- Memory warning (D38, no counterpart today): a `ToggleRow` after Turned on, off by default; on, a row of toggle `SmallButton`s, 250 MB, 500 MB, 1 GB, 2 GB and 4 GB, with the app's suggestion (`suggestedWarningMb`) and the value in force added when they are not presets, and "suggested" under the suggestion.
+  Turning it on takes the suggestion, else 1 GB; every change is `Intent::MemoryWarning`.
 - `ctx.app` names the app; the router falls back to the hub when it leaves the snapshot.
 - Approved differences: none beyond the kit's look.
 

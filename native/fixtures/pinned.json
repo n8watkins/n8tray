@@ -100,6 +100,8 @@
         }
       ],
       "alert": "Over its 1 GB warning",
+      "memoryWarningMb": 1024,
+      "suggestedWarningMb": 2048,
       "history": {
         "intervalSeconds": 10,
         "memoryMb": [
@@ -359,6 +361,8 @@
         }
       ],
       "alert": null,
+      "memoryWarningMb": null,
+      "suggestedWarningMb": null,
       "history": {
         "intervalSeconds": 10,
         "memoryMb": [
@@ -712,6 +716,8 @@
         }
       ],
       "alert": null,
+      "memoryWarningMb": null,
+      "suggestedWarningMb": 2048,
       "history": {
         "intervalSeconds": 10,
         "memoryMb": [
@@ -971,6 +977,8 @@
       "namespacedMb": null,
       "processes": [],
       "alert": null,
+      "memoryWarningMb": null,
+      "suggestedWarningMb": null,
       "history": null,
       "notes": [],
       "id": "n8commentary",
