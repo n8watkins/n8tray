@@ -1,9 +1,10 @@
 //! The window, in lane N0 a placeholder: created on demand off screen and
 //! without activation, placed 2 px from the tray icon by
 //! `n8tray_core::placement` inside the work area of the icon's monitor,
-//! shown with or without activation as today, hidden when it loses focus or
-//! on Escape, and dropped 10 s after it was hidden, then the working set
-//! trimmed (D17). The rules are `crate::life`'s; this carries them out.
+//! shown with or without activation as today, hidden when it loses a focus
+//! it had (D39) or on Escape, and dropped 10 s after it was hidden, then the
+//! working set trimmed (D17). The rules are `crate::life`'s; this carries
+//! them out.
 //!
 //! Slint re-activates a window every time it shows it, so after the first
 //! show (off screen, never activated) the window is shown and hidden only
@@ -60,6 +61,9 @@ pub struct Hub {
     /// Where the window was last put (`set_rect`'s arguments), so a refresh
     /// that changes nothing moves nothing.
     placed: Option<(i32, i32, i32, i32)>,
+    /// When the view last changed, for the log of a foreground nobody asked
+    /// for (D39).
+    view_changed: Option<Instant>,
 }
 
 impl Hub {
@@ -78,6 +82,7 @@ impl Hub {
             latest: None,
             pending_focus: false,
             placed: None,
+            view_changed: None,
         }
     }
 
@@ -112,15 +117,19 @@ impl Hub {
         }
     }
 
-    /// After the router changed the view: fill it, put the focus at its top,
-    /// stop waiting for a second click, and fit the window to it.
+    /// After the router changed the view: fill it, put the focus at its top
+    /// (inside the window: Slint's focus, never the OS's), stop waiting for a
+    /// second click, and fit the window to it. Nothing here activates the
+    /// window (D39).
     fn navigated(&mut self) {
         self.disarm.stop();
+        self.view_changed = Some(Instant::now());
         self.fill();
         if let Some(ui) = &self.ui {
             arrived(ui);
         }
-        self.place(Place::Fit);
+        let steps = self.life.navigated();
+        self.run(steps, None);
     }
 
     /// A view asked for another (`Nav.go`).
@@ -275,7 +284,25 @@ impl Hub {
         }
     }
 
-    /// The window lost the focus: a shown window hides (D25).
+    /// The window got the focus; `foreground` says whether it was then the
+    /// foreground window (`None` where the OS cannot say).
+    pub fn focused(&mut self, foreground: Option<bool>) {
+        let front = foreground.unwrap_or(true);
+        if front && self.life.visible() && !self.life.had_focus() {
+            // A click into a window shown without the focus, or something
+            // that activated it unasked (D39): say which view change it
+            // followed, so a desktop test can tell.
+            let since = self
+                .view_changed
+                .map(|t| format!("{} ms after the last view change", t.elapsed().as_millis()))
+                .unwrap_or_else(|| "with no view change since it opened".into());
+            info!("The window came to the front after it was shown, {since}");
+        }
+        self.life.focused(front);
+    }
+
+    /// The window lost the focus: a shown window that had it hides (D25,
+    /// D39).
     pub fn blurred(&mut self) {
         let steps = self.life.blurred(Instant::now());
         self.run(steps, None);
@@ -348,6 +375,7 @@ impl Hub {
                         n8tray_platform::window::hide(hwnd);
                     }
                 }
+                Step::Fit => self.place(Place::Fit),
                 Step::Open(open) => {
                     if let Some(host) = &self.host {
                         let _ = host.send(Command::WindowOpen(open));
@@ -399,7 +427,10 @@ impl Hub {
         }
         self.place(Place::Reveal);
         if activate {
-            n8tray_platform::window::show_active(hwnd);
+            // In front, it has the focus a click elsewhere takes away; when
+            // Windows refused the foreground it has not (D39).
+            let front = n8tray_platform::window::show_active(hwnd);
+            self.life.focused(front);
         } else {
             n8tray_platform::window::show_inactive(hwnd);
         }
@@ -555,43 +586,79 @@ fn create() -> Result<FlyoutWindow, slint::PlatformError> {
     Ok(ui)
 }
 
-/// Focus loss, Escape, a close request and a scale change. Each is handled
-/// on a later turn of the event loop: Win32 sends some of them while the
-/// shell is busy showing or hiding the window.
+/// Whether the window is the foreground window now (`None` where the OS
+/// cannot say).
+fn in_front(window: &slint::Window) -> Option<bool> {
+    window_handle(window).and_then(n8tray_platform::window::is_foreground)
+}
+
+/// Focus, focus loss, Escape, a close request and a scale change. Each is
+/// handled on a later turn of the event loop: Win32 sends some of them while
+/// the shell is busy showing or hiding the window.
 fn listen(ui: &FlyoutWindow) {
-    use slint::winit_030::winit::event::{ElementState, WindowEvent};
+    use slint::winit_030::winit::event::{ElementState, TouchPhase, WindowEvent};
     use slint::winit_030::winit::keyboard::{Key, NamedKey};
     use slint::winit_030::{EventResult, WinitWindowAccessor};
-    ui.window().on_winit_window_event(|_, event| match event {
-        WindowEvent::Focused(false) => {
-            crate::shell::defer(|s| s.hub.blurred());
-            EventResult::Propagate
-        }
-        WindowEvent::KeyboardInput { event, .. }
-            if event.state == ElementState::Pressed
-                && event.logical_key == Key::Named(NamedKey::Escape) =>
-        {
-            // Back, or in the hub hide the window (today's Escape).
-            crate::shell::defer(|s| s.hub.escape());
-            EventResult::PreventDefault
-        }
-        WindowEvent::CloseRequested => {
-            crate::shell::defer(|s| s.hub.hide(false));
-            EventResult::PreventDefault
-        }
-        WindowEvent::ScaleFactorChanged { .. } => {
-            crate::shell::defer(|s| s.hub.rescaled());
-            EventResult::Propagate
-        }
-        _ => EventResult::Propagate,
-    });
+    ui.window()
+        .on_winit_window_event(|window, event| match event {
+            // Whether it is in front is asked now, not on the later turn: the
+            // foreground may have moved on by then (D39).
+            WindowEvent::Focused(true) => {
+                let front = in_front(window);
+                crate::shell::defer(move |s| s.hub.focused(front));
+                EventResult::Propagate
+            }
+            // A press inside the window while it is in front: the user is in
+            // it, even when the toolkit saw no new focus (it may have had one
+            // inside N8 Tray only since the window opened).
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                ..
+            } => {
+                if in_front(window) == Some(true) {
+                    crate::shell::defer(|s| s.hub.focused(Some(true)));
+                }
+                EventResult::Propagate
+            }
+            WindowEvent::Touch(touch) if touch.phase == TouchPhase::Started => {
+                if in_front(window) == Some(true) {
+                    crate::shell::defer(|s| s.hub.focused(Some(true)));
+                }
+                EventResult::Propagate
+            }
+            WindowEvent::Focused(false) => {
+                crate::shell::defer(|s| s.hub.blurred());
+                EventResult::Propagate
+            }
+            WindowEvent::KeyboardInput { event, .. }
+                if event.state == ElementState::Pressed
+                    && event.logical_key == Key::Named(NamedKey::Escape) =>
+            {
+                // Back, or in the hub hide the window (today's Escape).
+                crate::shell::defer(|s| s.hub.escape());
+                EventResult::PreventDefault
+            }
+            WindowEvent::CloseRequested => {
+                crate::shell::defer(|s| s.hub.hide(false));
+                EventResult::PreventDefault
+            }
+            WindowEvent::ScaleFactorChanged { .. } => {
+                crate::shell::defer(|s| s.hub.rescaled());
+                EventResult::Propagate
+            }
+            _ => EventResult::Propagate,
+        });
 }
 
 /// The native window's handle (an `HWND` on Windows).
 fn native_handle(ui: &FlyoutWindow) -> Option<isize> {
+    window_handle(ui.window())
+}
+
+fn window_handle(window: &slint::Window) -> Option<isize> {
     use slint::winit_030::WinitWindowAccessor;
     use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    ui.window()
+    window
         .with_winit_window(|w| match w.window_handle().ok()?.as_raw() {
             RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
             _ => None,
@@ -665,6 +732,30 @@ mod tests {
         hub.set_host(tx);
         hub.latest = Some(snapshot.clone());
         (hub, rx)
+    }
+
+    /// The owner's PC, 2026-11-29: a window shown without the focus (as a
+    /// screen reader meets it) moves to Settings and back; the toolkit then
+    /// reports a focus that never reached the front, and a blur. The window
+    /// stays shown, and the next blur after the user clicked into it hides
+    /// it, as today's flyout does.
+    #[test]
+    fn a_view_change_in_a_window_without_the_focus_does_not_hide_it() {
+        let (mut hub, _rx) = hub_with(&fixture("busy"));
+        hub.life.show(false);
+        hub.life.native_found();
+        hub.life.reveal();
+        for view in [View::Settings, View::Hub, View::Details] {
+            hub.go(view, "");
+            hub.focused(Some(false));
+            hub.blurred();
+            assert!(hub.life.visible(), "{view:?}");
+        }
+        hub.back();
+        assert!(hub.life.visible());
+        hub.focused(Some(true));
+        hub.blurred();
+        assert!(!hub.life.visible());
     }
 
     /// An app with Stop, which asks to confirm.

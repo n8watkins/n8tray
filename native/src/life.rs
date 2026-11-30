@@ -1,9 +1,11 @@
 //! The window's life as plain state, with no toolkit and no clock of its own,
 //! so every rule is tested: show and hide, the 400 ms guard after a blur,
 //! generations (a timer set for one hide does nothing after a later show),
-//! waiting for the native window, and what happens 10 s after hiding (drop
-//! then trim, or keep and trim). `window::Hub` carries out the steps with
-//! real timers and the real window (D17, D25).
+//! waiting for the native window, what happens 10 s after hiding (drop
+//! then trim, or keep and trim), and the focus: a blur hides the window only
+//! once it has had the focus since it was shown, and moving between views
+//! never activates it (D39). `window::Hub` carries out the steps with real
+//! timers and the real window (D17, D25).
 #![forbid(unsafe_code)]
 
 use std::time::{Duration, Instant};
@@ -49,6 +51,9 @@ pub enum Step {
     Reveal { activate: bool },
     /// Hide it.
     Hide,
+    /// Fit it to the view that now shows and place it again, without
+    /// activating it.
+    Fit,
     /// Tell the host the window opened or closed (it samples faster while open).
     Open(bool),
     /// In `KEEP_HIDDEN`, call [`Life::retire`] with this generation.
@@ -67,6 +72,9 @@ pub struct Life {
     created: bool,
     native: bool,
     visible: bool,
+    /// The window has been the foreground window since it was last shown:
+    /// only then does losing the focus hide it (D39).
+    had_focus: bool,
     /// Counts shows and hides.
     generation: u64,
     hidden_by_blur: Option<Instant>,
@@ -82,6 +90,7 @@ impl Life {
             created: false,
             native: false,
             visible: false,
+            had_focus: false,
             generation: 0,
             hidden_by_blur: None,
             pending: None,
@@ -91,6 +100,12 @@ impl Life {
 
     pub fn visible(&self) -> bool {
         self.visible
+    }
+
+    /// Whether the shown window has been the foreground window since it was
+    /// shown.
+    pub fn had_focus(&self) -> bool {
+        self.visible && self.had_focus
     }
 
     #[cfg(test)]
@@ -160,9 +175,31 @@ impl Life {
         let mut steps = vec![Step::Reveal { activate }];
         if !self.visible {
             self.visible = true;
+            self.had_focus = false;
             steps.push(Step::Open(true));
         }
         steps
+    }
+
+    /// The window got the focus (`foreground`: it is the foreground window
+    /// now), or an activating reveal reports whether it got the foreground.
+    /// A shown window that is not in front has not had the focus, whatever
+    /// the toolkit says: Windows can activate a window of a process in the
+    /// background inside that process only, and take it back at once.
+    pub fn focused(&mut self, foreground: bool) {
+        if self.visible && foreground {
+            self.had_focus = true;
+        }
+    }
+
+    /// The window moved to another view: it is fitted to it, never
+    /// activated, and a hidden window is left alone (D39).
+    pub fn navigated(&self) -> Vec<Step> {
+        if self.visible {
+            vec![Step::Fit]
+        } else {
+            Vec::new()
+        }
     }
 
     /// Hide the window; `from_blur` when focus loss hid it.
@@ -176,6 +213,7 @@ impl Life {
             self.hidden_by_blur = Some(now);
         }
         self.visible = false;
+        self.had_focus = false;
         self.generation += 1;
         vec![
             Step::Hide,
@@ -186,9 +224,11 @@ impl Life {
         ]
     }
 
-    /// The window lost the focus: a shown window hides (D25).
+    /// The window lost the focus: a shown window that had it since it was
+    /// shown hides, as today's flyout does when the user clicks elsewhere
+    /// (D25). A lost focus it never had hides nothing (D39).
     pub fn blurred(&mut self, now: Instant) -> Vec<Step> {
-        if self.visible {
+        if self.had_focus() {
             self.hide(now, true)
         } else {
             Vec::new()
@@ -215,6 +255,7 @@ impl Life {
         self.created = false;
         self.native = false;
         self.visible = false;
+        self.had_focus = false;
         self.pending = None;
         vec![Step::StopTimers, Step::Drop]
     }
@@ -267,7 +308,9 @@ mod tests {
             life.reveal(),
             [Step::Reveal { activate: false }, Step::Open(true)]
         );
-        // Clicking the icon blurs the window first, then the click arrives.
+        // The user works in it, then clicks the icon: that blurs the window
+        // first, then the click arrives.
+        life.focused(true);
         let hidden = life.blurred(t0);
         assert_eq!(hidden[..2], [Step::Hide, Step::Open(false)]);
         assert!(
@@ -294,6 +337,86 @@ mod tests {
         assert!(life.blurred(Instant::now()).is_empty());
         life.native_found();
         assert!(!life.reveal().is_empty());
+    }
+
+    /// The owner's PC, 2026-11-29: shown without the focus, the window hid
+    /// itself when a screen reader's Invoke opened Settings, because the
+    /// toolkit reported a lost focus the window never had.
+    #[test]
+    fn a_window_shown_without_the_focus_stays_on_a_blur() {
+        let t0 = Instant::now();
+        let mut life = Life::new(WhenHidden::Drop);
+        life.show(false);
+        life.native_found();
+        life.reveal();
+        // Activated inside N8 Tray only, never in front: not the focus.
+        life.focused(false);
+        assert!(life.blurred(t0).is_empty());
+        assert!(life.visible());
+        // Nor does the next one hide it, nor start a retire.
+        assert!(life.blurred(t0 + Duration::from_secs(1)).is_empty());
+        // The user clicks into it: it is in front. Clicking elsewhere then
+        // hides it, as today.
+        life.focused(true);
+        let steps = life.blurred(t0 + Duration::from_secs(2));
+        assert_eq!(steps[..2], [Step::Hide, Step::Open(false)]);
+    }
+
+    /// Opened from the tray icon: the activating reveal put the window in
+    /// front, so a click elsewhere hides it, exactly as before.
+    #[test]
+    fn a_window_shown_in_front_hides_on_a_blur() {
+        let t0 = Instant::now();
+        let mut life = Life::new(WhenHidden::Drop);
+        assert!(opened(&mut life).contains(&Step::Reveal { activate: true }));
+        life.focused(true);
+        assert_eq!(life.blurred(t0)[..2], [Step::Hide, Step::Open(false)]);
+        // The click that blurred it does not reopen it.
+        assert!(
+            life.toggle(t0 + Duration::from_millis(100), true)
+                .is_empty()
+        );
+    }
+
+    /// The focus is the shown window's: a focus from before a hide, or a
+    /// focus reported while hidden, does not carry over to the next show.
+    #[test]
+    fn the_focus_starts_over_with_every_show() {
+        let t0 = Instant::now();
+        let mut life = Life::new(WhenHidden::Keep);
+        opened(&mut life);
+        life.focused(true);
+        assert!(life.had_focus());
+        life.hide(t0, false);
+        assert!(!life.had_focus());
+        life.focused(true);
+        assert!(!life.had_focus(), "a hidden window has no focus to keep");
+        life.show(false);
+        life.reveal();
+        assert!(!life.had_focus());
+        assert!(life.blurred(t0 + Duration::from_secs(1)).is_empty());
+        // Shown again while shown: the focus it had is kept.
+        life.focused(true);
+        life.show(true);
+        life.reveal();
+        assert!(life.had_focus());
+    }
+
+    /// Moving to another view fits the window and never activates it, shown
+    /// with the focus or without; a hidden window is not touched.
+    #[test]
+    fn moving_between_views_never_activates() {
+        let mut life = Life::new(WhenHidden::Drop);
+        assert!(life.navigated().is_empty());
+        life.show(false);
+        assert!(life.navigated().is_empty(), "not shown yet");
+        life.native_found();
+        life.reveal();
+        assert_eq!(life.navigated(), [Step::Fit]);
+        life.focused(true);
+        assert_eq!(life.navigated(), [Step::Fit]);
+        life.hide(Instant::now(), false);
+        assert!(life.navigated().is_empty());
     }
 
     #[test]

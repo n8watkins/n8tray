@@ -153,6 +153,11 @@ pub fn show_active(handle: isize) -> bool {
     }
 }
 
+pub fn is_foreground(handle: isize) -> bool {
+    let hwnd = handle as HWND;
+    !hwnd.is_null() && unsafe { GetForegroundWindow() } == hwnd
+}
+
 pub fn is_visible(handle: isize) -> bool {
     let hwnd = handle as HWND;
     !hwnd.is_null() && unsafe { IsWindowVisible(hwnd) } != 0

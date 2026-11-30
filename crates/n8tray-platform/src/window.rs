@@ -84,6 +84,21 @@ pub fn show_active(handle: isize) -> bool {
     }
 }
 
+/// Whether the window is the foreground window, the one that gets the
+/// user's keys (Windows: `GetForegroundWindow`). `None` where the OS cannot
+/// say; the window toolkit's word is all there is then.
+pub fn is_foreground(handle: isize) -> Option<bool> {
+    #[cfg(windows)]
+    {
+        Some(crate::win::window::is_foreground(handle))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = handle;
+        None
+    }
+}
+
 /// Whether the window is shown.
 pub fn is_visible(handle: isize) -> bool {
     #[cfg(windows)]
@@ -200,11 +215,13 @@ mod tests {
         assert_eq!(monitor_at(0, 0), None);
         assert_eq!(create_owner(), None);
         assert!(!show_active(0) && !is_visible(0) && !set_rect(0, 0, 0, 1, 1));
+        assert_eq!(is_foreground(1), None);
     }
 
     #[cfg(windows)]
     #[test]
     fn a_null_window_is_refused() {
         assert!(!show_active(0) && !is_visible(0) && !set_rect(0, 0, 0, 1, 1));
+        assert_eq!(is_foreground(0), Some(false));
     }
 }
