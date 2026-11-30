@@ -289,7 +289,17 @@ try {
     @{ tag = "keep-skia"; env = @{ N8TRAY_RENDERER = "skia-software"; N8TRAY_WINDOW = "keep" } }
   )
   foreach ($r in $runs) {
-    try { $report.runs += Measure-Run $native $r.tag $r.env } catch { $report.errors += "$($r.tag): $($_.Exception.Message)"; Log "  FAILED: $($_.Exception.Message)" }
+    try {
+      $run = Measure-Run $native $r.tag $r.env
+      # A build without the skia-software feature falls back to software, so
+      # a "skia" run would re-measure software under the wrong label (D41).
+      if ($r.env.N8TRAY_RENDERER -eq "skia-software" -and -not (@($run.logLines) -match "skia-software renderer")) {
+        $run.invalid = "this build lacks the skia-software feature (build with --features skia-software); the figures are software's"
+        $report.errors += "$($r.tag): $($run.invalid)"
+        Log "  WARNING: $($r.tag) is not a Skia run: $($run.invalid)"
+      }
+      $report.runs += $run
+    } catch { $report.errors += "$($r.tag): $($_.Exception.Message)"; Log "  FAILED: $($_.Exception.Message)" }
   }
   if ($Extra) {
     $extraExe = (Resolve-Path $Extra).Path
