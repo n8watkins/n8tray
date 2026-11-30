@@ -62,8 +62,11 @@
 !define MANUKEY "Software\${MANUFACTURER}"
 !define MANUPRODUCTKEY "${MANUKEY}\${PRODUCT_NAME}"
 !define RUNKEY "Software\Microsoft\Windows\CurrentVersion\Run"
-; What Tauri's template adds to the installed size on top of the files (kB).
-!define ESTIMATEDSIZE "0"
+; The installed size in kB. As in Tauri's template, the sum written is the uninstaller's size plus
+; this, the exe's size (build-installer.ps1 passes /DESTIMATEDSIZE).
+!ifndef ESTIMATEDSIZE
+  !define ESTIMATEDSIZE "0"
+!endif
 
 Unicode true
 ManifestDPIAware true
@@ -144,6 +147,36 @@ Var NoShortcutMode
         ${IUnknown::Release} $2 ""
         ${IPersistFile::Save} $1 '("${shortcut}",1)'
       ${EndIf}
+      ${IUnknown::Release} $1 ""
+    ${EndIf}
+    ${IUnknown::Release} $0 ""
+  ${EndIf}
+!macroend
+
+; Deletes jump list entries and recent destinations of the AppUserModelID (from Tauri's template).
+!macro DeleteAppUserModelId
+  !insertmacro ComHlpr_CreateInProcInstance ${CLSID_DestinationList} ${IID_ICustomDestinationList} r1 ""
+  ${If} $1 P<> 0
+    ${ICustomDestinationList::DeleteList} $1 '("${BUNDLE_ID}")'
+    ${IUnknown::Release} $1 ""
+  ${EndIf}
+  !insertmacro ComHlpr_CreateInProcInstance ${CLSID_ApplicationDestinations} ${IID_IApplicationDestinations} r1 ""
+  ${If} $1 P<> 0
+    ${IApplicationDestinations::SetAppID} $1 '("${BUNDLE_ID}")i.r0'
+    ${If} $0 >= 0
+      ${IApplicationDestinations::RemoveAllDestinations} $1 ''
+    ${EndIf}
+    ${IUnknown::Release} $1 ""
+  ${EndIf}
+!macroend
+
+; Unpins a shortcut from the Start menu and the taskbar (from Tauri's template).
+!macro UnpinShortcut shortcut
+  !insertmacro ComHlpr_CreateInProcInstance ${CLSID_StartMenuPin} ${IID_IStartMenuPinnedList} r0 ""
+  ${If} $0 P<> 0
+    System::Call 'SHELL32::SHCreateItemFromParsingName(ws, p0, g "${IID_IShellItem}", *p0r1)' "${shortcut}"
+    ${If} $1 P<> 0
+      ${IStartMenuPinnedList::RemoveFromList} $0 '(r1)'
       ${IUnknown::Release} $1 ""
     ${EndIf}
     ${IUnknown::Release} $0 ""
@@ -263,7 +296,13 @@ Section Install
   SetOutPath $INSTDIR
   Call CloseApp
 
+  ; A file that stays locked (the app could not be closed in time) must fail the install, also in
+  ; silent mode, instead of leaving the old exe next to a new version number.
+  ClearErrors
   File "/oname=${MAIN_BINARY}.exe" "${EXE_SRC}"
+  ${If} ${Errors}
+    Abort "${PRODUCT_NAME}: could not write ${MAIN_BINARY}.exe (is it still running?)."
+  ${EndIf}
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
   ; The install folder, for the next install and for the uninstaller (as Tauri's template does).
@@ -313,16 +352,35 @@ Function GetArgsTail
   ${EndWhile}
 FunctionEnd
 
-Function .onInstSuccess
-  ; /R starts the app again, only in passive and silent installs (the others have a finish page).
+; Starts the installed app with the /ARGS arguments, when /R was given in a passive or silent
+; install (the others have a finish page).
+;
+; The app is started with Exec, so it runs with the installer's rights. The installer asks for no
+; elevation (RequestExecutionLevel user) and Tauri's updater runs it as the user, so that is a
+; normal, un-elevated start. Only a user who chose "Run as administrator" gets an elevated app;
+; starting it un-elevated from there needs a shell trick (Tauri's RunAsUser plugin) that is not
+; worth a plugin for a case the update path never takes.
+Function RestartApp
   ${If} $PassiveMode = 1
   ${OrIf} ${Silent}
     ${GetOptions} $CMDLINE "/R" $R0
     ${IfNot} ${Errors}
-      Call GetArgsTail
-      Exec '"$INSTDIR\${MAIN_BINARY}.exe" $R0'
+      ${If} ${FileExists} "$INSTDIR\${MAIN_BINARY}.exe"
+        Call GetArgsTail
+        Exec '"$INSTDIR\${MAIN_BINARY}.exe" $R0'
+      ${EndIf}
     ${EndIf}
   ${EndIf}
+FunctionEnd
+
+Function .onInstSuccess
+  Call RestartApp
+FunctionEnd
+
+; An install that fails (the app could not be closed, a file stayed locked) must not leave an
+; update without its tray: the app that was there is started again, as /R asked.
+Function .onInstFailed
+  Call RestartApp
 FunctionEnd
 
 ; ---- uninstall ------------------------------------------------------------------------------
@@ -354,22 +412,30 @@ Section Uninstall
     !insertmacro IsShortcutTarget "$SMPROGRAMS\${PRODUCT_NAME}.lnk" "$INSTDIR\${MAIN_BINARY}.exe"
     Pop $0
     ${If} $0 = 1
+      !insertmacro UnpinShortcut "$SMPROGRAMS\${PRODUCT_NAME}.lnk"
       Delete "$SMPROGRAMS\${PRODUCT_NAME}.lnk"
     ${EndIf}
     !insertmacro IsShortcutTarget "$DESKTOP\${PRODUCT_NAME}.lnk" "$INSTDIR\${MAIN_BINARY}.exe"
     Pop $0
     ${If} $0 = 1
+      !insertmacro UnpinShortcut "$DESKTOP\${PRODUCT_NAME}.lnk"
       Delete "$DESKTOP\${PRODUCT_NAME}.lnk"
     ${EndIf}
-    ; "Start with Windows" belongs to the app; the entry goes with the install, as with Tauri's.
-    DeleteRegValue HKCU "${RUNKEY}" "${PRODUCT_NAME}"
+    !insertmacro DeleteAppUserModelId
+    ; "Start with Windows" belongs to the app. Tauri's uninstaller deletes the value outright; here
+    ; it goes only when it starts this folder's exe (a value another program wrote is left).
+    ReadRegStr $0 HKCU "${RUNKEY}" "${PRODUCT_NAME}"
+    ${If} $0 != ""
+      System::Call 'shlwapi::StrStrIW(w r0, w "$INSTDIR\${MAIN_BINARY}.exe") p .r1'
+      ${If} $1 P<> 0
+        DeleteRegValue HKCU "${RUNKEY}" "${PRODUCT_NAME}"
+      ${EndIf}
+    ${EndIf}
   ${EndIf}
 
+  ; The Installed-apps entry goes. The publisher key (the install folder, for the next install) stays
+  ; on an ordinary uninstall, as with Tauri's: it only goes with its "delete app data" box.
   DeleteRegKey HKCU "${UNINSTKEY}"
-  ${If} $UpdateMode <> 1
-    DeleteRegKey HKCU "${MANUPRODUCTKEY}"
-    DeleteRegKey /ifempty HKCU "${MANUKEY}"
-  ${EndIf}
 
   ; %LOCALAPPDATA%\N8Tray (settings, history, hosted apps) is deliberately left alone.
 

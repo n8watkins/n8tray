@@ -116,6 +116,7 @@ function Read-Key([string]$path, [string]$instDir) {
         $kind = $k.GetValueKind($n)
         $v = $k.GetValue($n)
         $label = if ($n -eq "") { "(default)" } else { $n }
+        # The version and the size differ between two builds by nature; the size is checked on its own.
         if ($n -in @("DisplayVersion", "EstimatedSize")) { $v = "<varies>" }
         elseif ($v -is [string]) { $v = $v.Replace($instDir, "<INSTDIR>") }
         $out["$label [$kind]"] = $v
@@ -195,12 +196,17 @@ Set-Content -LiteralPath (Join-Path $Work "install-0.6.0.json") -Value $baseJson
 Set-Content -LiteralPath (Join-Path $Work "install-native.json") -Value $mineJson
 Write-Host "---- 0.6.0 install ----"; Write-Host $baseJson
 Write-Host "---- native install ----"; Write-Host $mineJson
-$diff = Compare-Object ($baseJson -split "`r?`n") ($mineJson -split "`r?`n")
-if ($diff) {
-    $diff | ForEach-Object { Write-Host ("{0} {1}" -f $_.SideIndicator, $_.InputObject) }
-    throw "FAILED: the native installer's install differs from 0.6.0's (<= only in 0.6.0, => only in ours)"
+function Assert-Same([string]$expected, [string]$actual, [string]$what) {
+    # Text equality decides (order matters); Compare-Object only helps to print what differs.
+    if ($expected -ceq $actual) { Write-Host "ok: $what"; return }
+    Compare-Object ($expected -split "`r?`n") ($actual -split "`r?`n") |
+        ForEach-Object { Write-Host ("{0} {1}" -f $_.SideIndicator, $_.InputObject) }
+    throw "FAILED: $what (<= only in the first, => only in the second; an empty list means the order differs)"
 }
-Write-Host "ok: the native install equals the 0.6.0 install"
+Assert-Same $baseJson $mineJson "a fresh native install equals a fresh 0.6.0 install"
+$exeKb = [math]::Floor((Get-Item -LiteralPath $Exe).Length / 1024)
+$size = (Get-ItemProperty -LiteralPath "$uninstRoot\N8 Tray").EstimatedSize
+Assert ($size -ge $exeKb) "EstimatedSize ($size kB) covers the exe ($exeKb kB)"
 
 # An update of that install by 0.6.0 itself must see ours as an install of the same app: its
 # uninstall string and install folder are the ones it would read (checked by equality above), and
@@ -208,6 +214,17 @@ Write-Host "ok: the native install equals the 0.6.0 install"
 Uninstall "N8 Tray"
 Assert (-not (Test-Path -LiteralPath "$uninstRoot\N8 Tray")) "our uninstaller removed the Installed-apps entry"
 Assert (-not (Test-Path -LiteralPath (Join-Path ([Environment]::GetFolderPath("Programs")) "N8 Tray.lnk"))) "our uninstaller removed the Start menu shortcut"
+
+# The bridge itself: what the 0.6.x updater does, our installer run over a 0.6.0 install with
+# /P /UPDATE. The result must be that same install again (only version and size may differ).
+Run $Baseline "/S"
+$before = To-Json (Get-Snapshot "N8 Tray" "n8builds.dev")
+Run $oursPath "/P /UPDATE"
+$after = To-Json (Get-Snapshot "N8 Tray" "n8builds.dev")
+Assert-Same $before $after "our /P /UPDATE over a 0.6.0 install leaves the same install"
+Assert ((Get-ItemProperty -LiteralPath "$uninstRoot\N8 Tray").DisplayVersion -eq (Get-Item -LiteralPath $oursPath).VersionInfo.ProductVersion) "the update wrote our version under 0.6.0's key"
+Uninstall "N8 Tray"
+Assert (-not (Test-Path -LiteralPath "$uninstRoot\N8 Tray")) "the uninstaller of the updated install removed the entry"
 
 }
 if ($SkipFlags) { Write-Host "part 2 skipped"; exit 0 }
@@ -226,6 +243,8 @@ function Build-Test([string]$version) {
 }
 $v1 = Build-Test "9.0.0"
 $v2 = Build-Test "9.1.0"
+# A prerelease version (the rc channel's): it must build, and DisplayVersion carries it whole.
+$v3 = Build-Test "9.2.0-rc.1"
 
 # The host's own folder is only touched on a runner; on a PC the check is left out.
 $checkHost = [bool]$env:GITHUB_ACTIONS
@@ -279,6 +298,13 @@ try {
     Assert ((Get-ItemProperty -LiteralPath $runKey).$testName -like "*--hidden") "/UPDATE kept the sign-in entry"
     Assert ((Get-ChildItem -LiteralPath $uninstRoot | Where-Object { $_.PSChildName -like "$testName*" }).Count -eq 1) "exactly one Installed-apps entry"
 
+    # /ARGS with quoting and an argument that has spaces, and a prerelease version.
+    Remove-Item -LiteralPath $marker -ErrorAction SilentlyContinue
+    Run $v3 "/P /UPDATE /R /ARGS /c echo `"two words`" and more> `"$marker`""
+    Assert (Wait-Until { Test-Path -LiteralPath $marker }) "/R started the app again after a prerelease update"
+    Assert ((Get-Content -LiteralPath $marker -Raw).Trim() -eq '"two words" and more') "quoted arguments with spaces arrived whole"
+    Assert ((Get-ItemProperty -LiteralPath "$uninstRoot\$testName").DisplayVersion -eq "9.2.0-rc.1") "DisplayVersion carries the prerelease whole"
+
     # Close what the update started, then uninstall: the host's folder must survive.
     Get-Process | Where-Object { $_.Path -eq (Join-Path $testRoot "n8tray.exe") } | Stop-Process -Force
     Uninstall $testName
@@ -290,10 +316,12 @@ try {
     Assert (-not $decoy.HasExited) "the uninstaller left the other folder's n8tray.exe running"
 }
 finally {
-    foreach ($p in @($decoy, $other)) { if ($p -and -not $p.HasExited) { $p.Kill() } }
+    foreach ($p in @($mine, $decoy, $other)) { if ($p -and -not $p.HasExited) { $p.Kill() } }
     if ($checkHost) { Remove-Item -LiteralPath (Join-Path $hostData "keep.txt") -Force -ErrorAction SilentlyContinue }
     if ($createdHostData) { Remove-Item -LiteralPath $hostData -Force -ErrorAction SilentlyContinue }
     Remove-Item -LiteralPath $desk -Force -ErrorAction SilentlyContinue
+    # The publisher key stays after an ordinary uninstall (as Tauri's does); the test's own goes here.
+    Remove-Item -LiteralPath "HKCU:\Software\n8builds.dev\$testName" -Force -ErrorAction SilentlyContinue
     if (Test-Path -LiteralPath "$uninstRoot\$testName") { try { Uninstall $testName } catch { Write-Warning $_ } }
 }
 Write-Host "all installer checks passed"

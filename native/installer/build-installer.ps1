@@ -12,7 +12,7 @@
   ... -TestName "N8 Tray CI" -Version 9.9.9 -Exe <any exe>
 
   -Makensis  path to makensis.exe (default: one on PATH, NSIS's own folder, or the one Tauri downloaded)
-  -Version   x.y.z (default: the root workspace version in Cargo.toml)
+  -Version   semver x.y.z, with a prerelease or build part such as 0.7.0-rc.1 (default: the root workspace version in Cargo.toml)
   -Icon      the icon file (default: the Tauri app's, which the installed N8 Tray 0.6.0 uses)
 #>
 param(
@@ -47,10 +47,14 @@ if (-not $Makensis -or -not (Test-Path -LiteralPath $Makensis)) { throw "makensi
 
 if (-not $Version) {
     $toml = Get-Content -LiteralPath (Join-Path $repo "Cargo.toml") -Raw
-    if ($toml -notmatch '(?ms)\[workspace\.package\].*?^version\s*=\s*"(\d+\.\d+\.\d+)"') { throw "workspace version not found in Cargo.toml" }
+    if ($toml -notmatch '(?ms)\[workspace\.package\].*?^version\s*=\s*"(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)"') { throw "workspace version not found in Cargo.toml" }
     $Version = $Matches[1]
 }
-if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "version must be x.y.z, got '$Version'" }
+if ($Version -notmatch '^(\d+\.\d+\.\d+)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$') { throw "version must be semver (x.y.z, optionally -prerelease and +build), got '$Version'" }
+# The installer's own file version has four numbers: the numeric core and 0 (as native/build.rs).
+$version4 = "$($Matches[1]).0"
+# What Tauri's template adds to the installed size: the exe's size in kB.
+$sizeKb = [int][math]::Floor((Get-Item -LiteralPath $Exe).Length / 1024)
 if (-not $Icon) { $Icon = Join-Path $repo "app\src-tauri\icons\icon.ico" }
 if (-not (Test-Path -LiteralPath $Icon)) { throw "icon not found: $Icon" }
 
@@ -70,7 +74,8 @@ $nsisArgs = @(
     "/DPRODUCT_NAME=$name",
     "/DBUNDLE_ID=$bundleId",
     "/DVERSION=$Version",
-    "/DVERSION_4=$Version.0",
+    "/DVERSION_4=$version4",
+    "/DESTIMATEDSIZE=$sizeKb",
     "/DEXE_SRC=$Exe",
     "/DICON_FILE=$Icon",
     "/DOUT_FILE=$outFile",
