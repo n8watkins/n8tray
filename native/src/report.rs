@@ -101,7 +101,9 @@ mod tests {
         )
         .unwrap();
         for name in ["mb", "status_text"] {
-            assert_eq!(function(ours, name), function(&todays, name), "fn {name}");
+            // The Tauri app writes the name out; here it is the constant's value.
+            let ours = function(ours, name).replace("{PRODUCT_NAME}", "N8 Tray");
+            assert_eq!(ours, function(&todays, name), "fn {name}");
         }
     }
 
