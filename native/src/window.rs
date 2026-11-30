@@ -64,6 +64,8 @@ pub struct Hub {
     /// When the view last changed, for the log of a foreground nobody asked
     /// for (D39).
     view_changed: Option<Instant>,
+    /// Hears which window comes to the front while the window shows (D39).
+    foreground: Option<n8tray_platform::window::Watch>,
 }
 
 impl Hub {
@@ -83,6 +85,7 @@ impl Hub {
             pending_focus: false,
             placed: None,
             view_changed: None,
+            foreground: None,
         }
     }
 
@@ -301,6 +304,20 @@ impl Hub {
         self.life.focused(front);
     }
 
+    /// `window` came to the front at `at` (D39): this window has the focus
+    /// then, and another one hides a window Windows refused the foreground.
+    pub fn foreground_moved(&mut self, window: isize, at: Instant) {
+        if self.hwnd == Some(window) {
+            self.focused(Some(true));
+            return;
+        }
+        let steps = self.life.foreground_moved(false, at, Instant::now());
+        if !steps.is_empty() {
+            info!("Another window came to the front of a window that never had the focus: hidden");
+        }
+        self.run(steps, None);
+    }
+
     /// The window lost the focus: a shown window that had it hides (D25,
     /// D39).
     pub fn blurred(&mut self) {
@@ -377,6 +394,14 @@ impl Hub {
                 }
                 Step::Fit => self.place(Place::Fit),
                 Step::Open(open) => {
+                    // Which window is in front matters only while it shows.
+                    self.foreground = if open {
+                        n8tray_platform::window::watch_foreground(|window, at| {
+                            crate::shell::defer(move |s| s.hub.foreground_moved(window, at));
+                        })
+                    } else {
+                        None
+                    };
                     if let Some(host) = &self.host {
                         let _ = host.send(Command::WindowOpen(open));
                     }
@@ -429,8 +454,14 @@ impl Hub {
         if activate {
             // In front, it has the focus a click elsewhere takes away; when
             // Windows refused the foreground it has not (D39).
-            let front = n8tray_platform::window::show_active(hwnd);
-            self.life.focused(front);
+            if n8tray_platform::window::show_active(hwnd) {
+                self.life.focused(true);
+            } else {
+                info!(
+                    "Windows kept the foreground elsewhere: the window hides when another window comes to the front"
+                );
+                self.life.refused(Instant::now());
+            }
         } else {
             n8tray_platform::window::show_inactive(hwnd);
         }
@@ -755,6 +786,36 @@ mod tests {
         assert!(hub.life.visible());
         hub.focused(Some(true));
         hub.blurred();
+        assert!(!hub.life.visible());
+    }
+
+    /// Opened from the tray icon while Windows kept the foreground
+    /// elsewhere: moving between views keeps it, its own window coming to
+    /// the front gives it the focus, and on another open another window
+    /// coming to the front hides it.
+    #[test]
+    fn a_window_refused_the_foreground_hides_when_another_comes_to_the_front() {
+        let (mut hub, _rx) = hub_with(&fixture("busy"));
+        hub.hwnd = Some(7);
+        hub.life.show(true);
+        hub.life.native_found();
+        hub.life.reveal();
+        let refused = Instant::now();
+        hub.life.refused(refused);
+        hub.go(View::Settings, "");
+        hub.blurred();
+        assert!(hub.life.visible());
+        hub.foreground_moved(7, refused + Duration::from_millis(5));
+        assert!(hub.life.had_focus());
+        hub.foreground_moved(8, refused + Duration::from_millis(10));
+        assert!(hub.life.visible(), "it had the focus: its blur hides it");
+        hub.hide(false);
+
+        hub.life.show(true);
+        hub.life.reveal();
+        let refused = Instant::now();
+        hub.life.refused(refused);
+        hub.foreground_moved(8, refused + Duration::from_millis(5));
         assert!(!hub.life.visible());
     }
 

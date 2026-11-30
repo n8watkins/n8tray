@@ -3,8 +3,9 @@
 //! generations (a timer set for one hide does nothing after a later show),
 //! waiting for the native window, what happens 10 s after hiding (drop
 //! then trim, or keep and trim), and the focus: a blur hides the window only
-//! once it has had the focus since it was shown, and moving between views
-//! never activates it (D39). `window::Hub` carries out the steps with real
+//! once it has had the focus since it was shown, one Windows refused the
+//! foreground hides when another window comes to the front, and moving
+//! between views never activates it (D39). `window::Hub` carries out the steps with real
 //! timers and the real window (D17, D25).
 #![forbid(unsafe_code)]
 
@@ -75,6 +76,9 @@ pub struct Life {
     /// The window has been the foreground window since it was last shown:
     /// only then does losing the focus hide it (D39).
     had_focus: bool,
+    /// When Windows refused the foreground to the shown window, which was
+    /// opened to take it: the next window to come to the front hides it.
+    refused: Option<Instant>,
     /// Counts shows and hides.
     generation: u64,
     hidden_by_blur: Option<Instant>,
@@ -91,6 +95,7 @@ impl Life {
             native: false,
             visible: false,
             had_focus: false,
+            refused: None,
             generation: 0,
             hidden_by_blur: None,
             pending: None,
@@ -176,6 +181,7 @@ impl Life {
         if !self.visible {
             self.visible = true;
             self.had_focus = false;
+            self.refused = None;
             steps.push(Step::Open(true));
         }
         steps
@@ -214,6 +220,7 @@ impl Life {
         }
         self.visible = false;
         self.had_focus = false;
+        self.refused = None;
         self.generation += 1;
         vec![
             Step::Hide,
@@ -232,6 +239,33 @@ impl Life {
             self.hide(now, true)
         } else {
             Vec::new()
+        }
+    }
+
+    /// Another window, or this one (`ours`), came to the front at `at`.
+    /// This one in front has the focus, whether or not the toolkit said so.
+    /// Another one in front hides a window Windows refused the foreground to
+    /// when it was opened to take it, if the change came after the refusal
+    /// and the window never had the focus since: the user clicked
+    /// elsewhere, and the blur that would hide it never comes (D39). A
+    /// window shown without the focus on purpose stays.
+    pub fn foreground_moved(&mut self, ours: bool, at: Instant, now: Instant) -> Vec<Step> {
+        if ours {
+            self.focused(true);
+            return Vec::new();
+        }
+        match self.refused {
+            Some(refused) if self.visible && !self.had_focus && at > refused => {
+                self.hide(now, true)
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// An activating reveal at `now` did not get the foreground.
+    pub fn refused(&mut self, now: Instant) {
+        if self.visible && !self.had_focus {
+            self.refused = Some(now);
         }
     }
 
@@ -256,6 +290,7 @@ impl Life {
         self.native = false;
         self.visible = false;
         self.had_focus = false;
+        self.refused = None;
         self.pending = None;
         vec![Step::StopTimers, Step::Drop]
     }
@@ -417,6 +452,93 @@ mod tests {
         assert_eq!(life.navigated(), [Step::Fit]);
         life.hide(Instant::now(), false);
         assert!(life.navigated().is_empty());
+    }
+
+    /// Opened from the tray icon, but Windows kept the foreground elsewhere:
+    /// no blur will come, so the next window the user brings to the front
+    /// hides it, as a click elsewhere hides today's flyout.
+    #[test]
+    fn a_window_refused_the_foreground_hides_when_another_comes_to_the_front() {
+        let t0 = Instant::now();
+        let ms = Duration::from_millis;
+        let mut life = Life::new(WhenHidden::Drop);
+        opened(&mut life);
+        life.refused(t0);
+        assert!(life.blurred(t0 + ms(10)).is_empty(), "a blur it never had");
+        // A change from before the refusal, heard late, hides nothing.
+        assert!(
+            life.foreground_moved(false, t0 - ms(5), t0 + ms(20))
+                .is_empty()
+        );
+        assert!(life.visible());
+        let steps = life.foreground_moved(false, t0 + ms(30), t0 + ms(40));
+        assert_eq!(steps[..2], [Step::Hide, Step::Open(false)]);
+        // Hidden as by a blur: the icon click that moved the foreground to
+        // the taskbar does not open it again.
+        assert!(life.toggle(t0 + ms(100), true).is_empty());
+        // The refusal belongs to that show: the next one starts clean.
+        assert!(!opened(&mut life).is_empty());
+        assert!(
+            life.foreground_moved(false, t0 + ms(900), t0 + ms(900))
+                .is_empty()
+        );
+    }
+
+    /// Refused at first, then the user clicks into it (it comes to the
+    /// front, with or without a new focus from the toolkit): from then on it
+    /// is an ordinary flyout, hidden by its blur and only by its blur.
+    #[test]
+    fn a_window_refused_the_foreground_that_comes_to_the_front_has_the_focus() {
+        let t0 = Instant::now();
+        let ms = Duration::from_millis;
+        let mut life = Life::new(WhenHidden::Drop);
+        opened(&mut life);
+        life.refused(t0);
+        assert!(
+            life.foreground_moved(true, t0 + ms(10), t0 + ms(10))
+                .is_empty()
+        );
+        assert!(life.had_focus());
+        assert!(
+            life.foreground_moved(false, t0 + ms(20), t0 + ms(20))
+                .is_empty()
+        );
+        assert_eq!(
+            life.blurred(t0 + ms(30))[..2],
+            [Step::Hide, Step::Open(false)]
+        );
+    }
+
+    /// Shown without the focus on purpose (`N8TRAY_NO_ACTIVATE`, as a screen
+    /// reader meets it): other windows coming to the front leave it shown,
+    /// and so does a refusal reported for a window that had the focus.
+    #[test]
+    fn a_window_shown_without_the_focus_stays_when_others_come_to_the_front() {
+        let t0 = Instant::now();
+        let ms = Duration::from_millis;
+        let mut life = Life::new(WhenHidden::Drop);
+        life.show(false);
+        life.native_found();
+        life.reveal();
+        assert!(
+            life.foreground_moved(false, t0 + ms(10), t0 + ms(10))
+                .is_empty()
+        );
+        assert!(life.visible());
+        life.focused(true);
+        life.refused(t0 + ms(20));
+        assert!(
+            life.foreground_moved(false, t0 + ms(30), t0 + ms(30))
+                .is_empty()
+        );
+        assert!(life.visible());
+        // Hidden, a change of foreground does nothing.
+        life.hide(t0 + ms(40), false);
+        assert!(
+            life.foreground_moved(true, t0 + ms(50), t0 + ms(50))
+                .is_empty()
+        );
+        assert!(!life.had_focus());
     }
 
     #[test]
