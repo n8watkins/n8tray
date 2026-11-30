@@ -577,3 +577,21 @@ The shell's own view change does not activate the window (it fills the view, mov
   A focus that brings the shown window to the front later than its opening is logged with the time since the last view change, so a desktop test can tell a user's click from an activation nobody asked for.
 - **A copy started to hide or exit N8 Tray no longer hands out the right to take the foreground** (`AllowSetForegroundWindow`); only a copy that shows the window does, as it must for the window to open in front.
 - Today's Tauri window hides on every lost focus of a shown window too (`app/src-tauri/src/hub.rs`); its views change inside one web page, with no window call, and it is replaced by the native window, so it is left as it is.
+
+## D40. The native switch and Traybay plan: the owner takes every recommendation (2026-11-30)
+
+The owner (2026-11-30), on the fourteen open points of `docs/NATIVE-SWITCH.md`: "All of these options that you recommend, I'm cool with your recommendations."
+Together with his 2026-11-29 decisions (everything is renamed; Windows native, macOS and Linux on the Tauri app), the plan is settled:
+
+- **Order:** the switch (R0, 0.7.0), then the rename as its own release (R1, 0.8.0), then the first macOS and Linux releases; one version line, 1.0 a separate decision.
+- **His test copy** takes each release candidate through the beta channel ("Beta versions" switch), so it runs the exact update users get.
+- **Windows rollback:** the old Windows app stays buildable, with its CI jobs, until the native app has had a stable stretch (stage 5).
+- **Downloads:** one universal dmg for macOS; an AppImage and a deb for Linux (x86_64).
+- **Apple:** no paid account for now; ad-hoc signed, not notarized, with first-open steps documented.
+- **Verification on macOS and Linux:** automatic CI checks plus beta first; release notes say what was not tried by hand.
+- **Pace:** features land on Windows first; fixes reach every system in the next release.
+- **Contract address:** renamed to `/traybay/v3/`.
+- **N8 Hotkeys and N8 Commentary** get repos of their own (`n8watkins/n8hotkeys`, `n8watkins/n8commentary`) and are installed outside `Scripts\n8tray`.
+- **Archived repos:** `n8tray-v1` is renamed `traybay-v1`, still archived.
+- **Developer kit:** stays on GitHub; crates.io only if an outside app wants it.
+- **Bridge and old folder:** R2 follows the last of his four apps' contract 3 releases and comes no later than the second release after R1; the old folder is removed once all four apps are updated, and at most two releases after the rename.

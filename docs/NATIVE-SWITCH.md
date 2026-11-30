@@ -2,7 +2,7 @@
 
 This is the plan for four things: N8 Tray's native Slint window replacing the Tauri app on Windows, the first macOS and Linux releases of the Tauri app, the rename of both to Traybay, and the release machinery that makes all of it safe.
 It is a plan, not the build: nothing here is done yet unless it says so.
-It follows the owner's approved plan (stages 2 to 5) and the defaults he has already taken; the decisions still open are in "Decisions for the owner" at the end, each with a recommendation.
+It follows the owner's approved plan (stages 2 to 5) and the defaults he has already taken; his choices on the points that were open, all taken on 2026-11-30, are in "Decisions for the owner" at the end.
 
 The owner's decision of 2026-11-29 sets the shape: Windows gets the native Slint app, and macOS and Linux keep the Tauri app for good, as Traybay.
 He does not want native Mac and Linux versions built, and he wants all three systems offered and said so clearly in the repo and on the website.
@@ -674,37 +674,41 @@ Tell running lanes when main moves under them.
 
 ## Decisions for the owner
 
-Settled by the owner on 2026-11-29 and no longer open: everything is renamed, the data folders on all three systems, the contract (now contract 3), its crates and tools, the notification id (`dev.n8builds.traybay`) and the Linux folders included.
-
-Reply with the number and "yes" to take the recommendation, or your choice.
+All decided.
+On 2026-11-29 the owner settled that everything is renamed: the data folders on all three systems, the contract (now contract 3), its crates and tools, the notification id (`dev.n8builds.traybay`) and the Linux folders included.
+On 2026-11-30 he accepted every recommendation below ("All of these options that you recommend, I'm cool with your recommendations"), so each item is now the plan, recorded as D39 in `docs/DECISIONS.md`.
 
 1. **When the rename ships.**
-   Recommendation: its own release (R1) right after the switch is confirmed on your PC, built while you try the switch candidate, because the switch can then roll back to the Tauri app as an ordinary update and a failure has one cause.
-   The other way is both in one release: one migration for users, and no Tauri rollback after it.
-2. **How you get each release candidate.**
-   Recommendation: through the "Beta versions" switch in your installed copy, so it runs the exact update every user will; the alternative is running the installer by hand.
+   Decided 2026-11-30: its own release (R1) right after the switch is confirmed on his PC, built while he tries the switch candidate, because the switch can then roll back to the Tauri app as an ordinary update and a failure has one cause.
+   Not chosen: both in one release.
+2. **How he gets each release candidate.**
+   Decided 2026-11-30: through the "Beta versions" switch in his installed copy (the beta channel for his test copy), so it runs the exact update every user will.
+   Not chosen: running the installer by hand.
 3. **Version numbers.**
-   Recommendation: R0 (the switch) is 0.7.0, R1 (the rename) 0.8.0, R2 and R3 the next releases after them, and the first macOS and Linux builds come in the release after R1; one version line for all three systems, each system's feed naming its own last build; 1.0 stays a separate decision.
+   Decided 2026-11-30: R0 (the switch) is 0.7.0, R1 (the rename) 0.8.0, R2 and R3 the next releases after them, and the first macOS and Linux builds come in the release after R1; one version line for all three systems, each system's feed naming its own last build; 1.0 stays a separate decision.
 4. **The Windows rollback path until stage 5.**
-   Recommendation: keep the Tauri app's Windows build and its Windows CI jobs until stage 5, so a rollback release can be published at once if it is ever needed; after stage 5 a Windows rollback is a native fix release.
+   Decided 2026-11-30: the old Windows app stays buildable, with its Windows CI jobs, until the native app has had a stable stretch (stage 5), so a rollback release can be published at once if it is ever needed; after stage 5 a Windows rollback is a native fix release.
 5. **First macOS and Linux releases: before or after the Windows switch.**
-   Recommendation: after the switch and after R1, prepared in parallel from now on, so they start as Traybay on contract 3 with nothing to migrate, and the Windows switch is not held up by them.
-   Releasing them earlier would get Mac and Linux users sooner, but under the old name, with a second migration on two systems that cannot be tested on real hardware here.
+   Decided 2026-11-30: after the switch and after R1, prepared in parallel from now on, so they start as Traybay on contract 3 with nothing to migrate, and the Windows switch is not held up by them.
 6. **Formats.**
-   Recommendation: a universal dmg for macOS, an AppImage and a deb for Linux, x86_64 only on Linux; rpm and Linux arm64 when someone asks.
+   Decided 2026-11-30: one universal dmg download for macOS, an AppImage and a deb for Linux, x86_64 only on Linux; rpm and Linux arm64 when someone asks.
 7. **Apple signing.**
-   Recommendation: ship ad-hoc signed, not notarized, with the first-open steps on the page and in the README; add Developer ID and notarization only if you ever join the Apple program, which changes nothing else.
+   Decided 2026-11-30: no paid Apple account for now; ship ad-hoc signed, not notarized, with the first-open steps on the page and in the README.
+   Developer ID and notarization come only if he ever joins the Apple program, which changes nothing else.
 8. **How macOS and Linux are verified.**
-   Recommendation: CI's install, start and update tests on each system, beta first, and the release notes listing what was not tried on a real Mac or Linux desktop until someone has; you are not asked to test them.
+   Decided 2026-11-30: CI's install, start and update tests on each system plus a beta first, and the release notes say what was not tried by hand on a real Mac or Linux desktop; he is not asked to test them.
 9. **Feature pace.**
-   Recommendation: new window features on Windows first; core fixes reach every system in the next release; the Tauri window gets features in batches, through port lanes you call for, tracked in `docs/PARITY.md`.
-10. **The control-plane path.** (New.)
-    Recommendation: `/traybay/v3/` instead of `/n8/v2/`, since every app changes its routes for contract 3 anyway and the path then names the contract it belongs to; the alternative is `/n8/v3/`, which keeps the n8 prefix (not the old product name).
-11. **Where N8 Hotkeys and N8 Commentary live.** (New.)
-    Recommendation: each gets a repo of its own (`n8watkins/n8hotkeys`, unarchived, and a new `n8watkins/n8commentary`), moved out of the archived PowerShell tray repo with their history, and each is installed outside `Scripts\n8tray`; the alternative is unarchiving the PowerShell repo for their changes, which keeps them inside a repo and a folder with the old name.
-12. **The archived repos.** (New.)
-    Recommendation: rename the archived `n8watkins/n8tray-v1` to `n8watkins/traybay-v1` (still archived, history kept, the old address redirecting), so no live repo name carries the old name; archived repos are history either way, so keeping the name is also within your rule.
-13. **Publishing the contract kit.** (New.)
-    Recommendation: keep installing it from a git tag, as today, which needs no new secret; publish `traybay-contract` and `traybay-conformance` to crates.io (the names are free) only if an app outside your own wants `cargo install traybay-conformance`.
-14. **The bridge's time box.** (New.)
-    Recommendation: R2 follows the last of your four apps' contract 3 releases, and comes no later than the second release after R1 whatever is left; an app not updated by then runs standalone until it is.
+   Decided 2026-11-30: new window features land on Windows first; fixes reach every system in the next release; the Tauri window gets features in batches, through port lanes he calls for, tracked in `docs/PARITY.md`.
+10. **The control-plane path.**
+    Decided 2026-11-30: the contract address is renamed to `/traybay/v3/` instead of `/n8/v2/`, since every app changes its routes for contract 3 anyway and the path then names the contract it belongs to.
+    Not chosen: `/n8/v3/`.
+11. **Where N8 Hotkeys and N8 Commentary live.**
+    Decided 2026-11-30: each gets a repo of its own (`n8watkins/n8hotkeys`, unarchived, and a new `n8watkins/n8commentary`), moved out of the archived PowerShell tray repo with their history, and each is installed outside `Scripts\n8tray`.
+    Not chosen: unarchiving the PowerShell repo for their changes.
+12. **The archived repos.**
+    Decided 2026-11-30: the archived `n8watkins/n8tray-v1` is renamed to `n8watkins/traybay-v1` (still archived, history kept, the old address redirecting), so no live repo name carries the old name.
+13. **Publishing the contract kit.**
+    Decided 2026-11-30: the developer kit stays on GitHub, installed from a git tag as today, which needs no new secret; `traybay-contract` and `traybay-conformance` go to crates.io (the names are free) only if an app outside his own wants `cargo install traybay-conformance`.
+14. **The bridge's time box, and the old folder.**
+    Decided 2026-11-30: R2 follows the last of his four apps' contract 3 releases, and comes no later than the second release after R1 whatever is left; an app not updated by then runs standalone until it is.
+    The old folder is removed once all four apps are updated, and at most two releases after the rename.
