@@ -37,6 +37,17 @@ export struct PanelComponent {
     buttons: [PanelButton],
 }
 
+// One value the memory warning can take (D38): its MiB, its words ("1 GB"),
+// what a screen reader says ("1 GB, suggested"), whether it is the one in
+// force, and its mark under the button ("suggested", or empty).
+export struct PanelMemoryChoice {
+    mb: int,
+    text: string,
+    label: string,
+    checked: bool,
+    note: string,
+}
+
 export global PanelModel {
     // The app this panel shows; the callbacks below get it back.
     in-out property <string> app-id;
@@ -61,6 +72,14 @@ export global PanelModel {
     in-out property <bool> auto-start;
     in-out property <bool> hosted;
     in-out property <bool> enabled;
+    // The user's memory warning (D38): on or off (off by default), the
+    // row's hint, the MiB it takes when turned on (the app's suggestion, or
+    // 1 GB), the values to choose from, and whether any is marked.
+    in-out property <bool> memory-warning;
+    in-out property <string> memory-hint;
+    in-out property <int> memory-default;
+    in-out property <[PanelMemoryChoice]> memory-choices;
+    in-out property <bool> memory-noted;
     in-out property <string> version-line;
 
     // An action of the app (`component` is empty for the app's own).
@@ -70,4 +89,6 @@ export global PanelModel {
     callback open(app: string, key: string);
     // One of the app's settings (`autoStart`, `hosted`, `enabled`).
     callback setting(app: string, key: string, on: bool);
+    // The app's memory warning in MiB; 0 turns it off.
+    callback set-memory-warning(app: string, mb: int);
 }

@@ -482,6 +482,20 @@ This entry records what was decided while fixing them; `native/ui/README.md` has
 - **Fixture icons** are made absolute by `gallery::fixture`, as the host gives the real window absolute paths, so no view rewrites them.
 - **Table cells**: `<small>` follows the name while both fit on one line and goes under it when not (the owner's choice over today's word-by-word flow); the first column's least width is the longer of the two longest words, capped by the room the other columns leave in a section, so a table never runs past its card.
   The cell's widths come from hidden measures rather than its laid-out content, which depends on its width.
+- **A table's columns share its width as today's `table` does** (Chromium's auto table layout, `width: 100%`), not with the whole spare width to the first column, which put State, Memory, CPU and Since further right than today's window does (found in the Details review).
+  Each column has a max-content (its widest cell on one line) and a min-content (its widest cell's longest word; a heading or a tag keeps its width; a number wraps too, as today's "551 MB" does in the Private column at 358 px), each with the padding.
+  When the max-contents fit, each column takes its max-content and the spare width in proportion to it; when they do not, each takes its min-content and the room between the sums in proportion to (max-content - min-content).
+  Measured in Edge on Windows (`getBoundingClientRect` of the headings, and `width: max-content` and `width: 1px` for the two contents) this is exact for the Processes table (columns of 135.75, 55.91, 49.78, 36.31 and 80.25 px at 358 px) and the Apps table (117.42, 62.28, 64.69, 39.28 and 74.33 px).
+  Slint cannot read a figure from one instance of a repeater, so a `Table` holds six hidden `ColumnMeasure`s (one for each column it can hold) and sets each cell's width itself.
+  Measuring through a Rust callback (`changed` handlers writing widths into a model) would lay the table out a frame late, and Rust has no text measuring of its own, so the fixed measures stay.
+  A seventh column is reported through `Theme.misuse` when the table is laid out, which panics in debug and test builds (every view's golden test draws its tables) and logs an error in release builds.
+  The columns fill `card-width` exactly, so it must be the section's inside width: under High Contrast the window's 1 px border takes 2 px of it (356 px, not 358), or the row lines run 1 px through the card's right border.
+  Only the first column's min-content is capped by the room the others' max-contents leave; capping every column by that room would break numbers inside their words beside a long name.
+  Three measuring details matter to the pixel: texts are measured at 8 times their size (Slint rounds a text's widths up to a whole pixel, which added up to 4 px across five columns; layout is linear in the size, so the measure is exact to 1/8 px), a word-wrapping text's least width needs `overflow: clip` (with `elide` it is the width of an ellipsis), and measured text has tabular figures (`Theme.tabular`, "1" as "0", set in `view::theme::apply`) because today's table is `font-variant-numeric: tabular-nums` and Slint's text cannot ask for them.
+  Slint 1.19 passes no OpenType features to its shaper, though Segoe UI Variable has `tnum`; in that font only the "1" differs (776 against 1104 units, 1.84 px narrower at 11.5 px), so "1" as "0" is exact for measuring, and a drawn number's ink is 1.84 px shorter for each "1" in it.
+  A number wraps where today's does all the same: its text gets the cell's room less what its "1"s save, never less than its longest word.
+  The space between a name and its `<small>` is the cell's own space (3.14 px at 11.5 px), not 4 px; the table measures it once for all its cells.
+  Columns now sit within 1 device px of today's window at 2x in every Details and Panel picture.
 - **Row lines take their pixel**, as CSS's `border-top` does: the line stays at the top of the row and the padding under it is one more.
 - **The watching note's link flows after its words**: Slint's `Text` cannot say where its last line ends, and `StyledText`'s links take no keyboard focus, so a banner with a link lays its words out in a `FlexboxLayout` (one word per item, a space apart, 1.45 line boxes) with the focusable link after the last one.
 - **High Contrast** follows `forced-colors` and Windows: buttons have a ButtonText border, Highlight under the mouse, GrayText when disabled (and never a Highlight fill then), and the window has today's 1 px border.
@@ -498,3 +512,29 @@ This entry records what was decided while fixing them; `native/ui/README.md` has
 - **Times in the pictures are the owner's** (the Details review, PR 53): Pacific Standard Time, a fixed UTC-8, on an American 12-hour clock ("08:01 AM"), instead of D36's UTC on a 24-hour clock.
   A picture then shows what the owner's window shows, and its widths ("08:01 AM" is wider than "16:01") match today's window rendered on his PC, which the side-by-side sheets pin to the same zone and locale.
   The window itself has always used the PC's time zone and the user's 12- or 24-hour setting (`format::since`, `n8tray_platform::locale::clock`), as today's `toLocaleTimeString` does.
+
+## D38. Memory warnings are off until the user sets one per app (2026-11-29)
+
+The owner (2026-11-29): each app should have "their own warning limit that can be set", and "by default, there shouldn't even be a memory warning".
+Until now every app had one: the user's hand-edited override, else the manifest's `budget`, else 500 MB to warn and 1500 MB for a problem.
+
+- **Memory alerts come only from the user's settings.** Without a setting an app has no memory warning and no memory problem, whatever its manifest says (`alerts::Budget::resolve`).
+- **The manifest's `warnMb` is a suggestion.** The host publishes it as `AppView.suggestedWarningMb`; the panel marks it "suggested" and takes it when the user turns the warning on (1 GB when there is none).
+  The manifest's `maxMb` is not used at all: a problem level the user never chose would be the same surprise as a default warning.
+- **One user setting per app, "Memory warning"**, off or a value, stored where hand-set overrides always were, `apps.<id>.budget.warnMb`, so there is no new key and no new schema version.
+  `AppView.memoryWarningMb` carries it; `Command::SetMemoryWarning` sets or clears it and removes a `budget` left empty, keeping the rest of a hand-set override.
+  A value outside 16 MB to 1 TB is refused by the native window's intent and by the host, never clamped.
+- **The maximum (the "problem" level that notifies) is not exposed.** A `maxMb` the user set by hand still works as it did, with or without a warning; the panel does not show or change it.
+  One control is easier to understand than two that must be ordered, and the owner asked for a warning, not a notification.
+- **CPU is left as is**: the user's `cpuWarnPercent`, else the manifest's, else 50%, for two minutes, coloring the row only.
+  The owner's words were about memory, and CPU never notifies.
+- `sustainSeconds` still comes from the user's override, else the manifest, else 60 s: it applies to the user's warning.
+- A threshold turned off, or moved above the last measured figure, ends its episode at once: the host applies the change when the command arrives (`AlertState::rethreshold`), so the snapshot it publishes next shows no alert, rather than one more sample (3 s with the window open) and the 10 s recovery hold later.
+  A threshold newly crossed still waits for the samples and `sustainSeconds`.
+- A manifest suggestion the host would refuse as a setting (below 16 MB or above 1 TB) is not offered, so the switch never turns on to a value that is then refused.
+- Threshold words drop a trailing ".0": "Over its 1 GB warning", as the panel's choices say it, where the host wrote "1.0 GB".
+- **The contract does not change.** Manifests with `budget` stay valid and keep their meaning as a suggestion.
+  Spec 3.8's sentences on what the host does with a budget are reworded in this pull request to say what it now does: no memory alert without the user's setting, `warnMb` a suggestion, `maxMb` not used.
+  That is wording only: nothing about what a manifest may contain changes, so the schema, the fixtures and the contract types are left alone, and `Budget::DEFAULT_WARN_MB` and `DEFAULT_MAX_MB` stay in the contract crate unused by the host.
+- **Only the native window has the control.** The Tauri window, which the native one replaces soon, gets the two new fields in its data and no row: its users get the new default and can still set `budget.warnMb` by hand.
+- The fixtures' Lead Scraper keeps "Over its 1 GB warning" through a user setting of 1 GB (`memoryWarningMb: 1024`, with 2 GB suggested), so the trouble pictures still show a reachable state; VoiceDock suggests 2 GB and has no warning.

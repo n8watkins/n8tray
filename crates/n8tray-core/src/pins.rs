@@ -193,6 +193,8 @@ mod tests {
             namespaced_mb: None,
             processes: vec![],
             alert: None,
+            memory_warning_mb: None,
+            suggested_warning_mb: None,
             history: None,
             notes: vec![],
         };

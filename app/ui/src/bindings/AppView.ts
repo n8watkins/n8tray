@@ -59,4 +59,13 @@ namespacedMb: number | null, processes: Array<ProcessView>,
 /**
  * A resource alert, such as "Over its 900 MB warning".
  */
-alert: string | null, history: HistoryView | null, notes: Array<string>, };
+alert: string | null, 
+/**
+ * The user's memory warning in MiB; `None` is off, the default (D38).
+ */
+memoryWarningMb: number | null, 
+/**
+ * The warning the app's manifest suggests (`budget.warnMb`), offered
+ * when the user turns one on; never in force by itself.
+ */
+suggestedWarningMb: number | null, history: HistoryView | null, notes: Array<string>, };

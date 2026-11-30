@@ -114,6 +114,12 @@ pub enum Command {
         app: String,
         pinned: bool,
     },
+    /// The app's memory warning in MiB, or `None` to turn it off (D38).
+    /// Outside `settings::MEMORY_WARNING_MB` it is refused.
+    SetMemoryWarning {
+        app: String,
+        mb: Option<u64>,
+    },
     SetLaunchAtSignIn(bool),
     SetNotifications(bool),
     SetUpdateChannel(Channel),
@@ -1597,6 +1603,14 @@ impl Host {
             }
             Command::SetOwnIcon { app, on } => self.change(|s| s.app_mut(&app).own_icon = on),
             Command::SetPinned { app, pinned } => self.change(|s| s.app_mut(&app).pinned = pinned),
+            Command::SetMemoryWarning { app, mb } => {
+                if mb.is_some_and(|mb| !settings::MEMORY_WARNING_MB.contains(&mb)) {
+                    warn!("{app}: a memory warning of {mb:?} MB is out of range, not saved");
+                } else {
+                    self.change(|s| s.app_mut(&app).set_memory_warning(mb));
+                    self.rethreshold();
+                }
+            }
             Command::SetLaunchAtSignIn(on) => {
                 self.change(|s| s.startup.launch_at_sign_in = on);
                 self.apply_sign_in();
@@ -1617,6 +1631,7 @@ impl Host {
                     None => info!("Settings reloaded"),
                 }
                 self.apply_sign_in();
+                self.rethreshold();
             }
             Command::CheckUpdates => self.start_update_check(),
             Command::UpdateInstall(install) => {
@@ -1646,6 +1661,31 @@ impl Host {
         if let Err(e) = self.settings.save() {
             warn!("Settings not saved: {e}");
             self.settings.settings = before;
+        }
+    }
+
+    /// Applies changed alert thresholds before the next sample (D38): the
+    /// snapshot published after the command no longer shows an alert the
+    /// user just turned off.
+    fn rethreshold(&mut self) {
+        let settings = &self.settings.settings;
+        for (id, app) in &mut self.apps {
+            if app.alert.is_none() {
+                continue;
+            }
+            let budget = Budget::resolve(
+                app.manifest()
+                    .resources
+                    .as_ref()
+                    .and_then(|r| r.budget.as_ref()),
+                settings.app(id).budget.as_ref(),
+            );
+            let alert = app.alerts.rethreshold(&budget);
+            let was = app.alert.as_ref().and_then(|a| a.text.clone());
+            if alert.text.is_none() && was.is_some() {
+                info!("{id}: back within its budget");
+            }
+            app.alert = Some(alert);
         }
     }
 
