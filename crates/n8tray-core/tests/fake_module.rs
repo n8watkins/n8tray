@@ -129,7 +129,13 @@ impl Tray {
     fn wait(&self, what: &str, check: impl Fn(&HostSnapshot) -> bool) -> Arc<HostSnapshot> {
         let end = Instant::now() + DEADLINE;
         while Instant::now() < end {
-            if let Some(s) = self.latest.lock().unwrap().clone()
+            // The lock is released before `check` runs: an assertion that
+            // fails inside it must not poison the snapshot for the host's
+            // thread and for `Drop`, which turned one failed check into an
+            // abort of the whole test binary (STATUS_STACK_BUFFER_OVERRUN on
+            // Windows) that named no test.
+            let latest = self.latest.lock().unwrap().clone();
+            if let Some(s) = latest
                 && check(&s)
             {
                 return s;
@@ -157,10 +163,12 @@ impl Tray {
 impl Drop for Tray {
     fn drop(&mut self) {
         // End every process the host attributed to an app, so no fake outlives a test.
+        // A poisoned lock is read anyway: a panic here, while a failed test
+        // unwinds, would abort every test in the binary.
         let pids: Vec<u32> = self
             .latest
             .lock()
-            .unwrap()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
             .as_ref()
             .map(|s| {
                 s.apps
