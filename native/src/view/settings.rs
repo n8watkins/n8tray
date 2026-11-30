@@ -15,7 +15,7 @@ use std::rc::Rc;
 use n8tray_core::model::{HostSnapshot, SettingsView};
 use slint::{Model, ModelRc, VecModel};
 
-use super::format::{self, UpdateAction};
+use super::format;
 use super::intent::{self, HostTarget, Intent};
 use super::list;
 use super::router::{Ctx, Models};
@@ -290,27 +290,14 @@ pub fn fill(ui: &dyn Models, ctx: &mut Ctx) {
 
     match format::update_line(&s.update) {
         Some(line) => {
+            let (secondary, primary) = format::update_buttons(&s.update, &line);
             m.set_update_shown(true);
             m.set_update_problem(line.problem);
             m.set_update_text(line.text.as_str().into());
             m.set_update_detail(line.detail.unwrap_or_default().into());
             m.set_update_progress(line.progress.map_or(-1.0, |p| p as f32));
-            m.set_update_secondary(
-                match (&s.update.url, line.problem) {
-                    (None, _) => "",
-                    (Some(_), true) => "Release page",
-                    (Some(_), false) => "What's new",
-                }
-                .into(),
-            );
-            m.set_update_primary(
-                match line.action {
-                    None => "",
-                    Some(UpdateAction::Retry) => "Try again",
-                    Some(UpdateAction::Install) => "Install",
-                }
-                .into(),
-            );
+            m.set_update_secondary(secondary.into());
+            m.set_update_primary(primary.into());
         }
         None => {
             m.set_update_shown(false);
@@ -612,31 +599,57 @@ mod tests {
 
     /// Start at sign-in is locked (D33), so it takes no focus: the list's
     /// stops are Notifications, Check for updates, Beta, Check now, Compact,
-    /// the three heights, the apps' switches, the four files links and the
+    /// the window height (one stop), the apps' switches, the four files links and the
     /// version line.
     #[test]
     fn the_list_takes_the_focus_in_todays_order() {
         let stops = list_stops("whole");
         let apps = fixture("busy").apps.len();
-        assert_eq!(stops.len(), 4 + 1 + 3 + apps + 4 + 1, "{stops:?}");
+        assert_eq!(stops.len(), 4 + 1 + 1 + apps + 4 + 1, "{stops:?}");
         let tops: Vec<f32> = stops.iter().map(|s| s.1.1).collect();
         assert!(tops.windows(2).all(|t| t[0] <= t[1]), "{tops:?}");
     }
 
-    /// The window height's three choices are one group: the arrow keys,
-    /// Home and End move the focus between them without choosing, and each
-    /// stays a toggle that says whether it is the one chosen.
+    /// The window height's three choices are one group and one Tab stop: Tab
+    /// lands on the chosen height, the arrow keys, Home and End move the
+    /// focus between them without choosing, and each stays a toggle that
+    /// says whether it is the one chosen.
     #[test]
     fn the_arrow_keys_move_between_the_window_heights() {
         use slint::platform::Key;
         let stops = list_stops("whole");
         // After Notifications, Check for updates, Beta, Check now, Compact.
         let first = 5;
-        let (short, medium, tall) = (stops[first].1, stops[first + 1].1, stops[first + 2].1);
+        let w = window("whole");
+        for _ in 0..stops[first].0 {
+            tab(&w);
+        }
+        // Tab landed on the chosen height; Home, End and the arrows find
+        // the other two, in one row.
+        let chosen = w.snapshot.settings.window_height.to_string();
+        let at_start = {
+            let r = w.ui.focus_probe();
+            (
+                r.get_focused_x(),
+                r.get_focused_top(),
+                !r.get_focused_in_bar(),
+            )
+        };
+        assert_eq!(at_start, stops[first].1);
+        let short = press(&w, Key::Home.into());
+        let tall = press(&w, Key::End.into());
+        let medium = press(&w, Key::LeftArrow.into());
         assert!(
             short.1 == medium.1 && medium.1 == tall.1 && short.0 < medium.0 && medium.0 < tall.0,
-            "{stops:?}"
+            "{short:?} {medium:?} {tall:?}"
         );
+        let landed = match chosen.as_str() {
+            "short" => short,
+            "tall" => tall,
+            _ => medium,
+        };
+        assert_eq!(at_start, landed, "Tab lands on the chosen height {chosen}");
+        w.ui.hide().unwrap();
 
         let w = window("whole");
         for _ in 0..stops[first].0 {
@@ -646,6 +659,7 @@ mod tests {
         let count = asked.clone();
         w.ui.settings()
             .on_window_height(move |_| count.set(count.get() + 1));
+        press(&w, Key::Home.into());
         assert_eq!(press(&w, Key::RightArrow.into()), medium);
         assert_eq!(press(&w, Key::DownArrow.into()), tall);
         assert_eq!(
@@ -662,9 +676,100 @@ mod tests {
         assert_eq!(press(&w, Key::RightArrow.into()), medium);
         assert_eq!(press(&w, " ".into()), medium);
         assert_eq!(asked.get(), 1);
-        // Tab leaves the group for the next control as before.
+        // Tab leaves the group for the next control, from any of the three.
         assert_eq!(press(&w, Key::End.into()), tall);
-        assert_eq!(tab(&w), stops[first + 3].1);
+        assert_eq!(tab(&w), stops[first + 1].1);
+        w.ui.hide().unwrap();
+    }
+
+    /// Tab goes through the group in one stop, and Shift+Tab from the next
+    /// control comes back to the chosen height, never to the others.
+    #[test]
+    fn the_window_height_is_a_single_tab_stop() {
+        let stops = list_stops("whole");
+        let (heights, next) = (stops[5], stops[6]);
+        // Compact, the height group and the first app are consecutive stops
+        // in their own right: the group's three buttons add none.
+        assert_eq!(heights.0 + 1, next.0, "{stops:?}");
+        assert!(heights.1.1 < next.1.1, "{stops:?}");
+        // Shift+Tab from the next control lands on the group's stop.
+        let w = window("whole");
+        for _ in 0..next.0 {
+            tab(&w);
+        }
+        let shift_tab = {
+            use slint::platform::{Key, WindowEvent};
+            w.window.dispatch_event(WindowEvent::KeyPressed {
+                text: Key::Shift.into(),
+            });
+            let back = press(&w, Key::Tab.into());
+            w.window.dispatch_event(WindowEvent::KeyReleased {
+                text: Key::Shift.into(),
+            });
+            back
+        };
+        assert_eq!(shift_tab, heights.1);
+        w.ui.hide().unwrap();
+    }
+
+    /// Tab lands on the chosen height, whichever it is, and on the first
+    /// when the host sent a height that is none of the three, so the group
+    /// is never skipped; Tab goes on from there to the next control.
+    #[test]
+    fn tab_lands_on_the_chosen_height_or_the_first() {
+        use slint::platform::Key;
+        let stops = list_stops("whole");
+        for (sent, want) in [("short", 0), ("medium", 1), ("tall", 2), ("huge", 0)] {
+            let mut w = window("whole");
+            w.snapshot.settings.window_height = sent.into();
+            w.router.fill(&w.ui, &w.snapshot);
+            w.draw().unwrap();
+            for _ in 0..stops[5].0 {
+                tab(&w);
+            }
+            let r = w.ui.focus_probe();
+            let at = (
+                r.get_focused_x(),
+                r.get_focused_top(),
+                !r.get_focused_in_bar(),
+            );
+            let short = press(&w, Key::Home.into());
+            let medium = press(&w, Key::RightArrow.into());
+            let tall = press(&w, Key::End.into());
+            assert_eq!(at, [short, medium, tall][want], "{sent}");
+            assert_eq!(tab(&w), stops[6].1, "{sent}");
+            w.ui.hide().unwrap();
+        }
+    }
+
+    /// A refresh that changes the chosen height does not move the focus off
+    /// the height it is on; Tab goes on to the newly chosen one (the only
+    /// stop of the group), and from there to the next control.
+    #[test]
+    fn the_focus_stays_on_a_height_through_a_refresh() {
+        use slint::platform::Key;
+        let stops = list_stops("whole");
+        let mut w = window("whole");
+        for _ in 0..stops[5].0 {
+            tab(&w);
+        }
+        let short = press(&w, Key::Home.into());
+        w.snapshot.settings.window_height = "tall".into();
+        w.router.fill(&w.ui, &w.snapshot);
+        w.draw().unwrap();
+        let r = w.ui.focus_probe();
+        assert_eq!(
+            (
+                r.get_focused_x(),
+                r.get_focused_top(),
+                !r.get_focused_in_bar()
+            ),
+            short,
+            "the focus left the height"
+        );
+        let tall = tab(&w);
+        assert!(tall.0 > short.0 && tall.1 == short.1, "{tall:?} {short:?}");
+        assert_eq!(tab(&w), stops[6].1);
         w.ui.hide().unwrap();
     }
 
@@ -719,7 +824,6 @@ mod tests {
             // with the next snapshot.
             w.snapshot.settings.notifications = !w.snapshot.settings.notifications;
             w.snapshot.settings.compact = !w.snapshot.settings.compact;
-            w.snapshot.settings.window_height = "tall".into();
             w.router.fill(&w.ui, &w.snapshot);
             w.draw().unwrap();
             let next = tab(&w);
@@ -776,10 +880,10 @@ mod tests {
     #[test]
     fn an_apps_switch_keeps_the_focus_when_its_hint_changes() {
         use slint::platform::WindowEvent;
-        // Notifications, Check for updates, Beta, Check now, Compact, Short,
-        // Medium, Tall: the ninth stop in the list is the first app's switch.
+        // Notifications, Check for updates, Beta, Check now, Compact, the
+        // window height: the seventh stop in the list is the first app's switch.
         let stops = list_stops("whole");
-        let (tabs, at) = stops[8];
+        let (tabs, at) = stops[6];
         let mut w = window("whole");
         for _ in 0..tabs {
             tab(&w);
@@ -806,8 +910,8 @@ mod tests {
         assert!(!probe.get_focused_in_bar());
         // Tab goes on to the second app's switch, lower by the new hint.
         let next = tab(&w);
-        assert_eq!(next.0, stops[9].1.0);
-        assert!(next.2 && next.1 > stops[9].1.1, "{next:?} {:?}", stops[9]);
+        assert_eq!(next.0, stops[7].1.0);
+        assert!(next.2 && next.1 > stops[7].1.1, "{next:?} {:?}", stops[7]);
         w.ui.hide().unwrap();
     }
 

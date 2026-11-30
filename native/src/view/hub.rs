@@ -14,7 +14,7 @@ use std::rc::Rc;
 use n8tray_core::model::{HostSnapshot, TrayUsage};
 use slint::{Model, ModelRc, SharedString, VecModel};
 
-use super::format::{self, UpdateAction};
+use super::format;
 use super::icons;
 use super::intent::{self, HostTarget, Intent};
 use super::list;
@@ -251,27 +251,14 @@ pub fn fill(ui: &dyn Models, ctx: &mut Ctx) {
 
     match format::update_line(&s.update) {
         Some(line) => {
+            let (secondary, primary) = format::update_buttons(&s.update, &line);
             model.set_update_shown(true);
             model.set_update_problem(line.problem);
             model.set_update_text(line.text.as_str().into());
             model.set_update_detail(line.detail.unwrap_or_default().into());
             model.set_update_progress(line.progress.map_or(-1.0, |p| p as f32));
-            model.set_update_secondary(
-                match (&s.update.url, line.problem) {
-                    (None, _) => "",
-                    (Some(_), true) => "Release page",
-                    (Some(_), false) => "What's new",
-                }
-                .into(),
-            );
-            model.set_update_primary(
-                match line.action {
-                    None => "",
-                    Some(UpdateAction::Retry) => "Try again",
-                    Some(UpdateAction::Install) => "Install",
-                }
-                .into(),
-            );
+            model.set_update_secondary(secondary.into());
+            model.set_update_primary(primary.into());
         }
         None => {
             model.set_update_shown(false);

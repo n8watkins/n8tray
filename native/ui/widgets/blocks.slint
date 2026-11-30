@@ -30,12 +30,25 @@ export component SayLine inherits WrapLabel {
 
 // A row of buttons that wraps (`.actions-row`: 6 px apart, padding 4px
 // 12px 10px). Put `SmallButton`s in it.
-export component ActionsRow inherits FlexboxLayout {
-    spacing: 6px;
-    padding-left: 12px;
-    padding-right: 12px;
-    padding-top: 4px;
-    padding-bottom: 10px;
+export component ActionsRow {
+    in property <length> top-padding: 4px;
+    // How tall each of its items is (a small button, unless the items are
+    // taller): the layout rounds them, `Theme.flex-height` undoes it.
+    in property <length> item-height: Theme.button-height;
+    min-height: l.preferred-height;
+    preferred-height: l.preferred-height;
+
+    l := VerticalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-top: root.top-padding;
+        padding-bottom: 10px;
+        FlexboxLayout {
+            spacing: 6px;
+            height: Theme.flex-height(self.preferred-height, root.item-height, 6px);
+            @children
+        }
+    }
 }
 
 // A component of an app (`.comp`): its name and what it does at the left,
@@ -101,6 +114,7 @@ export component ComponentRow {
         }
         buttons := FlexboxLayout {
             spacing: 4px;
+            height: Theme.flex-height(self.preferred-height, Theme.button-height, 4px);
             @children
         }
     }

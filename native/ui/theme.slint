@@ -150,6 +150,17 @@ export global Theme {
     public pure function content-area(size: length) -> length {
         return round(size * ascent / 1px) * 1px + round(size * descent / 1px) * 1px;
     }
+    // A small button: its line box plus 3 px and a 1 px border at each side.
+    out property <length> button-height: text-small * line-height + 8px;
+    // The height of wrapped rows of `item`-tall items `gap` apart, as CSS
+    // adds them. A `FlexboxLayout` rounds every item to whole pixels (a 24.8
+    // px button is 25), which added up to a pixel in every panel's buttons;
+    // `preferred` is what the layout reports for itself, from which the
+    // number of rows follows.
+    public pure function flex-height(preferred: length, item: length, gap: length) -> length {
+        let rows = round((preferred + gap) / (round(item / 1px) * 1px + gap));
+        return preferred <= 0px ? 0px : rows * item + (rows - 1) * gap;
+    }
     // How far to move a text so its baseline is today's (negative: up).
     public pure function baseline-shift(size: length, line: length) -> length {
         return css-baseline(size, line) - slint-baseline(size, line);

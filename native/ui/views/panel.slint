@@ -189,7 +189,9 @@ export component PanelView inherits VerticalLayout {
                     }
                 }
                 if PanelModel.memory-warning: ActionsRow {
-                    padding-top: 0px;
+                    top-padding: 0px;
+                    // A button, and under it "suggested" when one is.
+                    item-height: Theme.button-height + (PanelModel.memory-noted ? Theme.text-tag * Theme.line-height-fig : 0px);
                     for choice in PanelModel.memory-choices: VerticalLayout {
                         alignment: start;
                         SmallButton {

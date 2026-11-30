@@ -675,6 +675,24 @@ pub fn update_line(u: &UpdateView) -> Option<UpdateLine> {
     })
 }
 
+/// The banner's two button labels, `(secondary, primary)`; an empty label
+/// means no button. "What's new" (or "Release page" when the update failed)
+/// shows only when the update has a page; the primary one follows the line's
+/// action.
+pub fn update_buttons(u: &UpdateView, line: &UpdateLine) -> (&'static str, &'static str) {
+    let secondary = match (&u.url, line.problem) {
+        (None, _) => "",
+        (Some(_), true) => "Release page",
+        (Some(_), false) => "What's new",
+    };
+    let primary = match line.action {
+        None => "",
+        Some(UpdateAction::Retry) => "Try again",
+        Some(UpdateAction::Install) => "Install",
+    };
+    (secondary, primary)
+}
+
 /// Keys that move through a list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ListKey {
@@ -912,6 +930,22 @@ mod tests {
     #[test]
     fn updates_say_nothing_without_one() {
         assert_eq!(update_line(&fixture("busy").update), None);
+    }
+
+    #[test]
+    fn the_update_banner_words_its_buttons() {
+        let words = |name: &str, url: Option<&str>| {
+            let mut u = fixture(name).update;
+            u.url = url.map(Into::into);
+            let line = update_line(&u).unwrap();
+            update_buttons(&u, &line)
+        };
+        let page = Some("https://example.com/release");
+        assert_eq!(words("trouble", page), ("What's new", "Install"));
+        assert_eq!(words("trouble", None), ("", "Install"));
+        assert_eq!(words("updating", page), ("What's new", ""));
+        assert_eq!(words("updateFailed", page), ("Release page", "Try again"));
+        assert_eq!(words("updateFailed", None), ("", "Try again"));
     }
 
     #[test]
