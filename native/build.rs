@@ -9,12 +9,17 @@ fn main() {
     // test builds): `debug.slint` is `main.slint` plus the gallery, one
     // compilation, so both share the same Rust types. Release builds compile
     // `main.slint` alone and carry no gallery (the CI Native job checks it).
-    let entry = if std::env::var_os("CARGO_CFG_DEBUG_ASSERTIONS").is_some() {
+    let debug = std::env::var_os("CARGO_CFG_DEBUG_ASSERTIONS").is_some();
+    let entry = if debug {
         "ui/debug.slint"
     } else {
         "ui/main.slint"
     };
-    slint_build::compile(entry).unwrap_or_else(|e| panic!("{entry} compiles: {e}"));
+    // Debug and test builds keep each element's name and type, which the
+    // accessibility test reads (`view::a11y`); release builds do not.
+    let config = slint_build::CompilerConfiguration::new().with_debug_info(debug);
+    slint_build::compile_with_config(entry, config)
+        .unwrap_or_else(|e| panic!("{entry} compiles: {e}"));
     compile_test_font();
     embed_windows_resources();
 }

@@ -41,6 +41,9 @@ pub mod router;
 pub mod rows;
 pub mod theme;
 
+// The accessibility tree test; needs the gallery's headless windows.
+#[cfg(all(test, debug_assertions))]
+mod a11y;
 pub mod about;
 pub mod all_apps;
 pub mod details;
