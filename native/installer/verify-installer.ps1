@@ -325,7 +325,7 @@ try {
     $lockedExe = Join-Path $testRoot "n8tray.exe"
     $user = "$env:USERDOMAIN\$env:USERNAME"
     $hashBefore = (Get-FileHash -LiteralPath $lockedExe).Hash
-    & icacls $lockedExe /deny "${user}:(W,D)" | Out-Null
+    & icacls $lockedExe /deny "${user}:(WD,AD,D)" | Out-Null
     & icacls $testRoot /deny "${user}:(DC)" | Out-Null
     try {
         # Install: no hang (a box would wait for a click), a failure, the old exe intact, the old
