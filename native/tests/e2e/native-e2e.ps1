@@ -184,8 +184,10 @@ function Dump-Tree($win, $name) {
 function Bounds($h) { $r = New-Object W+RECT; [void][W]::DwmGetWindowAttribute($h, 9, [ref]$r, 16); $r }
 function Blank($bmp) {
   $seen = @{}
-  for ($y = 10; $y -lt $bmp.Height; $y += 23) { for ($x = 10; $x -lt $bmp.Width; $x += 19) { $seen[$bmp.GetPixel($x, $y).ToArgb()] = 1 } }
-  $seen.Count -lt 4
+  # A window with any text has many colors (anti-aliasing); one that was not
+  # drawn yet has one or two.
+  for ($y = 0; $y -lt $bmp.Height; $y += 3) { for ($x = 0; $x -lt $bmp.Width; $x += 3) { $seen[$bmp.GetPixel($x, $y).ToArgb()] = 1 } }
+  $seen.Count -lt 6
 }
 function Shot($h, $name) {
   # What is on the screen where the window is (it is topmost), the first
