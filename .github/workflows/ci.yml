@@ -321,13 +321,11 @@ jobs:
       # Skia's prebuilt binaries come from GitHub's release downloads, which fail
       # now and then (HTTP 618). Without them skia-bindings falls back to a
       # full build from source, which takes minutes and then fails on Windows
-      # (paths too long). On Windows the download is required, so a failed
-      # download stops the build at once, and the two steps that fetch it (the
-      # first compile in each profile) are tried again.
-      - name: Skia binaries must be downloaded, never built
-        if: runner.os == 'Windows'
-        shell: bash
-        run: echo "FORCE_SKIA_BINARIES_DOWNLOAD=1" >> "$GITHUB_ENV"
+      # (paths too long). So the two steps that fetch the binaries (the first
+      # compile in each profile) are tried again, which is cheap when the
+      # download works and the only thing that helps when it does not.
+      # (FORCE_SKIA_BINARIES_DOWNLOAD=1 does not make a failed download fatal:
+      # with it set, the build script skips the download and builds from source.)
       - name: cargo clippy
         shell: bash
         run: |
