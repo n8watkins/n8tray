@@ -431,6 +431,47 @@ jobs:
           node native/scripts/check-release.mjs --self-test
           node native/scripts/check-release.mjs
 
+  # The native shell's release exe on a Windows runner, driven through UI
+  # Automation (native/tests/e2e/native-e2e.ps1): it starts in a home of its
+  # own with two fake apps, the window opens from the tray icon, every view
+  # is walked, an app starts and stops from its row, a setting toggles, the
+  # window closes when it loses the focus and the exe exits cleanly. A
+  # picture and the accessibility tree of every view are an artifact. Needs a
+  # desktop session, which a hosted runner has, so nothing here runs on a PC
+  # someone is using.
+  native-e2e:
+    name: Native window (Windows)
+    needs: changes
+    if: needs.changes.outputs.checks == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install # the version in rust-toolchain.toml
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: native-e2e
+          cache-on-failure: true
+          workspaces: |
+            .
+            native
+      - name: Resolve the native lock for N8 Tray's own crates
+        run: cargo fetch --manifest-path native/Cargo.toml
+      - run: cargo build --manifest-path native/Cargo.toml --release --locked
+      - run: cargo build --release --locked -p n8tray-conformance --bin n8tray-fake-module
+      - name: The window, end to end
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File native\tests\e2e\native-e2e.ps1 -Tray native\target\release\n8tray-native.exe -Fake target\release\n8tray-fake-module.exe -Out native-e2e-shots -Activate -TrayClick
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-e2e-windows
+          path: native-e2e-shots/
+          retention-days: 7
+          if-no-files-found: ignore
+
   # npm run release:check exactly as release-kit's Release workflow runs it:
   # on a bare Ubuntu runner, without the GTK and WebKit packages the app
   # needs (D28). A tag is only published when this passes, so a pull request
@@ -564,7 +605,7 @@ jobs:
   result:
     name: CI result
     if: always()
-    needs: [changes, kit, lint, lint-windows, test, ui, app, native, update, release-check]
+    needs: [changes, kit, lint, lint-windows, test, ui, app, native, native-e2e, update, release-check]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
