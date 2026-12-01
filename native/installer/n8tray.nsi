@@ -350,14 +350,21 @@ FunctionEnd
 
 Section Install
   SetOutPath $INSTDIR
+
+  ; An install that died between its two renames leaves no exe but an .exe.old: put it back first,
+  ; so the app that was there is never lost (and /R of a failed install can start it).
+  ${IfNot} ${FileExists} "$INSTDIR\${MAIN_BINARY}.exe"
+  ${AndIf} ${FileExists} "$INSTDIR\${MAIN_BINARY}.exe.old"
+    Rename "$INSTDIR\${MAIN_BINARY}.exe.old" "$INSTDIR\${MAIN_BINARY}.exe"
+  ${EndIf}
+
   Call CloseApp
 
   ; An exe that stays locked (the app could not be closed in time) must fail the install instead
   ; of leaving the old exe next to a new version number. Writing over it with File would raise
   ; NSIS's own "Error opening file for writing" Abort/Retry/Ignore box (/nonfatal only covers a
-  ; missing source file), which waits for a click that never comes in a passive install. So the new
-  ; exe is written under another name, the old one is deleted (Delete never shows a box), and
-  ; only when that worked is the new one renamed into place.
+  ; missing source file), which waits for a click that never comes in a passive install. So the
+  ; exe is replaced by renaming (below), where every failure sets the error flag and no box.
   ;
   ; The uninstaller is written first: if it cannot be (error flag, no box), the install stops before
   ; the exe is touched, and the app that was there can simply be started again.
@@ -366,14 +373,40 @@ Section Install
   ${If} ${Errors}
     !insertmacro FailInstall "${PRODUCT_NAME}: could not write uninstall.exe."
   ${EndIf}
+  ; The exe is replaced by renaming, in an order that never leaves the folder without an exe (a
+  ; running exe cannot be deleted or overwritten, but it CAN be renamed, within its folder):
+  ;   1. stale leftovers of an earlier install go (.exe.old, .exe.new);
+  ;   2. the new exe is written as .exe.new (after a probe: a file that cannot be opened would
+  ;      raise the same Abort/Retry/Ignore box);
+  ;   3. the old exe is renamed to .exe.old - if that fails the old exe is untouched;
+  ;   4. .exe.new is renamed to the exe - if that fails, .exe.old goes back;
+  ;   5. .exe.old is deleted once the registry is written (a failure is harmless: the next install
+  ;      and the uninstaller delete it).
+  ; A first install has no exe to rename aside.
+  Delete "$INSTDIR\${MAIN_BINARY}.exe.old"
   Delete "$INSTDIR\${MAIN_BINARY}.exe.new"
-  File "/oname=${MAIN_BINARY}.exe.new" "${EXE_SRC}"
-  Delete "$INSTDIR\${MAIN_BINARY}.exe"
-  ${If} ${FileExists} "$INSTDIR\${MAIN_BINARY}.exe"
-    Delete "$INSTDIR\${MAIN_BINARY}.exe.new"
-    !insertmacro FailInstall "${PRODUCT_NAME}: could not replace ${MAIN_BINARY}.exe (is it still running?)."
+  ClearErrors
+  FileOpen $0 "$INSTDIR\${MAIN_BINARY}.exe.new" w
+  ${If} ${Errors}
+    !insertmacro FailInstall "${PRODUCT_NAME}: could not write ${MAIN_BINARY}.exe.new."
   ${EndIf}
+  FileClose $0
+  File "/oname=${MAIN_BINARY}.exe.new" "${EXE_SRC}"
+  ${If} ${FileExists} "$INSTDIR\${MAIN_BINARY}.exe"
+    ClearErrors
+    Rename "$INSTDIR\${MAIN_BINARY}.exe" "$INSTDIR\${MAIN_BINARY}.exe.old"
+    ${If} ${Errors}
+      Delete "$INSTDIR\${MAIN_BINARY}.exe.new"
+      !insertmacro FailInstall "${PRODUCT_NAME}: could not replace ${MAIN_BINARY}.exe (is it still running?)."
+    ${EndIf}
+  ${EndIf}
+  ClearErrors
   Rename "$INSTDIR\${MAIN_BINARY}.exe.new" "$INSTDIR\${MAIN_BINARY}.exe"
+  ${If} ${Errors}
+    Rename "$INSTDIR\${MAIN_BINARY}.exe.old" "$INSTDIR\${MAIN_BINARY}.exe"
+    Delete "$INSTDIR\${MAIN_BINARY}.exe.new"
+    !insertmacro FailInstall "${PRODUCT_NAME}: could not put ${MAIN_BINARY}.exe in place."
+  ${EndIf}
 
   ; The install folder, for the next install and for the uninstaller (as Tauri's template does).
   WriteRegStr HKCU "${MANUPRODUCTKEY}" "" $INSTDIR
@@ -392,6 +425,9 @@ Section Install
   IntOp $0 $0 + ${ESTIMATEDSIZE}
   IntFmt $0 "0x%08X" $0
   WriteRegDWORD HKCU "${UNINSTKEY}" "EstimatedSize" "$0"
+
+  ; The old exe set aside above is no longer needed (a failure to delete it is harmless).
+  Delete "$INSTDIR\${MAIN_BINARY}.exe.old"
 
   Call CreateOrUpdateStartMenuShortcut
   ; Silent and passive installs have no finish page, so they create the desktop shortcut here.
@@ -495,6 +531,7 @@ Section Uninstall
     !insertmacro FailUninstall "${PRODUCT_NAME}: could not delete ${MAIN_BINARY}.exe (is it still running?)."
   ${EndIf}
   Delete "$INSTDIR\${MAIN_BINARY}.exe.new"
+  Delete "$INSTDIR\${MAIN_BINARY}.exe.old"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
 

@@ -376,6 +376,47 @@ try {
     Run $v3 "/P /UPDATE"
     Assert (Test-Path -LiteralPath $oldUn) "a repeated update restored the uninstaller"
 
+    $installedExe = Join-Path $testRoot "n8tray.exe"
+    $before = & $stampBefore
+    $recorded = { (Get-ItemProperty -LiteralPath "$uninstRoot\$testName").DisplayVersion }
+    $versionBefore = & $recorded
+
+    # The old exe cannot be set aside: a folder stands where n8tray.exe.old has to go (the install
+    # cannot delete a folder with that name, and a rename onto it fails). The install must leave
+    # the old exe in place and recorded, fail with exit code 2, and /R must start that exe again.
+    $blocker = Join-Path $testRoot "n8tray.exe.old"
+    New-Item -ItemType Directory -Path $blocker | Out-Null
+    Set-Content -LiteralPath (Join-Path $blocker "keep.txt") -Value "x"
+    try {
+        Remove-Item -LiteralPath $marker -ErrorAction SilentlyContinue
+        $code = Run-Code $v4 "/P /UPDATE /R /ARGS /c echo restarted> `"$marker`"" 60
+        Assert ($code -ne 0) "an update that cannot rename the old exe aside fails (exit code $code), without hanging"
+        Assert ((& $stampBefore) -eq $before) "the old exe is still there and unchanged"
+        Assert ((& $recorded) -eq $versionBefore) "the failed update left the recorded version alone"
+        Assert (Wait-Until { Test-Path -LiteralPath $marker }) "/R started the old exe again"
+        Assert (-not (Test-Path -LiteralPath "$installedExe.new")) "the half-written n8tray.exe.new was removed"
+    }
+    finally { Remove-Item -LiteralPath $blocker -Recurse -Force -ErrorAction SilentlyContinue }
+
+    # A held n8tray.exe.new (nothing the Restart Manager looks at): the probe fails the install at
+    # once instead of NSIS's own Abort/Retry/Ignore box waiting for a click.
+    $held = [IO.File]::Open("$installedExe.new", 'Create', 'ReadWrite', 'None')
+    try {
+        $code = Run-Code $v4 "/P /UPDATE" 60
+        Assert ($code -ne 0) "an update with n8tray.exe.new held fails (exit code $code), without hanging"
+        Assert ((& $stampBefore) -eq $before) "the old exe is unchanged"
+        Assert ((& $recorded) -eq $versionBefore) "the failed update left the recorded version alone"
+    }
+    finally { $held.Dispose(); Remove-Item -LiteralPath "$installedExe.new" -Force -ErrorAction SilentlyContinue }
+
+    # An install that died between its renames: no exe, only n8tray.exe.old. The next install puts it
+    # back first, then updates normally (and leaves no .old behind).
+    Move-Item -LiteralPath $installedExe -Destination "$installedExe.old"
+    $code = Run-Code $v4 "/P /UPDATE" 60
+    Assert ($code -eq 0) "an update over an exe that is only there as .old succeeds"
+    Assert ((Test-Path -LiteralPath $installedExe) -and -not (Test-Path -LiteralPath "$installedExe.old")) "the exe is back and no .old is left"
+    Assert ((& $recorded) -eq "9.3.0") "the update was recorded"
+
     # Close what the update started, then uninstall: the host's folder must survive.
     Get-Process | Where-Object { $_.Path -eq (Join-Path $testRoot "n8tray.exe") } | Stop-Process -Force
     Uninstall $testName
