@@ -32,7 +32,7 @@
 # GITHUB_ACTIONS). Never on a PC someone is using.
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File native\tests\bridge\bridge.ps1 `
-#     -OldSetup <0.6.0 setup> -OldVersion 0.6.0 -NativeExe <the native exe> -NativeVersion 0.7.0 `
+#     -OldSetup <0.6.0 setup> -OldVersion 0.6.0 `
 #     -Native1 <setup> -Native1Version 0.7.0 -Native2 <setup> -Native2Version 0.7.1 `
 #     -Tauri3 <setup> -Tauri3Version 0.7.2 -Native4 <setup> -Native4Version 0.7.3 `
 #     -Fake <n8tray-fake-module.exe> -NativeDriver <msedgedriver.exe> -Out bridge
@@ -40,8 +40,6 @@
 param(
   [Parameter(Mandatory)] [string]$OldSetup,
   [Parameter(Mandatory)] [string]$OldVersion,
-  [Parameter(Mandatory)] [string]$NativeExe,
-  [Parameter(Mandatory)] [string]$NativeVersion,
   [Parameter(Mandatory)] [string]$Native1,
   [Parameter(Mandatory)] [string]$Native1Version,
   [Parameter(Mandatory)] [string]$Native2,
@@ -83,7 +81,10 @@ $fakeDir = Join-Path $home8 "apps\fake"
 $fakePath = Join-Path $fakeDir "fakeapp.exe"
 $leaseLog = Join-Path $Work "lease.log"
 $leaseStop = Join-Path $Work "lease.stop"
-$nativeHash = (Get-FileHash $NativeExe -Algorithm SHA256).Hash
+# Each native setup carries a test build of its own version; a test build of
+# the native shell carries this text (CI's release check looks for it), the
+# Tauri app never does.
+$nativeMarker = "n8-update: loopback-http test feature compiled in"
 $repo = (Resolve-Path (Join-Path $PSScriptRoot "..\..\..")).Path
 $wdBase = "http://127.0.0.1:4444"
 $debugPort = 9333
@@ -212,7 +213,10 @@ function Tray-Copies {
 function Fake-Processes {
   @(Get-CimInstance Win32_Process -Filter "Name = 'fakeapp.exe'" | Where-Object { $_.ExecutablePath -ieq $fakePath })
 }
-function Installed-Is-Native { (Test-Path $exe) -and ((Get-FileHash $exe -Algorithm SHA256).Hash -eq $nativeHash) }
+function Installed-Is-Native {
+  if (-not (Test-Path $exe)) { return $false }
+  [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($exe)).Contains($nativeMarker)
+}
 function Installed-Version { (Get-ItemProperty -Path $uninstallKey -ErrorAction SilentlyContinue).DisplayVersion }
 
 # Every Installed-apps entry that names N8 Tray, for this user and the machine.
@@ -608,7 +612,7 @@ function Run-By-Hand($setup, $stage) {
 
 # ---- the run ----------------------------------------------------------------------
 try {
-  foreach ($f in $OldSetup, $NativeExe, $Native1, $Native2, $Tauri3, $Native4, $Fake, $NativeDriver) { if (-not (Test-Path -LiteralPath $f)) { Fail "missing: $f" } }
+  foreach ($f in $OldSetup, $Native1, $Native2, $Tauri3, $Native4, $Fake, $NativeDriver) { if (-not (Test-Path -LiteralPath $f)) { Fail "missing: $f" } }
   foreach ($f in $Native1, $Native2, $Tauri3, $Native4) { if (-not (Test-Path -LiteralPath "$f.sig")) { Fail "missing signature: $f.sig" } }
   New-Item -ItemType Directory -Force $feedDir, (Join-Path $home8 "modules"), $fakeDir, $runDir | Out-Null
   $server = Start-Process -FilePath python -ArgumentList "-m", "http.server", "$Port", "--bind", "127.0.0.1", "--directory", $feedDir -PassThru -WindowStyle Hidden
@@ -677,7 +681,7 @@ try {
   Wait-Until { (Installed-Version) -eq $Native1Version } 240 "the native setup installs $Native1Version" | Out-Null
   Wait-Until { (Native-Starts) -gt $startsBefore } 120 "the native shell starts in the test home" | Out-Null
   Stop-Window
-  Check-Step "1-old-to-new" @{ Shell = "native"; RegistryVersion = $Native1Version; StatusVersion = $NativeVersion; Args = "--show"; Since = $pressed; AssertGap = $true }
+  Check-Step "1-old-to-new" @{ Shell = "native"; RegistryVersion = $Native1Version; StatusVersion = $Native1Version; Args = "--show"; Since = $pressed; AssertGap = $true }
 
   # ---- 2. safe mode: two failed starts, then the next native setup -----------
   Stop-Tray
@@ -702,13 +706,15 @@ try {
     if ((Log-Text) -notmatch "Safe mode: 2 starts in a row failed") { Fail "the third start did not run safe mode" }
     if ((Log-Text) -notmatch "Safe mode: installing the update") { Fail "safe mode did not install" }
     Wait-Until { @(Tray-Copies | Where-Object { $_.ProcessId -ne $thirdPid }).Count -eq 1 } 60 "the setup starts the native shell again" | Out-Null
-    Wait-Until { (Log-Text) -match "Safe mode: $([regex]::Escape($Native2Version)) was already tried once" } 60 "the new copy does not install again" | Out-Null
+    # The copy the setup starts is the new version: safe mode finds nothing newer.
+    Wait-Until { (Log-Text) -match "N8 Tray $([regex]::Escape($Native2Version)) started \(native shell" } 60 "the new copy runs $Native2Version" | Out-Null
+    if ((Log-Text) -notmatch "Safe mode: no newer version; starting normally") { Fail "the new copy's safe mode did not find itself up to date" }
     Wait-Until { (Log-Text) -match "Started cleanly; the start counter is reset" } 90 "the new copy runs 30 s" | Out-Null
   } finally {
     Remove-Item env:N8TRAY_TEST_FAIL_STARTS -ErrorAction SilentlyContinue
   }
   # The host was stopped on purpose before the failing starts: no lease gap to hold here.
-  Check-Step "2-safe-mode" @{ Shell = "native"; RegistryVersion = $Native2Version; StatusVersion = $NativeVersion }
+  Check-Step "2-safe-mode" @{ Shell = "native"; RegistryVersion = $Native2Version; StatusVersion = $Native2Version }
   $results.steps["2-safe-mode"].safeMode = "two starts failed with 101; the third installed $Native2Version with update checks off; the new copy did not install again and reset the counter"
 
   # ---- 3. new to old: the native shell installs the Tauri rollback ------------
@@ -734,7 +740,7 @@ try {
   Wait-Until { (Installed-Version) -eq $Native4Version } 240 "the native setup installs $Native4Version" | Out-Null
   Wait-Until { (Native-Starts) -gt $startsBefore } 120 "the native shell starts in the test home" | Out-Null
   Stop-Window
-  Check-Step "4-rollback-to-new" @{ Shell = "native"; RegistryVersion = $Native4Version; StatusVersion = $NativeVersion; Args = "--show"; Since = $pressed; AssertGap = $true }
+  Check-Step "4-rollback-to-new" @{ Shell = "native"; RegistryVersion = $Native4Version; StatusVersion = $Native4Version; Args = "--show"; Since = $pressed; AssertGap = $true }
 
   # ---- 5. by hand: the 0.6.0 installer over the native install -----------------
   # The native shell keeps running, as on a user's PC. What the installer

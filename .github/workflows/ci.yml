@@ -733,13 +733,17 @@ jobs:
           done
           set -e
           mkdir -p "$RUNNER_TEMP/bridge/old" && cp ../../target/release/bundle/nsis/*-setup.exe "$RUNNER_TEMP/bridge/old/" && ls -la "$RUNNER_TEMP/bridge/old"
+      # One test build per native setup, each reporting its own version.
       - name: The native shell at the next minor, trusting the throwaway key
         shell: bash
         run: |
-          node native/tests/bridge/set-version.mjs "$NATIVE1_VERSION"
-          cargo fetch --manifest-path native/Cargo.toml
-          N8TRAY_TEST_UPDATE_PUBKEY="$(cat "$RUNNER_TEMP/throwaway.key.pub")" \
+          export N8TRAY_TEST_UPDATE_PUBKEY="$(cat "$RUNNER_TEMP/throwaway.key.pub")"
+          for version in "$NATIVE1_VERSION" "$NATIVE2_VERSION" "$NATIVE4_VERSION"; do
+            node native/tests/bridge/set-version.mjs "$version"
+            cargo fetch --manifest-path native/Cargo.toml
             cargo build --manifest-path native/Cargo.toml --release --locked --features test-updates
+            mkdir -p "$RUNNER_TEMP/exe/$version" && cp native/target/release/n8tray-native.exe "$RUNNER_TEMP/exe/$version/"
+          done
       - name: The Tauri app from this commit, as the rollback release
         working-directory: app/src-tauri
         shell: bash
@@ -771,7 +775,7 @@ jobs:
         shell: bash
         run: |
           for version in "$NATIVE1_VERSION" "$NATIVE2_VERSION" "$NATIVE4_VERSION"; do
-            pwsh -NoProfile -File native/installer/build-installer.ps1 -Exe native/target/release/n8tray-native.exe \
+            pwsh -NoProfile -File native/installer/build-installer.ps1 -Exe "$RUNNER_TEMP/exe/$version/n8tray-native.exe" \
               -Out "$RUNNER_TEMP/bridge/native-$version" -Version "$version" -Makensis "$MAKENSIS"
             app/ui/node_modules/.bin/tauri signer sign -f "$RUNNER_TEMP/throwaway.key" -p "" --app-version "$version" \
               "$(ls "$RUNNER_TEMP/bridge/native-$version/"*-setup.exe)"
@@ -802,7 +806,6 @@ jobs:
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File native\tests\bridge\bridge.ps1 `
             -OldSetup $env:OLD_SETUP -OldVersion $env:OLD_VERSION `
-            -NativeExe native\target\release\n8tray-native.exe -NativeVersion $env:NATIVE1_VERSION `
             -Native1 $env:NATIVE1 -Native1Version $env:NATIVE1_VERSION `
             -Native2 $env:NATIVE2 -Native2Version $env:NATIVE2_VERSION `
             -Tauri3 $env:TAURI3 -Tauri3Version $env:TAURI3_VERSION `
