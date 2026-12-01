@@ -14,6 +14,7 @@
 //!   a LaunchAgent).
 //! - [`legacy`]: whether the PowerShell N8 Tray runs.
 //! - [`folders`]: a folder only the current user can read.
+//! - [`toast`]: a desktop notification (Windows).
 //! - [`theme`]: whether the taskbar is light or dark, and when it changes.
 //! - [`window`]: the tray window's native style (no Alt-Tab entry, rounded corners),
 //!   showing and placing it, and the monitors.
@@ -36,6 +37,7 @@ pub mod signal;
 pub mod single;
 pub mod spawn;
 pub mod theme;
+pub mod toast;
 pub mod window;
 
 #[cfg(windows)]

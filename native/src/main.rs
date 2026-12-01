@@ -24,6 +24,7 @@ mod commands;
 mod home;
 mod life;
 mod logs;
+mod notify;
 mod open;
 mod recent;
 mod report;
