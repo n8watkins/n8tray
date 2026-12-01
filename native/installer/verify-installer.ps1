@@ -396,3 +396,6 @@ finally {
     if (Test-Path -LiteralPath "$uninstRoot\$testName") { try { Uninstall $testName } catch { Write-Warning $_ } }
 }
 Write-Host "all installer checks passed"
+# A failed check threw above. Without this, the exit code would be the last native command's
+# (icacls on a file that was already gone), which says nothing about the checks.
+exit 0
