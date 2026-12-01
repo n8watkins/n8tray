@@ -215,7 +215,7 @@ try {
     await openPanel("Fake two");
     await click(await until("the Pinned switch", () => switchFor("Pinned")));
     await until("it to be unpinned", async () => (await checked("Pinned")) === false);
-    await keys(""); // Escape
+    await keys("\uE00C"); // Escape
     await until("the hub", async () => (await heading()) === "N8 Tray");
     await until("the more line", async () => (await count(".more-line")) === 1);
     if (await rowFor("Fake two")) throw new Error("Fake two is still in the main view");
@@ -230,7 +230,7 @@ try {
     await click(await until("Pin Fake two", () => button("Pin Fake two")));
     await until("one group", async () => (await count(".group")) === 1);
     await until("Unpin Fake two", () => button("Unpin Fake two"));
-    await keys("");
+    await keys("\uE00C");
     await until("the hub", async () => (await heading()) === "N8 Tray");
     await until("Fake two back in the main view", () => rowFor("Fake two"));
     if ((await count(".more-line")) !== 0) throw new Error("the more line is still there");
@@ -242,7 +242,7 @@ try {
     await click(await until("the Compact switch", () => switchFor("Compact")));
     await until("it on", async () => (await checked("Compact")) === true);
     await shot("settings-window");
-    await keys("");
+    await keys("\uE00C");
     await until("the hub", async () => (await heading()) === "N8 Tray");
     await until("compact rows", async () => (await count(".app.compact")) >= 3);
     await shot("hub-compact");
@@ -256,7 +256,7 @@ try {
     }
     await click(await switchFor("Compact"));
     await until("it off", async () => (await checked("Compact")) === false);
-    await keys("");
+    await keys("\uE00C");
     await until("the hub", async () => (await heading()) === "N8 Tray");
     await until("normal rows", async () => (await count(".app.compact")) === 0);
   });
@@ -274,7 +274,7 @@ try {
     await until("500 MB chosen", async () => (await js("return document.querySelector(\".choices .small-btn[aria-pressed='true']\")?.textContent.trim() ?? null;")) === "500 MB");
     await click(await switchFor("Memory warning"));
     await until("it off", async () => (await checked("Memory warning")) === false);
-    await keys("");
+    await keys("\uE00C");
     await until("the hub", async () => (await heading()) === "N8 Tray");
   });
 
