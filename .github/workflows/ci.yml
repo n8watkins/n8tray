@@ -670,9 +670,10 @@ jobs:
         run: |
           deb="$(ls "$RUNNER_TEMP"/old/*.deb)"
           sudo apt-get install -y "$deb"
-          dpkg -L n8tray | head -20
+          pkg="$(dpkg-deb -f "$deb" Package)"
+          dpkg -L "$pkg" | head -20
           xvfb-run -a node app/ui/tests/e2e/bundle-start.mjs --exe "$(command -v n8tray)" --fake target/release/n8tray-fake-module
-          sudo apt-get remove -y n8tray
+          sudo apt-get remove -y "$pkg"
       - name: The AppImage installs and starts with the fake app hosted
         run: |
           mkdir -p "$RUNNER_TEMP/appimage" && cp "$RUNNER_TEMP"/old/*.AppImage "$RUNNER_TEMP/appimage/n8tray.AppImage" && chmod +x "$RUNNER_TEMP/appimage/n8tray.AppImage"
