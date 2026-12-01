@@ -149,10 +149,23 @@ function To-Json($o) { $o | ConvertTo-Json -Depth 6 }
 # ---- running installers ---------------------------------------------------------------------
 
 function Run([string]$file, [string]$arguments, [int]$timeoutSec = 120) {
+    $code = Run-Code $file $arguments $timeoutSec
+    if ($code -ne 0) { throw "$file exited with $code" }
+}
+
+# Runs an installer and returns its exit code; a hang is an error (with what was on screen).
+function Run-Code([string]$file, [string]$arguments, [int]$timeoutSec = 120) {
     Write-Host "> $(Split-Path -Leaf $file) $arguments"
     $p = Start-Process -FilePath $file -ArgumentList $arguments -PassThru
-    if (-not $p.WaitForExit($timeoutSec * 1000)) { $p.Kill(); throw "$file did not finish in $timeoutSec s" }
-    if ($p.ExitCode -ne 0) { throw "$file exited with $($p.ExitCode)" }
+    if (-not $p.WaitForExit($timeoutSec * 1000)) {
+        # A hang is a dialog or a lock: say which windows and which processes were there.
+        Write-Host "---- processes with a window, and the installer's children, at the time-out ----"
+        Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { Write-Host ("{0} [{1}] '{2}'" -f $_.ProcessName, $_.Id, $_.MainWindowTitle) }
+        Get-CimInstance Win32_Process | Where-Object { $_.ParentProcessId -eq $p.Id } | ForEach-Object { Write-Host ("child {0} [{1}]" -f $_.Name, $_.ProcessId) }
+        $p.Kill()
+        throw "$file did not finish in $timeoutSec s"
+    }
+    return $p.ExitCode
 }
 
 function Uninstall([string]$name) {
@@ -245,6 +258,7 @@ $v1 = Build-Test "9.0.0"
 $v2 = Build-Test "9.1.0"
 # A prerelease version (the rc channel's): it must build, and DisplayVersion carries it whole.
 $v3 = Build-Test "9.2.0-rc.1"
+$v4 = Build-Test "9.3.0"
 
 # The host's own folder is only touched on a runner; on a PC the check is left out.
 $checkHost = [bool]$env:GITHUB_ACTIONS
@@ -305,6 +319,104 @@ try {
     Assert ((Get-Content -LiteralPath $marker -Raw).Trim() -eq '"two words" and more') "quoted arguments with spaces arrived whole"
     Assert ((Get-ItemProperty -LiteralPath "$uninstRoot\$testName").DisplayVersion -eq "9.2.0-rc.1") "DisplayVersion carries the prerelease whole"
 
+    # An exe that cannot be written or deleted. A deny rule on the file (and on deleting it from its
+    # folder) stands in for a lock: a real lock is cleared by the Restart Manager, which ends the
+    # process that holds it, so it cannot be kept in place on a runner.
+    $lockedExe = Join-Path $testRoot "n8tray.exe"
+    $user = "$env:USERDOMAIN\$env:USERNAME"
+    # Size and time, not a hash: the deny rule may keep this script from reading the file's content.
+    $stampBefore = { $i = Get-Item -LiteralPath $lockedExe; "$($i.Length) $($i.LastWriteTimeUtc.Ticks)" }
+    $before = & $stampBefore
+    # Only deleting is denied (the install replaces the exe by deleting it and renaming a new one
+    # into place); reading and starting it must keep working, as with a real lock.
+    & icacls $lockedExe /deny "${user}:(D)" | Out-Null
+    & icacls $testRoot /deny "${user}:(DC)" | Out-Null
+    Write-Host "---- rules on the exe and its folder ----"
+    & icacls $lockedExe
+    & icacls $testRoot
+    try { [IO.File]::OpenRead($lockedExe).Dispose(); Write-Host "the exe can be read" } catch { Write-Host "the exe can NOT be read: $_" }
+    try {
+        # Install: no hang (a box would wait for a click), a failure, the old exe intact, the old
+        # version still recorded, and the app that was there started again because /R was given.
+        Remove-Item -LiteralPath $marker -ErrorAction SilentlyContinue
+        $code = Run-Code $v4 "/P /UPDATE /R /ARGS /c echo restarted> `"$marker`"" 60
+        Assert ($code -ne 0) "an update over an exe that cannot be written fails (exit code $code), without hanging"
+        Assert ((& $stampBefore) -eq $before) "the old exe is intact (same size and time)"
+        Assert ((Get-ItemProperty -LiteralPath "$uninstRoot\$testName").DisplayVersion -eq "9.2.0-rc.1") "the failed update left the recorded version alone"
+        # (The deny rule also keeps the exe from being read, so it cannot be started here either:
+        # the restart after a failed install is checked below, with a different failure.)
+
+        # Uninstall: it fails too, and keeps the Installed-apps entry, the uninstaller and the exe.
+        $un = (Get-ItemProperty -LiteralPath "$uninstRoot\$testName").UninstallString.Trim('"')
+        $code = Run-Code $un "/S _?=$testRoot" 60
+        Assert ($code -ne 0) "an uninstall of an exe that cannot be deleted fails (exit code $code), without hanging"
+        Assert (Test-Path -LiteralPath "$uninstRoot\$testName") "the failed uninstall kept the Installed-apps entry"
+        Assert ((Test-Path -LiteralPath $lockedExe) -and (Test-Path -LiteralPath $un)) "the failed uninstall kept the exe and the uninstaller"
+    }
+    finally {
+        & icacls $testRoot /remove:d $user | Out-Null
+        & icacls $lockedExe /remove:d $user | Out-Null
+    }
+
+    # A failed install with a runnable exe: the uninstaller cannot be written. The install stops
+    # before it touches the exe, and /R starts the app that was there again.
+    $oldUn = (Get-ItemProperty -LiteralPath "$uninstRoot\$testName").UninstallString.Trim('"')
+    & icacls $oldUn /deny "${user}:(WD,AD,D)" | Out-Null
+    try {
+        Remove-Item -LiteralPath $marker -ErrorAction SilentlyContinue
+        $code = Run-Code $v4 "/P /UPDATE /R /ARGS /c echo restarted> `"$marker`"" 60
+        Assert ($code -ne 0) "an update that cannot write its uninstaller fails (exit code $code), without hanging"
+        Assert ((& $stampBefore) -eq $before) "the old exe is intact (same size and time)"
+        Assert ((Get-ItemProperty -LiteralPath "$uninstRoot\$testName").DisplayVersion -eq "9.2.0-rc.1") "the failed update left the recorded version alone"
+        Assert (Wait-Until { Test-Path -LiteralPath $marker }) "/R started the old app again after the failed install"
+    }
+    finally { & icacls $oldUn /remove:d $user 2>&1 | Out-Null }
+    # NSIS had already removed the old uninstaller when it failed to write the new one: put an
+    # install back (the same version again), so the uninstall below has something to run.
+    Run $v3 "/P /UPDATE"
+    Assert (Test-Path -LiteralPath $oldUn) "a repeated update restored the uninstaller"
+
+    $installedExe = Join-Path $testRoot "n8tray.exe"
+    $before = & $stampBefore
+    $recorded = { (Get-ItemProperty -LiteralPath "$uninstRoot\$testName").DisplayVersion }
+    $versionBefore = & $recorded
+
+    # The old exe cannot be set aside: a folder stands where n8tray.exe.old has to go (the install
+    # cannot delete a folder with that name, and a rename onto it fails). The install must leave
+    # the old exe in place and recorded, fail with exit code 2, and /R must start that exe again.
+    $blocker = Join-Path $testRoot "n8tray.exe.old"
+    New-Item -ItemType Directory -Path $blocker | Out-Null
+    Set-Content -LiteralPath (Join-Path $blocker "keep.txt") -Value "x"
+    try {
+        Remove-Item -LiteralPath $marker -ErrorAction SilentlyContinue
+        $code = Run-Code $v4 "/P /UPDATE /R /ARGS /c echo restarted> `"$marker`"" 60
+        Assert ($code -ne 0) "an update that cannot rename the old exe aside fails (exit code $code), without hanging"
+        Assert ((& $stampBefore) -eq $before) "the old exe is still there and unchanged"
+        Assert ((& $recorded) -eq $versionBefore) "the failed update left the recorded version alone"
+        Assert (Wait-Until { Test-Path -LiteralPath $marker }) "/R started the old exe again"
+        Assert (-not (Test-Path -LiteralPath "$installedExe.new")) "the half-written n8tray.exe.new was removed"
+    }
+    finally { Remove-Item -LiteralPath $blocker -Recurse -Force -ErrorAction SilentlyContinue }
+
+    # A held n8tray.exe.new (nothing the Restart Manager looks at): the probe fails the install at
+    # once instead of NSIS's own Abort/Retry/Ignore box waiting for a click.
+    $held = [IO.File]::Open("$installedExe.new", 'Create', 'ReadWrite', 'None')
+    try {
+        $code = Run-Code $v4 "/P /UPDATE" 60
+        Assert ($code -ne 0) "an update with n8tray.exe.new held fails (exit code $code), without hanging"
+        Assert ((& $stampBefore) -eq $before) "the old exe is unchanged"
+        Assert ((& $recorded) -eq $versionBefore) "the failed update left the recorded version alone"
+    }
+    finally { $held.Dispose(); Remove-Item -LiteralPath "$installedExe.new" -Force -ErrorAction SilentlyContinue }
+
+    # An install that died between its renames: no exe, only n8tray.exe.old. The next install puts it
+    # back first, then updates normally (and leaves no .old behind).
+    Move-Item -LiteralPath $installedExe -Destination "$installedExe.old"
+    $code = Run-Code $v4 "/P /UPDATE" 60
+    Assert ($code -eq 0) "an update over an exe that is only there as .old succeeds"
+    Assert ((Test-Path -LiteralPath $installedExe) -and -not (Test-Path -LiteralPath "$installedExe.old")) "the exe is back and no .old is left"
+    Assert ((& $recorded) -eq "9.3.0") "the update was recorded"
+
     # Close what the update started, then uninstall: the host's folder must survive.
     Get-Process | Where-Object { $_.Path -eq (Join-Path $testRoot "n8tray.exe") } | Stop-Process -Force
     Uninstall $testName
@@ -325,3 +437,6 @@ finally {
     if (Test-Path -LiteralPath "$uninstRoot\$testName") { try { Uninstall $testName } catch { Write-Warning $_ } }
 }
 Write-Host "all installer checks passed"
+# A failed check threw above. Without this, the exit code would be the last native command's
+# (icacls on a file that was already gone), which says nothing about the checks.
+exit 0
