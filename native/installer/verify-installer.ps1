@@ -327,8 +327,14 @@ try {
     # Size and time, not a hash: the deny rule may keep this script from reading the file's content.
     $stampBefore = { $i = Get-Item -LiteralPath $lockedExe; "$($i.Length) $($i.LastWriteTimeUtc.Ticks)" }
     $before = & $stampBefore
-    & icacls $lockedExe /deny "${user}:(WD,AD,D)" | Out-Null
+    # Only deleting is denied (the install replaces the exe by deleting it and renaming a new one
+    # into place); reading and starting it must keep working, as with a real lock.
+    & icacls $lockedExe /deny "${user}:(D)" | Out-Null
     & icacls $testRoot /deny "${user}:(DC)" | Out-Null
+    Write-Host "---- rules on the exe and its folder ----"
+    & icacls $lockedExe
+    & icacls $testRoot
+    try { [IO.File]::OpenRead($lockedExe).Dispose(); Write-Host "the exe can be read" } catch { Write-Host "the exe can NOT be read: $_" }
     try {
         # Install: no hang (a box would wait for a click), a failure, the old exe intact, the old
         # version still recorded, and the app that was there started again because /R was given.
