@@ -8,7 +8,9 @@ import type { HistoryView } from "./bindings/HistoryView";
 import type { HostSnapshot } from "./bindings/HostSnapshot";
 import type { WarningView } from "./bindings/WarningView";
 
-export type ViewName = "hub" | "details" | "settings" | "history";
+export type ViewName = "hub" | "details" | "settings" | "history" | "apps" | "about";
+/** The window's height limit, by preset name (D35). */
+export type WindowHeightName = "short" | "medium" | "tall";
 export type HistoryRange = "day" | "week";
 export type SettingKey =
   | "launchAtSignIn"
@@ -17,7 +19,9 @@ export type SettingKey =
   | "betaUpdates"
   | "enabled"
   | "autoStart"
-  | "hosted";
+  | "hosted"
+  | "pinned"
+  | "compact";
 
 export function getSnapshot(): Promise<HostSnapshot | null> {
   return invoke<HostSnapshot | null>("get_snapshot");
@@ -55,6 +59,15 @@ export function appIcon(id: string): Promise<string | null> {
 
 export function setSetting(key: SettingKey, on: boolean, app?: string): Promise<void> {
   return invoke("set_setting", { key, on, app: app ?? null });
+}
+
+export function setWindowHeight(name: WindowHeightName): Promise<void> {
+  return invoke("set_window_height", { name });
+}
+
+/** An app's memory warning in MiB; `null` turns it off (D38). */
+export function setMemoryWarning(id: string, mb: number | null): Promise<void> {
+  return invoke("set_memory_warning", { id, mb });
 }
 
 export function hostCommand(name: "reloadSettings" | "checkUpdates"): Promise<void> {

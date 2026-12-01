@@ -35,8 +35,10 @@ Where CHANGELOG names no release, the cell says "not dated".
 | Running apps listed first | Yes | Yes | 0.3.0 |
 | N8 Tray's own row: its memory and its window's memory | Yes | Yes | 0.2.0 |
 | Footer: Start at sign-in, History, Log | Yes | Yes | 0.2.0 |
-| Pinned apps only in the main view, with an "N more" line | Yes | No | D32; not dated; the Tauri hub shows every hosted app |
-| Window opens at the tray icon | Yes | Yes | Wayland placement is in lane `tauri-catch-up` |
+| Pinned apps only in the main view, with an "N more" line | Yes | Yes | D32; Tauri: lane `tauri-catch-up` |
+| Window opens at the tray icon | Yes | Yes | Linux never reports the icon's place: the window opens at the top right of the work area (the bottom right with a bottom panel), and a Wayland session starts on XWayland so the window can be placed |
+| Compact rows: one line per app | Yes | Yes | D35; Tauri: lane `tauri-catch-up` |
+| Height limit: the window stops growing, the list scrolls | Yes | Yes | D35; Tauri: lane `tauri-catch-up` |
 
 ## Panel: one app
 
@@ -49,8 +51,8 @@ Where CHANGELOG names no release, the cell says "not dated".
 | Processes table with a verdict on each | Yes | Yes | 0.2.0 |
 | Open items: settings, log, folder, readme, and the manifest's menu items | Yes | Yes | 0.2.0 |
 | In N8 Tray: Start with N8 Tray, Show in N8 Tray, Turned on | Yes | Yes | 0.2.0 |
-| Memory warning switch with presets (D38) | Yes | No | D38; lane `tauri-catch-up` names it |
-| Pinned switch in the panel (D42) | Yes | No | D42; PR #74 (lane `tauri-catch-up`) adds it to the Tauri window |
+| Memory warning switch with presets (D38) | Yes | Yes | D38; Tauri: lane `tauri-catch-up` |
+| Pinned switch | Yes | Yes | D42, D43: both windows have it (the owner, 2026-11-30) |
 | Version line | Yes | Yes | not dated |
 
 ## Status details
@@ -81,22 +83,22 @@ Where CHANGELOG names no release, the cell says "not dated".
 | Shown in N8 Tray: one switch per app | Yes | Yes | 0.2.0 |
 | Files: Settings file, Reload settings, Tray folder, Tray log | Yes | Yes | not dated |
 | Banner when the settings file cannot be read | Yes | Yes | not dated |
-| Compact rows (D35) | Yes | No | D35; lane `tauri-catch-up` names it |
-| Window height: Short (400 px), Medium (500 px), Tall (600 px) (D35) | Yes | No | D35; lane `tauri-catch-up` names it |
-| The version line opens About | Yes | No | The Tauri version line is text only |
+| Compact rows (D35) | Yes | Yes | D35; Tauri: lane `tauri-catch-up` |
+| Window height: Short (400 px), Medium (500 px), Tall (600 px) (D35) | Yes | Yes | D35; Tauri: lane `tauri-catch-up` |
+| The version line opens About | Yes | Yes | Tauri: lane `tauri-catch-up` |
 
 ## About
 
 | Feature | Windows (native) | macOS and Linux (Tauri) | Since / note |
 |---|---|---|---|
-| About N8 Tray: the version, and the release page while an update is named | Yes | No | Native only; no lane names it yet |
+| About N8 Tray: the version, and the release page while an update is named | Yes | Yes | Tauri: lane `tauri-catch-up`; Back returns to Settings |
 
 ## All apps
 
 | Feature | Windows (native) | macOS and Linux (Tauri) | Since / note |
 |---|---|---|---|
-| Two groups: "In the main view" and "Not in the main view" | Yes | No | D32; reached from the "N more" line |
-| Pin or Unpin per app, and Start or Stop per row | Yes | No | D32; lane `tauri-catch-up` names pins, not this view |
+| Two groups: "In the main view" and "Not in the main view" | Yes | Yes | D32; reached from the "N more" line; Tauri: lane `tauri-catch-up` |
+| Pin or Unpin per app, and Start or Stop per row | Yes | Yes | D32; the sparkline stays and Pin or Unpin replaces it on hover or focus (always drawn in Compact rows) |
 
 ## Every view
 
@@ -109,13 +111,11 @@ Where CHANGELOG names no release, the cell says "not dated".
 
 ## What the Tauri window lacks
 
-- Pins, the "N more" line and the All apps view (D32).
-- Compact rows and the window height limit (D35).
-- The memory warning switch for each app (D38).
-- The About view.
+Nothing of the native window's features: every row above is Yes for both shells.
 
-Lane `tauri-catch-up` (plan milestone M1) names pins, compact rows, the height limit and the memory warning.
-It does not name the All apps view or About, so those need a decision before the Tauri window can match the native one.
-When this page was written, branch `feat/tauri-catch-up` had no commits beyond `main`.
+## Outside the window
 
-Things both shells have outside the window, such as the tray menu and the tray icon, are not in this table.
+- **Tray menu:** the Tauri menu starts with "Open N8 Tray" (Linux indicators deliver no clicks, only the menu); the native menu does not have the line.
+- **macOS:** the app runs as an accessory (no Dock icon, no app menu) and the tray icon is a template image, drawn in the menu bar's color.
+
+The table above covers the window only.

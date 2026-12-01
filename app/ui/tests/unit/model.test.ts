@@ -1,9 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { busy, empty, healthy, trouble, updateFailed, updating } from "../../preview/fixtures";
+import { busy, empty, healthy, pinned, trouble, updateFailed, updating } from "../../preview/fixtures";
 import { cpu, memory, percent } from "../../src/format";
 import { nextIndex } from "../../src/keyboard";
 import {
+  allAppsGroups,
   componentActions,
+  mainViewApps,
+  mbText,
+  memoryChoices,
+  memoryDefault,
+  memoryHint,
+  pinWords,
   sections,
   hubApps,
   points,
@@ -111,5 +118,65 @@ describe("updates", () => {
     expect(failed?.problem).toBe(true);
     expect(failed?.text).toBe("Update to 0.3.0 failed");
     expect(failed?.detail).toContain("signature");
+  });
+});
+
+describe("pinned apps (D32)", () => {
+  it("keep the main view to pinned apps and those in trouble, and list both groups in All apps", () => {
+    expect(mainViewApps(pinned).map((a) => a.id)).toEqual(["leadscraper", "voicedock"]);
+    expect(allAppsGroups(pinned).map((g) => [g.heading, g.apps.map((a) => a.id)])).toEqual([
+      ["In the main view", ["leadscraper", "voicedock"]],
+      ["Not in the main view", ["n8hotkeys", "n8commentary"]],
+    ]);
+    // Every app in the main view: one group.
+    expect(allAppsGroups(healthy).map((g) => g.heading)).toEqual(["In the main view"]);
+    expect(allAppsGroups(empty)).toEqual([]);
+  });
+
+  it("say Pin or Unpin with the app's name", () => {
+    expect(pinWords(app("voicedock", pinned))).toMatchObject({ text: "Unpin", label: "Unpin VoiceDock" });
+    expect(pinWords(app("n8commentary", pinned))).toMatchObject({ text: "Pin", label: "Pin N8 Commentary" });
+  });
+
+  it("head the status card with the pinned counts, and say when nothing is pinned", () => {
+    expect(statusCard(pinned).big).toBe("Lead Scraper: Over its 1 GB warning");
+    expect(statusCard(pinned).small).toBe("1 of 1 running · N8 768 MB in all");
+    const none = { ...pinned, reason: null, ...{ pinnedRunning: 0, pinnedTotal: 0, pinnedText: "Nothing pinned" } };
+    expect(statusCard(none).big).toBe("Nothing pinned");
+    // All pinned apps run, with others behind the more line: the count, not "Everything".
+    const calm = { ...pinned, reason: null };
+    expect(statusCard(calm).big).toBe("1 of 1 running");
+  });
+});
+
+describe("memory warning (D38)", () => {
+  it("is off until set, and says so", () => {
+    const vd = app("voicedock", pinned);
+    expect(vd.memoryWarningMb).toBeNull();
+    expect(memoryHint(vd)).toBe("Off: no warning, however much memory it uses");
+    expect(memoryHint(app("leadscraper", pinned))).toBe("Needs attention when memory stays above this");
+  });
+
+  it("turns on at the app's suggestion, else 1 GB", () => {
+    expect(memoryDefault(app("voicedock", pinned))).toBe(2048);
+    expect(memoryDefault({ ...app("voicedock", pinned), suggestedWarningMb: null })).toBe(1024);
+  });
+
+  it("offers the presets, the suggestion and the value in force, smallest first", () => {
+    const vd = app("voicedock", pinned);
+    const choices = memoryChoices(vd);
+    expect(choices.map((c) => c.text)).toEqual(["250 MB", "500 MB", "1 GB", "2 GB", "4 GB"]);
+    expect(choices.filter((c) => c.suggested).map((c) => c.label)).toEqual(["2 GB, suggested"]);
+    expect(choices.some((c) => c.checked)).toBe(false);
+    // A 900 MB suggestion and a hand-set 3000 MB join the presets.
+    const odd = { ...vd, suggestedWarningMb: 900, memoryWarningMb: 3000 };
+    expect(memoryChoices(odd).map((c) => c.text)).toEqual(["250 MB", "500 MB", "900 MB", "1 GB", "2 GB", "2.9 GB", "4 GB"]);
+    expect(memoryChoices(odd).find((c) => c.mb === 3000)?.checked).toBe(true);
+  });
+
+  it("says megabytes as the host does", () => {
+    expect(mbText(500)).toBe("500 MB");
+    expect(mbText(1024)).toBe("1 GB");
+    expect(mbText(1536)).toBe("1.5 GB");
   });
 });

@@ -2,10 +2,12 @@
 // change to the host, which saves it; the next snapshot shows the result.
 import type { JSX } from "preact";
 import type { HostSnapshot } from "../bindings/HostSnapshot";
-import { hostCommand, openHost, setSetting } from "../api";
+import { hostCommand, openHost, setSetting, setWindowHeight } from "../api";
 import { UpdateBanner } from "../components/UpdateBanner";
 import { AppIcon } from "../components/AppIcon";
 import { Glyph } from "../components/Glyph";
+import { HEIGHTS } from "../model";
+import type { Go } from "../main";
 
 export function Toggle({
   icon,
@@ -44,7 +46,7 @@ export function Toggle({
   );
 }
 
-export function Settings({ snapshot }: { snapshot: HostSnapshot }) {
+export function Settings({ snapshot, go }: { snapshot: HostSnapshot; go: Go }) {
   const s = snapshot.settings;
   const u = snapshot.update;
   return (
@@ -102,6 +104,43 @@ export function Settings({ snapshot }: { snapshot: HostSnapshot }) {
       </section>
       <UpdateBanner update={u} />
 
+      <section class="section" aria-labelledby="g-window">
+        <h2 id="g-window">Window</h2>
+        <Toggle
+          label="Compact"
+          hint="One line for each app"
+          on={s.compact}
+          disabled={s.error !== null}
+          onChange={(on) => setSetting("compact", on)}
+        />
+        <div class="height" role="group" aria-labelledby="h-label" aria-describedby="h-hint">
+          <div class="toggle">
+            <span class="text">
+              <span id="h-label" style={{ display: "block" }}>
+                Window height
+              </span>
+              <span id="h-hint" class="line wrap" style={{ display: "block" }}>
+                How tall the window grows before the list scrolls
+              </span>
+            </span>
+          </div>
+          <div class="choices">
+            {HEIGHTS.map((h) => (
+              <button
+                key={h.id}
+                class={`small-btn${s.windowHeight === h.id ? " chosen" : ""}`}
+                aria-pressed={s.windowHeight === h.id}
+                title={`${h.px} px`}
+                disabled={s.error !== null}
+                onClick={() => setWindowHeight(h.id)}
+              >
+                {h.text}
+              </button>
+            ))}
+          </div>
+        </div>
+      </section>
+
       {snapshot.apps.length > 0 && (
         <section class="section" aria-labelledby="g-apps">
           <h2 id="g-apps">Shown in N8 Tray</h2>
@@ -135,9 +174,9 @@ export function Settings({ snapshot }: { snapshot: HostSnapshot }) {
           </button>
         </div>
       </section>
-      <p class="say" style={{ margin: "4px 10px 0", padding: 0 }}>
+      <button class="inline-link version" aria-description="Opens About" onClick={() => go({ name: "about" })}>
         N8 Tray {snapshot.version}
-      </p>
+      </button>
     </div>
   );
 }

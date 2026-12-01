@@ -212,7 +212,7 @@ fn the_copy_result_is_announced() {
 }
 
 /// The panel's "Pinned" switch has a name and says whether it is on, in
-/// both states (D42).
+/// both states (D43).
 #[test]
 fn the_panels_pinned_switch_has_a_name_and_a_state() {
     for (state, on) in [("whole", true), ("unpinned", false)] {

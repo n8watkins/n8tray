@@ -119,11 +119,13 @@ pub fn set_setting(
     Ok(())
 }
 
-/// The command for one setting key. The list has no `pinned`, `compact` or
-/// `windowHeight` on purpose: those (D32, D35) are shown by the native window
-/// only, so only native/src/commands.rs takes them.
+/// The command for one setting key. `pinned` and `compact` (D32, D35) are
+/// here since the Tauri window shows them too; the window's height is a name,
+/// not a switch, so it has its own command (`set_window_height`).
 fn setting_command(key: &str, on: bool, app: Option<String>) -> Result<Command, String> {
     Ok(match (key, app) {
+        ("pinned", Some(app)) if !app.is_empty() => Command::SetPinned { app, pinned: on },
+        ("compact", None) => Command::SetCompact(on),
         ("launchAtSignIn", None) => Command::SetLaunchAtSignIn(on),
         ("notifications", None) => Command::SetNotifications(on),
         ("checkUpdates", None) => Command::SetCheckUpdates(on),
@@ -139,18 +141,115 @@ fn setting_command(key: &str, on: bool, app: Option<String>) -> Result<Command, 
     })
 }
 
+/// The window's height limit, by preset name: `short`, `medium` or `tall`
+/// (D35). Anything else is refused, never guessed.
+#[tauri::command]
+pub fn set_window_height(state: State<AppState>, name: String) -> Result<(), String> {
+    state.send(window_height_command(&name)?);
+    Ok(())
+}
+
+fn window_height_command(name: &str) -> Result<Command, String> {
+    n8tray_core::settings::WindowHeight::from_name(name)
+        .map(Command::SetWindowHeight)
+        .ok_or_else(|| format!("unknown window height {name}"))
+}
+
+/// An app's memory warning in MiB, or `None` to turn it off (D38). A value
+/// outside `settings::MEMORY_WARNING_MB` is refused, never clamped.
+#[tauri::command]
+pub fn set_memory_warning(
+    state: State<AppState>,
+    id: String,
+    mb: Option<u64>,
+) -> Result<(), String> {
+    state.send(memory_warning_command(id, mb)?);
+    Ok(())
+}
+
+fn memory_warning_command(app: String, mb: Option<u64>) -> Result<Command, String> {
+    if app.is_empty() {
+        return Err("no app".into());
+    }
+    match mb {
+        Some(mb) if !n8tray_core::settings::MEMORY_WARNING_MB.contains(&mb) => {
+            Err(format!("a memory warning of {mb} MB is out of range"))
+        }
+        _ => Ok(Command::SetMemoryWarning { app, mb }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use n8tray_core::settings::WindowHeight;
 
-    /// The native-only settings are refused here, so today's window cannot
-    /// gain them by accident (D32, D35); native/src/commands.rs accepts them.
+    /// Pinning and compact rows are taken like the native window takes them
+    /// (native/src/commands.rs); the height is a name, so it is not a switch.
     #[test]
-    fn the_native_only_settings_are_not_taken() {
-        assert!(setting_command("compact", true, None).is_err());
+    fn pinned_and_compact_are_taken_and_the_height_is_not_a_switch() {
+        for on in [true, false] {
+            assert_eq!(
+                setting_command("pinned", on, Some("a".into())),
+                Ok(Command::SetPinned {
+                    app: "a".into(),
+                    pinned: on
+                })
+            );
+            assert_eq!(
+                setting_command("compact", on, None),
+                Ok(Command::SetCompact(on))
+            );
+        }
+        assert!(
+            setting_command("pinned", true, None).is_err(),
+            "pinning names an app"
+        );
+        assert!(
+            setting_command("compact", true, Some("a".into())).is_err(),
+            "density is global"
+        );
+        assert!(setting_command("pinned", true, Some(String::new())).is_err());
         assert!(setting_command("windowHeight", true, None).is_err());
-        assert!(setting_command("pinned", true, Some("a".into())).is_err());
         assert!(setting_command("autoStart", true, Some("a".into())).is_ok());
+    }
+
+    #[test]
+    fn the_window_height_takes_only_the_three_preset_names() {
+        for (name, height) in [
+            ("short", WindowHeight::Short),
+            ("medium", WindowHeight::Medium),
+            ("tall", WindowHeight::Tall),
+        ] {
+            assert_eq!(
+                window_height_command(name),
+                Ok(Command::SetWindowHeight(height))
+            );
+        }
+        for name in ["", "Short", "huge", "500"] {
+            assert!(window_height_command(name).is_err(), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn the_memory_warning_is_off_or_a_value_in_range() {
+        assert_eq!(
+            memory_warning_command("a".into(), None),
+            Ok(Command::SetMemoryWarning {
+                app: "a".into(),
+                mb: None
+            })
+        );
+        for mb in [16, 1024, 1_048_576] {
+            assert!(memory_warning_command("a".into(), Some(mb)).is_ok(), "{mb}");
+        }
+        assert!(memory_warning_command(String::new(), Some(1024)).is_err());
+        for mb in [0, 15, 1_048_577] {
+            assert!(
+                memory_warning_command("a".into(), Some(mb)).is_err(),
+                "{mb}"
+            );
+        }
     }
 }
 

@@ -38,11 +38,14 @@ export function AppIcon({
   path,
   level,
   small,
+  tiny,
 }: {
   id: string;
   path: string | null;
   level?: LevelName;
   small?: boolean;
+  /** Compact rows: 18 px. */
+  tiny?: boolean;
 }) {
   const [src, setSrc] = useState<string | null>(id === "n8tray" ? n8tray : null);
   useEffect(() => {
@@ -58,7 +61,7 @@ export function AppIcon({
     };
   }, [id, path]);
   return (
-    <span class={`appicon${small ? " small" : ""}`} aria-hidden="true">
+    <span class={`appicon${small ? " small" : ""}${tiny ? " tiny" : ""}`} aria-hidden="true">
       {src ? <img src={src} alt="" draggable={false} onError={() => setSrc(null)} /> : <GenericIcon />}
       {level && <span class={`dot ${level}`} />}
     </span>

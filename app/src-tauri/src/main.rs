@@ -58,7 +58,23 @@ fn parse_args() -> Args {
     args
 }
 
+/// On Wayland a window cannot be put at a screen position, so it would open
+/// wherever the compositor likes instead of by the panel. Under XWayland it can,
+/// so GDK is told to try X11 first and Wayland after it: a session with no
+/// X server still starts, on Wayland, where the compositor places the window.
+/// This is GDK's own call before GTK starts, not the `GDK_BACKEND` variable,
+/// which every child (the hosted apps, the browser that opens a link, the copy
+/// that restarts) would inherit. A user's own `GDK_BACKEND` still wins.
+#[cfg(target_os = "linux")]
+fn prefer_x11_on_wayland() {
+    if std::env::var_os("GDK_BACKEND").is_none() {
+        gdk::set_allowed_backends("x11,wayland");
+    }
+}
+
 fn main() {
+    #[cfg(target_os = "linux")]
+    prefer_x11_on_wayland();
     let args = parse_args();
     let Some(folders) = Folders::from_env() else {
         eprintln!("N8 Tray: no home folder; set HOME or USERPROFILE");
@@ -129,6 +145,8 @@ fn main() {
             commands::hide_window,
             commands::app_icon,
             commands::set_setting,
+            commands::set_window_height,
+            commands::set_memory_warning,
             commands::host_command,
             commands::open_host,
             commands::open_update,
@@ -141,6 +159,9 @@ fn main() {
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
+            // A tray app: no Dock icon and no app menu on macOS.
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             app.manage(AppState::default());
             tray::create(&handle)?;
 
@@ -158,6 +179,7 @@ fn main() {
                     *events.state::<AppState>().latest.lock().unwrap() = Some(snapshot.clone());
                     let _ = events.emit_to("hub", "snapshot", &*snapshot);
                     tray::update(&events, &snapshot);
+                    hub::snapshot_changed(&events, snapshot.settings.window_height_px);
                 }
                 Event::Notify { title, body } => {
                     use tauri_plugin_notification::NotificationExt;
@@ -241,4 +263,25 @@ fn wait_for_exit(pid: u32, limit: Duration) {
         std::thread::sleep(Duration::from_millis(100));
     }
     warn!("The previous N8 Tray (pid {pid}) did not exit within {limit:?}");
+}
+
+#[cfg(test)]
+mod tests {
+    /// The backend choice must never reach a child process: no re-exec and no
+    /// `GDK_BACKEND` set from here (reading the user's own is fine).
+    #[test]
+    fn main_does_not_re_exec_or_set_the_backend_variable() {
+        let source = include_str!("main.rs");
+        let code = source.split("#[cfg(test)]").next().unwrap();
+        let var = ["GDK", "_BACKEND"].concat();
+        for banned in [
+            format!(".env(\"{var}\""),
+            format!("set_var(\"{var}\""),
+            [".ex", "ec()"].concat(),
+            ["CommandExt", ""].concat(),
+        ] {
+            assert!(!code.contains(&banned), "main.rs has {banned}");
+        }
+        assert!(code.contains("set_allowed_backends(\"x11,wayland\")"));
+    }
 }

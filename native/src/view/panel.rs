@@ -95,7 +95,7 @@ pub const SHOTS: &[super::router::Shot] = &[
         stage: Some(stage_memory_on),
         ..super::router::Shot::of("memory-on", "busy")
     },
-    // Left out of the main view (D42): "Pinned" off; `whole` shows it on.
+    // Left out of the main view (D43): "Pinned" off; `whole` shows it on.
     super::router::Shot {
         app: "voicedock",
         height: WHOLE,

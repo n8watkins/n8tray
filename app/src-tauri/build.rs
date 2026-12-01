@@ -9,6 +9,8 @@ fn main() {
             "hide_window",
             "app_icon",
             "set_setting",
+            "set_window_height",
+            "set_memory_warning",
             "host_command",
             "open_host",
             "open_update",
