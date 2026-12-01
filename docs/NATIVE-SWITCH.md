@@ -21,7 +21,8 @@ If main has moved when you start a lane, check the references you rely on first.
 - Measured on the owner's PC, the native shell costs about 3 MB closed and 5 to 6.6 MB open, against about 66 MB more for today's Tauri window (D33).
 - The Tauri app (`app/src-tauri`, `app/ui`) is what ships, on Windows only: version 0.6.0 is installed on the owner's PC.
   It is built and tested on Windows, macOS and Linux in CI (the Test and App jobs, `.github/workflows/ci.yml`), but App release builds only the Windows installer, and no macOS or Linux build has ever been released (D27).
-- Until the switch the native shell runs only in a home of its own, never writes the sign-in entry, shows no notifications and opens the release page instead of installing updates (D33).
+- Until the switch the native shell runs only in a home of its own, never writes the sign-in entry and opens the release page instead of installing updates (D33).
+- The native shell shows the host's notifications as Windows toasts (lane `notify`; amendment to D33).
 
 The stages, from the owner's plan, with the macOS and Linux work added:
 
@@ -94,9 +95,10 @@ The stages, from the owner's plan, with the macOS and Linux work added:
 ### Notifications
 
 - **Tauri:** `tauri-plugin-notification` shows the host's `Event::Notify` (an app that stopped, a memory problem the user set; `app/src-tauri/src/main.rs:159` to `:172`).
-- **Native:** logs them only (`native/src/shell.rs:167` to `:171`).
-- **Missing:** a Windows toast from the native shell.
-  An unpackaged Win32 app's toasts need an AppUserModelID on its Start menu shortcut, which the installer writes; the native shell must use the same ID as today's shortcut so the user's notification settings for N8 Tray carry over.
+- **Native:** shows them as Windows toasts (`native/src/notify.rs`, `crates/n8tray-platform/src/win/toast.rs`).
+  An unpackaged Win32 app's toasts need an AppUserModelID on its Start menu shortcut, which the installer writes; the real home uses the same ID as today's shortcut (`com.n8watkins.n8tray`) so the user's notification settings for N8 Tray carry over, and warns once in the log if that shortcut is missing.
+  A home of its own uses `com.n8watkins.n8tray.test`, registered under the current user at its first toast; toasts from a test home are best effort and logged as unverified.
+  Windows drops toasts from an unknown sender silently, so such a toast is logged as unverified, not as shown.
 
 ### Hosted apps: the lease and the contract
 
