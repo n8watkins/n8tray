@@ -177,6 +177,9 @@ fn main() {
     if !n8tray_platform::session::watch_end(|| {
         info!("The Windows session ends; {PRODUCT_NAME} is ended on purpose");
         ended_on_purpose();
+        // Windows ends the process right after this: write the log out now
+        // (later lines are dropped, which is fine at the end).
+        drop(lock(&LOG).take());
     }) {
         warn!("The end of the Windows session cannot be watched");
     }
