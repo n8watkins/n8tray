@@ -15,13 +15,26 @@ Apps that ask for it still get told when memory runs low, so they can free some.
 N8 Tray is being renamed Traybay.
 Released builds and this repository still say N8 Tray for now.
 
-| Windows | macOS | Linux |
-|---|---|---|
-| Native app coming (built with Slint); today's app until then | Planned: today's Tauri app, not yet released there | Planned: today's Tauri app, not yet released there |
+Three systems run it, in two shells:
 
-On Windows the native build uses much less memory.
-For example, N8 Tray's window measured 66 MB in the current app and about 5 MB native.
-On macOS and Linux the apps use the cross-platform (Tauri) version, and new features usually reach Windows first.
+- **Windows: the native app.**
+  It is built with Slint and has no web view, so it uses much less memory.
+  For example, N8 Tray's window measured 66 MB in the current app and about 5 MB native.
+  It ships with the switch to the native build; until then, the released Windows app is still the Tauri one.
+- **macOS and Linux: the same app in a web view.**
+  It runs in the system's web view (WKWebView on macOS, WebKitGTK on Linux).
+  Not released there yet.
+- New features reach Windows first; macOS and Linux get them in later batches.
+
+[docs/PARITY.md](docs/PARITY.md) lists every window feature and which shell has it.
+
+### First open on a Mac
+
+The Mac app is not signed with an Apple Developer ID and is not notarized by Apple, so macOS asks you to approve it once.
+On macOS 15 and later, open System Settings, Privacy & Security, click "Open Anyway" under the message about Traybay, then confirm.
+On older versions, Control-click the app and choose Open.
+Updates after that install without this prompt.
+A Mac managed by a company may not allow apps that are not notarized, and then Traybay cannot run there.
 
 ## Status
 
