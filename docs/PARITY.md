@@ -1,0 +1,120 @@
+# Window features by shell
+
+This page lists every feature of the window and which shell has it.
+N8 Tray is renamed Traybay in the plan; the window still says N8 Tray until the rename ships.
+The list was written by reading the code on `main`, not from the release notes.
+Keep it in step when a window feature changes.
+
+## The two shells
+
+- **Windows (native):** `native/ui` (Slint) with `native/src/view`, with no web view.
+  It ships with the switch to the native build (plan stage 4); until then the released Windows app is the Tauri one.
+- **macOS and Linux (Tauri):** `app/ui` (Preact) with `app/src-tauri`, the same app in a web view (WKWebView on macOS, WebKitGTK on Linux).
+  Its first release is planned (plan stage 4c) and not published yet.
+
+Both shells run the same host (`n8tray-core`) and read the same snapshot, so a feature the host provides works in both.
+This table covers the window only.
+
+Every row marked Yes for Windows (native) ships with the switch; none of the native window is released yet.
+
+"Since" gives the release that CHANGELOG.md names for the Tauri window.
+Where CHANGELOG names no release, the cell says "not dated".
+
+## Hub: the main window
+
+| Feature | Windows (native) | macOS and Linux (Tauri) | Since / note |
+|---|---|---|---|
+| Status button with its headline; opens Details | Yes | Yes | 0.2.0 |
+| Status pill in the title bar | Yes | Yes | 0.2.0 |
+| Settings gear and Hide button | Yes | Yes | 0.2.0 |
+| One row per app: name, state line, memory, 15-minute sparkline | Yes | Yes | 0.2.0 |
+| One Start or Stop per row; a second click confirms | Yes | Yes | 0.2.0 |
+| Manifests that could not be read, listed in the hub | Yes | Yes | 0.2.0 |
+| Update banner with its download action | Yes | Yes | 0.2.0 |
+| Notice while the PowerShell N8 Tray runs, with "Learn more" | Yes | Yes | 0.3.0 |
+| Running apps listed first | Yes | Yes | 0.3.0 |
+| N8 Tray's own row: its memory and its window's memory | Yes | Yes | 0.2.0 |
+| Footer: Start at sign-in, History, Log | Yes | Yes | 0.2.0 |
+| Pinned apps only in the main view, with an "N more" line | Yes | No | D32; not dated; the Tauri hub shows every hosted app |
+| Window opens at the tray icon | Yes | Yes | Wayland placement is in lane `tauri-catch-up` |
+
+## Panel: one app
+
+| Feature | Windows (native) | macOS and Linux (Tauri) | Since / note |
+|---|---|---|---|
+| Title bar: Back, icon, name, state, Start or Stop, Restart, Hide | Yes | Yes | 0.2.0 |
+| State: state line, detail, memory and CPU, GPU, description, attention notes | Yes | Yes | 0.2.0 |
+| Components, each with its own actions | Yes | Yes | 0.2.0 |
+| Last 15 minutes chart, with a link to 24 hours and 7 days | Yes | Yes | 0.2.0 |
+| Processes table with a verdict on each | Yes | Yes | 0.2.0 |
+| Open items: settings, log, folder, readme, and the manifest's menu items | Yes | Yes | 0.2.0 |
+| In N8 Tray: Start with N8 Tray, Show in N8 Tray, Turned on | Yes | Yes | 0.2.0 |
+| Memory warning switch with presets (D38) | Yes | No | D38; lane `tauri-catch-up` names it |
+| Version line | Yes | Yes | not dated |
+
+## Status details
+
+| Feature | Windows (native) | macOS and Linux (Tauri) | Since / note |
+|---|---|---|---|
+| Overall: status, apps running, pressure sent, N8's memory, this window's memory | Yes | Yes | 0.2.0 |
+| Copy status, with a confirmation | Yes | Yes | not dated |
+| Apps table: state, memory, CPU, since | Yes | Yes | 0.2.0 |
+| Problems: manifests that could not be read | Yes | Yes | 0.2.0 |
+| Recent warnings | Yes | Yes | not dated |
+| Open tray log and Open tray folder | Yes | Yes | 0.2.0 |
+
+## Resource history
+
+| Feature | Windows (native) | macOS and Linux (Tauri) | Since / note |
+|---|---|---|---|
+| 24 hours and 7 days ranges, one section per app and one for N8 Tray | Yes | Yes | 0.2.0 |
+| Opened for one app from its panel | Yes | Yes | 0.2.0 |
+
+## Settings
+
+| Feature | Windows (native) | macOS and Linux (Tauri) | Since / note |
+|---|---|---|---|
+| Start at sign-in | Yes | Yes | 0.2.0 |
+| Notifications, for problems only, once each | Yes | Yes | not dated; Windows shows toasts, Tauri uses the system's notification plugin |
+| Check for updates, Beta versions, Check now | Yes | Yes | 0.2.0 for updates; beta not dated |
+| Shown in N8 Tray: one switch per app | Yes | Yes | 0.2.0 |
+| Files: Settings file, Reload settings, Tray folder, Tray log | Yes | Yes | not dated |
+| Banner when the settings file cannot be read | Yes | Yes | not dated |
+| Compact rows (D35) | Yes | No | D35; lane `tauri-catch-up` names it |
+| Window height: Short (400 px), Medium (500 px), Tall (600 px) (D35) | Yes | No | D35; lane `tauri-catch-up` names it |
+| The version line opens About | Yes | No | The Tauri version line is text only |
+
+## About
+
+| Feature | Windows (native) | macOS and Linux (Tauri) | Since / note |
+|---|---|---|---|
+| About N8 Tray: the version, and the release page while an update is named | Yes | No | Native only; no lane names it yet |
+
+## All apps
+
+| Feature | Windows (native) | macOS and Linux (Tauri) | Since / note |
+|---|---|---|---|
+| Two groups: "In the main view" and "Not in the main view" | Yes | No | D32; reached from the "N more" line |
+| Pin or Unpin per app, and Start or Stop per row | Yes | No | D32; lane `tauri-catch-up` names pins, not this view |
+
+## Every view
+
+| Feature | Windows (native) | macOS and Linux (Tauri) | Since / note |
+|---|---|---|---|
+| Escape goes back; in the hub it hides the window | Yes | Yes | 0.6.0 fixed Escape right after opening a panel |
+| Keyboard: Tab order and arrow keys in lists | Yes | Yes | not dated |
+| Screen reader names and roles for every control | Yes | Yes | Native: a UI Automation test on Windows; Tauri: an accessibility scan |
+| Light, dark and High Contrast | Yes | Yes | Tauri: `npm run screens` in `app/ui` |
+
+## What the Tauri window lacks
+
+- Pins, the "N more" line and the All apps view (D32).
+- Compact rows and the window height limit (D35).
+- The memory warning switch for each app (D38).
+- The About view.
+
+Lane `tauri-catch-up` (plan milestone M1) names pins, compact rows, the height limit and the memory warning.
+It does not name the All apps view or About, so those need a decision before the Tauri window can match the native one.
+When this page was written, branch `feat/tauri-catch-up` had no commits beyond `main`.
+
+Things both shells have outside the window, such as the tray menu and the tray icon, are not in this table.
