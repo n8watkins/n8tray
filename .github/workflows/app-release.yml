@@ -106,6 +106,14 @@ jobs:
             echo "::error::No signed installer for $VERSION:"; ls -la target/release/bundle/nsis || true
             exit 1
           fi
+          # The signature must name this version in its trusted comment
+          # (`tauri build` signs with it, as `tauri signer sign --app-version`
+          # does): the native shell's updater refuses an update signed without
+          # it, and 0.6.x's updater accepts it when it matches the feed.
+          if ! base64 -d "$setup.sig" | awk -F '\t' -v want="version:${VERSION}" '/^trusted comment: /{for(i=1;i<=NF;i++) if($i==want) found=1} END{exit !found}'; then
+            echo "::error::The signature of $setup does not name version $VERSION:"; base64 -d "$setup.sig" | grep '^trusted comment' || true
+            exit 1
+          fi
           cp "$setup" "app-release/N8Tray_${VERSION}_x64-setup.exe"
           cp "$setup.sig" "app-release/N8Tray_${VERSION}_x64-setup.exe.sig"
           ls -la app-release

@@ -63,6 +63,18 @@ pub struct Shell {
     exit_code: i32,
 }
 
+/// Starts the host for `folders`, its events going to the shell: at start,
+/// and again in place after an update's setup did not start.
+pub fn start_host(folders: &Folders) -> Result<HostHandle, String> {
+    let mut options = n8tray_core::host::Options::new(folders.clone());
+    options.check_updates = true;
+    // The native shell never touches the sign-in entry: the installed app
+    // owns it until the switch (D33). `None` leaves it alone.
+    options.autostart_command = None;
+    n8tray_core::host::start(options, |event| defer(move |s| s.on_event(event)))
+        .map_err(|e| e.to_string())
+}
+
 /// Puts a new shell on this thread.
 pub fn install(folders: Folders) {
     let shell = Shell {
@@ -203,6 +215,7 @@ impl Shell {
         match intent::resolve(intent, self.latest.as_deref(), &self.folders) {
             Ok(Effect::Send(command)) => self.send(command),
             Ok(Effect::Open(target)) => crate::open::open(&target),
+            Ok(Effect::InstallUpdate) => self.install_update(),
             Ok(Effect::Press {
                 app,
                 action,
@@ -307,14 +320,7 @@ impl Shell {
             Clicked::Settings => self.open_host("settings"),
             Clicked::Folder => self.open_host("folder"),
             Clicked::Log => self.open_host("log"),
-            Clicked::Update => {
-                // Installing in place is the Tauri updater's (D27) until a
-                // later lane: here Install opens the release page.
-                match commands::open_update(snapshot.as_deref()) {
-                    Ok(url) => crate::open::open(&url),
-                    Err(e) => warn!("Install update: {e}"),
-                }
-            }
+            Clicked::Update => self.install_update(),
             Clicked::Restart => self.restart(),
             Clicked::Exit => {
                 info!("Exit from the tray menu; apps keep running");
@@ -331,6 +337,85 @@ impl Shell {
                 }
             }
             Clicked::Nothing => {}
+        }
+    }
+
+    /// Install update, from the window or the tray menu: downloads, verifies
+    /// and installs the available update (`crate::update`). Until lane
+    /// `switch` that needs `N8TRAY_UPDATE_FEED`; without it the release page
+    /// opens, as before.
+    pub fn install_update(&mut self) {
+        if !crate::update::installs_enabled() {
+            info!("Installing in place waits for the switch (D33); opening the release page");
+            match commands::open_update(self.latest.as_deref()) {
+                Ok(url) => crate::open::open(&url),
+                Err(e) => warn!("Install update: {e}"),
+            }
+            return;
+        }
+        let Some(host) = &self.host else {
+            warn!("Install update: the host is not running");
+            return;
+        };
+        let channel = match self.latest.as_deref().map(|s| s.update.channel.as_str()) {
+            Some("beta") => n8tray_core::settings::Channel::Beta,
+            _ => n8tray_core::settings::Channel::Stable,
+        };
+        crate::update::install_on_click(
+            channel,
+            host.sender(),
+            // The verified setup is ready: stop the host (its lock and lease
+            // are released; apps keep running), then the worker starts it.
+            |stopped| {
+                defer(move |s| {
+                    info!(
+                        "Stopping the host for the update (its lock and lease are released; apps keep running)"
+                    );
+                    s.shutdown();
+                    let _ = stopped.send(());
+                });
+            },
+            |started, ticket| defer(move |s| s.after_hand_off(started, ticket)),
+        );
+    }
+
+    /// The setup started, or did not. Started: this copy exits at once, as
+    /// the Tauri plugin does, so the copy the setup starts finds the
+    /// single-instance name and the tray free. Not started: the host starts
+    /// again in place and shows the failure; if even that fails, N8 Tray
+    /// exits with code 1 so the next start is clean.
+    fn after_hand_off(
+        &mut self,
+        started: Result<(), n8_update::Error>,
+        ticket: crate::update::Ticket,
+    ) {
+        match started {
+            Ok(()) => {
+                ticket.handed_off();
+                info!("{PRODUCT_NAME} exits for the update's setup");
+                self.hub.close();
+                drop(self.tray.take());
+                crate::exit_now(0);
+            }
+            Err(e) => {
+                tracing::error!("The update's setup did not start: {e}");
+                match start_host(&self.folders) {
+                    Ok(host) => {
+                        info!("The host started again after the failed update");
+                        let sender = host.sender();
+                        self.set_host(host);
+                        ticket.fail(Some(sender), format!("the setup did not start: {e}"));
+                    }
+                    Err(again) => {
+                        tracing::error!(
+                            "The host could not start again ({again}); {PRODUCT_NAME} exits"
+                        );
+                        drop(ticket);
+                        self.exit_code = 1;
+                        self.exit();
+                    }
+                }
+            }
         }
     }
 

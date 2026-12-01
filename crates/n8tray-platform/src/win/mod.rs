@@ -8,6 +8,7 @@ pub mod gpu;
 pub mod job;
 pub mod locale;
 pub mod process;
+pub mod session;
 pub mod single;
 pub mod system;
 pub mod theme;

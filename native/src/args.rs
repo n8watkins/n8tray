@@ -16,6 +16,9 @@ pub struct Args {
     pub restart_after: Option<u32>,
     /// Import the PowerShell N8 Tray's settings file, then exit.
     pub import_settings: Option<String>,
+    /// Test builds only (the `test-updates` feature): install the update as
+    /// a click would, once started. Other builds read it and do nothing.
+    pub install_update: bool,
 }
 
 /// Reads the arguments after the program's name. Unknown ones are ignored,
@@ -31,6 +34,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Args {
             "--show" => out.show = true,
             "--restart-after" => out.restart_after = it.next().and_then(|p| p.parse().ok()),
             "--import-settings" => out.import_settings = it.next(),
+            "--install-update" => out.install_update = true,
             _ => {}
         }
     }
@@ -57,6 +61,7 @@ mod tests {
         assert!(parse_str("--autostart").autostart);
         assert!(parse_str("--hide").hide);
         assert!(parse_str("--show").show);
+        assert!(parse_str("--install-update").install_update);
         let all = parse_str("--autostart --show --hide --exit");
         assert!(all.autostart && all.show && all.hide && all.exit);
     }

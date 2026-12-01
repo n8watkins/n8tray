@@ -33,6 +33,7 @@ pub mod legacy;
 pub mod locale;
 pub mod memory;
 pub mod process;
+pub mod session;
 pub mod signal;
 pub mod single;
 pub mod spawn;
