@@ -11,23 +11,26 @@
 #   build    builds the native installer from the commit, from scratch (no build
 #            cache: a build of an unreviewed commit must leave nothing behind
 #            that a later signed build could restore); no secrets, read-only.
-#   sign     signs it. A real run (from main, not a dry run) signs with the
-#            updater key, the same key as App release, so the installed apps
-#            accept it, and only then does this job see the key. Any other run
-#            signs with a throwaway key made on the spot and checks against that
-#            key's public half. Read-only.
+#   sign-real       a real run (from main, not a dry run) signs with the updater
+#                   key, the same key as App release, so the installed apps
+#                   accept it. The only job that names the secrets, and it is
+#                   skipped (not even started) in every other run.
+#   sign-throwaway  any other run signs with a throwaway key made on the spot
+#                   and checks against that key's public half. Read-only.
 #   feed     checks the signature, writes the feed and the checksums, and looks
 #            for name clashes; read-only.
 #   publish  uploads to the "beta" release; the only job that can write. Skipped
 #            by a dry run, which therefore leaves nothing published.
 #
 # What lands on the beta release: N8Tray_<version>_x64-setup.exe, its .sig,
-# N8Tray_<version>_SHA256SUMS.txt and beta-<version>.json (names that carry the
-# version, so a published candidate is never replaced) and beta.json, the feed
-# every installed copy reads, the only file that is ever replaced. It is
-# replaced last, by renaming beta-<version>.json, so a failure before that
-# leaves the old feed in place. A name that is already there must have the same
-# bytes (a rerun of a failed publish), otherwise the run stops.
+# N8Tray_<version>_SHA256SUMS.txt and feed-<version>.json (names that carry the
+# version, so a published candidate is never replaced; the last is the lasting
+# record of this candidate's feed) and beta.json, the feed every installed copy
+# reads, the only file that is ever replaced. It is replaced last: a copy of the
+# feed is uploaded as beta-<version>.json and renamed to beta.json (so that name
+# does not stay), and a failure before that leaves the old feed in place. A name
+# that is already there must have the same bytes (a rerun of a failed publish),
+# otherwise the run stops.
 #
 # The signature carries the signed version in its trusted comment
 # (`tauri signer sign --app-version`), which the native updater (n8-update)
@@ -80,6 +83,11 @@ jobs:
       sha: ${{ steps.inputs.outputs.sha }}
       real: ${{ steps.inputs.outputs.real }}
     steps:
+      # The workflow's own ref (the version comparison is a script of this repo).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: scripts
+          persist-credentials: false
       # The inputs reach the shell only through the environment, and only after
       # they are known to be plain.
       - name: The version, the commit and where this runs from
@@ -123,8 +131,8 @@ jobs:
           out="$(gh release download beta --repo "$GITHUB_REPOSITORY" --pattern beta.json --output - 2>&1)" && rc=0 || rc=$?
           if [ "$rc" -eq 0 ]; then
             current="$(printf '%s' "$out" | jq -r .version)"
-            newest="$(printf '%s\n%s\n' "$current" "$VERSION" | sort -V | tail -n 1)"
-            if [ "$newest" != "$VERSION" ]; then
+            # SemVer order, as the native updater compares (0.7.0-rc.2 < 0.7.0).
+            if [ "$(node scripts/semver-compare.mjs "$VERSION" "$current")" = "-1" ]; then
               echo "::error::The beta feed names $current; $VERSION is older."
               exit 1
             fi
@@ -178,6 +186,17 @@ jobs:
             echo "::warning::cargo build failed (attempt $attempt of 3)"; sleep $((attempt * 20))
           done
           exit 1
+      # D44: the exe that ships must not contain the updater's test input (a
+      # throwaway key, plain HTTP on 127.0.0.1, a start that fails on purpose);
+      # the build above passes no --features, and this proves it, as the Native
+      # job does for the build it uploads.
+      - name: The release build has no update test input
+        shell: pwsh
+        run: |
+          $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("native\target\release\n8tray-native.exe"))
+          foreach ($marker in "n8-update: loopback-http test feature compiled in", "N8TRAY_TEST_FAIL_STARTS") {
+            if ($text.Contains($marker)) { throw "n8tray-native.exe contains the update test input ($marker)" }
+          }
       - name: Build the installer
         shell: pwsh
         run: |
@@ -202,13 +221,15 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  sign:
-    name: Sign
+  # The only job that names the secrets, and it does not run at all unless this
+  # is a real run (from main, not a dry run): a dry run's job list and messages
+  # never carry them.
+  sign-real:
+    name: Sign with the updater key
     needs: [check, build]
+    if: needs.check.outputs.real == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    env:
-      REAL: ${{ needs.check.outputs.real }}
     steps:
       # The workflow's own ref, never the built commit: the code that touches
       # the key is the code that was reviewed. The installer is only data here.
@@ -223,14 +244,12 @@ jobs:
       - run: npm ci --prefix app/ui --ignore-scripts
       # The scripts that write and check the feed, tested before the key is used
       # (these steps never see it).
-      - run: node --test scripts/updater-feed.test.mjs scripts/verify-updater-signature.test.mjs
+      - run: node --test scripts/updater-feed.test.mjs scripts/verify-updater-signature.test.mjs scripts/semver-compare.test.mjs
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: rc-unsigned
           path: rc-unsigned
-      # Only a real run (from main, not a dry run) passes the key to a step.
-      - name: Sign with the updater key
-        if: env.REAL == 'true'
+      - name: Sign
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -242,23 +261,53 @@ jobs:
           # The key and its password reach the CLI through the environment only
           # (never the command line); nothing here prints either.
           app/ui/node_modules/.bin/tauri signer sign --app-version "$VERSION" "rc-unsigned/N8Tray_${VERSION}_x64-setup.exe" > /dev/null
-          cp app/src-tauri/tauri.conf.json rc-unsigned/pubkey-conf.json
-      # A dry run proves the signing and the checks with a key made here, which
-      # nothing trusts: its feed would be refused by every installed copy.
-      - name: Sign with a throwaway key (not a real run)
-        if: env.REAL != 'true'
+      # The key is out of the picture from here on; this is what the apps do,
+      # against the key built into the app (this checkout's tauri.conf.json).
+      - name: The signature verifies against the app's key
+        run: |
+          setup="rc-unsigned/N8Tray_${VERSION}_x64-setup.exe"
+          node scripts/verify-updater-signature.mjs --file "$setup" --sig "$setup.sig" \
+            --pubkey-conf app/src-tauri/tauri.conf.json --version "$VERSION"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rc-signature
+          path: rc-unsigned/*.sig
+          if-no-files-found: error
+          retention-days: 14
+
+  # Every other run (a dry run, or any run from another branch) proves the
+  # signing and the checks with a key made here, which nothing trusts: its feed
+  # would be refused by every installed copy. No secret is named in this job.
+  sign-throwaway:
+    name: Sign with a throwaway key
+    needs: [check, build]
+    if: needs.check.outputs.real != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - run: npm ci --prefix app/ui --ignore-scripts
+      - run: node --test scripts/updater-feed.test.mjs scripts/verify-updater-signature.test.mjs scripts/semver-compare.test.mjs
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rc-unsigned
+          path: rc-unsigned
+      - name: Sign
         run: |
           app/ui/node_modules/.bin/tauri signer generate --ci -w "$RUNNER_TEMP/throwaway.key" > /dev/null
           jq -n --arg pubkey "$(cat "$RUNNER_TEMP/throwaway.key.pub")" '{plugins: {updater: {pubkey: $pubkey}}}' > rc-unsigned/pubkey-conf.json
           TAURI_SIGNING_PRIVATE_KEY="$(cat "$RUNNER_TEMP/throwaway.key")" TAURI_SIGNING_PRIVATE_KEY_PASSWORD="" \
             app/ui/node_modules/.bin/tauri signer sign --app-version "$VERSION" "rc-unsigned/N8Tray_${VERSION}_x64-setup.exe" > /dev/null
-      # The key is out of the picture from here on; this is what the apps do.
-      - name: The signature verifies against the public key
+      - name: The signature verifies against the throwaway public key
         run: |
           setup="rc-unsigned/N8Tray_${VERSION}_x64-setup.exe"
           node scripts/verify-updater-signature.mjs --file "$setup" --sig "$setup.sig" \
             --pubkey-conf rc-unsigned/pubkey-conf.json --version "$VERSION"
-          if [ "$REAL" = "true" ]; then cmp rc-unsigned/pubkey-conf.json app/src-tauri/tauri.conf.json; fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rc-signature
@@ -268,9 +317,12 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # Whichever of the two signing jobs ran (the other is skipped, which is not a
+  # failure); a failed or cancelled job stops the feed.
   feed:
     name: The feed and the checksums
-    needs: [check, build, sign]
+    needs: [check, build, sign-real, sign-throwaway]
+    if: always() && !failure() && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -305,12 +357,15 @@ jobs:
             --url "https://github.com/$GITHUB_REPOSITORY/releases/download/beta/$setup" \
             --sig "rc-files/$setup.sig"
           cat "rc-feed/beta-$VERSION.json"
+          # The same bytes twice: beta-<version>.json is renamed to beta.json when
+          # the feed is swapped, feed-<version>.json stays as the lasting record.
+          cp "rc-feed/beta-$VERSION.json" "rc-feed/feed-$VERSION.json"
           # A published candidate is never replaced: a file that is already on the
           # beta release must have the same bytes (a rerun of a failed publish);
           # anything else stops the run, a dry run too.
           if out="$(gh release view beta --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' 2>&1)"; then
             printf '%s\n' "$out" > existing.txt
-            for file in rc-files/* "rc-feed/beta-$VERSION.json"; do
+            for file in rc-files/* "rc-feed/feed-$VERSION.json" "rc-feed/beta-$VERSION.json"; do
               name="$(basename "$file")"
               if grep -Fxq "$name" existing.txt; then
                 gh release download beta --repo "$GITHUB_REPOSITORY" --pattern "$name" --output "remote-$name"
@@ -374,7 +429,17 @@ jobs:
           names="$(gh release view beta --repo "$repo" --json assets --jq '.assets[].name')"
           # Never --clobber these: the feed job checked that a file that is already
           # there has the same bytes, so it is skipped; anything else is uploaded.
-          for file in rc-release/rc-files/* "rc-release/rc-feed/$feed"; do
+          # feed-<version>.json is the lasting copy of this candidate's feed;
+          # beta-<version>.json is renamed to beta.json below, so it is only
+          # needed (and only uploaded) while beta.json is not already this feed.
+          identical=false
+          if gh release download beta --repo "$repo" --pattern beta.json --output current.json 2> /dev/null \
+            && [ "$(sha256sum < current.json)" = "$(sha256sum < "rc-release/rc-feed/$feed")" ]; then
+            identical=true
+          fi
+          files=(rc-release/rc-files/* "rc-release/rc-feed/feed-$VERSION.json")
+          if [ "$identical" != "true" ]; then files+=("rc-release/rc-feed/$feed"); fi
+          for file in "${files[@]}"; do
             if printf '%s\n' "$names" | grep -Fxq "$(basename "$file")"; then
               echo "$(basename "$file") is already on the release."
             else
@@ -385,8 +450,7 @@ jobs:
           # which is a metadata change, so the feed is missing for a moment only,
           # and nothing before this point touched it.
           asset_id() { gh api "repos/$repo/releases/tags/beta" --jq ".assets[] | select(.name == \"$1\") | .id"; }
-          if gh release download beta --repo "$repo" --pattern beta.json --output current.json 2> /dev/null \
-            && [ "$(sha256sum < current.json)" = "$(sha256sum < "rc-release/rc-feed/$feed")" ]; then
+          if [ "$identical" = "true" ]; then
             echo "beta.json already is this candidate's feed."
           else
             old="$(asset_id beta.json)"
