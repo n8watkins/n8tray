@@ -38,8 +38,17 @@ path = "src/main.rs"
 default = ["software"]
 software = ["slint/renderer-software"]
 skia-software = ["slint/renderer-skia-software"]
+# Test builds only (CI's Native update job): trusts the throwaway public key
+# in N8TRAY_TEST_UPDATE_PUBKEY at compile time instead of N8 Tray's, accepts
+# a feed on this computer over plain HTTP, and reads the test-only switches
+# (`--install-update`, `N8TRAY_TEST_FAIL_STARTS`; `update.rs`). A release
+# build never turns it on, and CI refuses a release exe that contains it.
+test-updates = ["n8-update/loopback-http"]
 
 [dependencies]
+# The self-updater's mechanism (feed, download, minisign check, the NSIS
+# setup's arguments, the start counter), shared with Scribe; by release tag.
+n8-update = { git = "https://github.com/n8watkins/native-kit", tag = "v0.1.0" }
 n8tray-core = { path = "../crates/n8tray-core" }
 n8tray-platform = { path = "../crates/n8tray-platform" }
 chrono = { version = "0.4.45", default-features = false, features = ["std", "clock"] }
@@ -61,6 +70,13 @@ tray-icon = "0.27.0"
 # info, which build.rs turns on in debug and test builds.
 [dev-dependencies]
 i-slint-backend-testing = "=1.19.1"
+# The updater's tests serve a feed on 127.0.0.1 and sign setups with keys
+# made in the test (`update::tests`). Dev-dependency features reach only test
+# builds (resolver 3), never `cargo build --release`.
+base64 = "0.23.1"
+minisign = "0.7.9"
+n8-update = { git = "https://github.com/n8watkins/native-kit", tag = "v0.1.0", features = ["loopback-http"] }
+tempfile = "3"
 
 # The Windows test reads the live window's UI Automation tree, as Narrator
 # does (`view::a11y`); the version is the lockfile's (slint's winit backend).

@@ -67,9 +67,10 @@ pub enum Intent {
         kind: String,
         key: String,
     },
-    /// Install the available update, or try again after it failed. Until the
-    /// native shell installs in place (D27), the release page opens, as the
-    /// tray menu's "Install update" does.
+    /// Install the available update, or try again after it failed, as the
+    /// tray menu's "Install update" does (`Shell::install_update`: until lane
+    /// `switch` it installs only with `N8TRAY_UPDATE_FEED` set, and opens the
+    /// release page otherwise).
     InstallUpdate,
 }
 
@@ -114,6 +115,8 @@ pub enum Effect {
         action: String,
         component: Option<String>,
     },
+    /// Install the available update (`Shell::install_update`).
+    InstallUpdate,
 }
 
 /// Why Start at sign-in is not changed (`tray::SIGN_IN_EDITABLE`).
@@ -167,9 +170,14 @@ pub fn resolve(
                 component,
             })
         }
-        Intent::OpenHost(HostTarget::ReleasePage) | Intent::InstallUpdate => {
+        Intent::OpenHost(HostTarget::ReleasePage) => {
             commands::open_update(snapshot).map(Effect::Open)
         }
+        // Only while the snapshot names a newer version, as the button shows.
+        Intent::InstallUpdate => snapshot
+            .and_then(|s| s.update.available.as_ref())
+            .map(|_| Effect::InstallUpdate)
+            .ok_or_else(|| "no update".into()),
         Intent::OpenHost(target) => {
             let name = match target {
                 HostTarget::Log => "log",
@@ -520,10 +528,19 @@ mod tests {
             resolved(Intent::OpenHost(HostTarget::ReleasePage), &s).ok(),
             release.clone().map(Effect::Open)
         );
+        // Install goes to the shell, which installs or opens the page.
+        assert!(s.update.available.is_some());
         assert_eq!(
-            resolved(Intent::InstallUpdate, &s).ok(),
-            release.map(Effect::Open)
+            resolved(Intent::InstallUpdate, &s),
+            Ok(Effect::InstallUpdate)
         );
+        let mut none = s.clone();
+        none.update.available = None;
+        assert_eq!(
+            resolved(Intent::InstallUpdate, &none),
+            Err("no update".into())
+        );
+        assert!(release.is_some());
         for name in ["log", "folder", "settings", "release"] {
             assert!(HostTarget::from_name(name).is_some(), "{name}");
         }

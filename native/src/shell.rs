@@ -203,6 +203,7 @@ impl Shell {
         match intent::resolve(intent, self.latest.as_deref(), &self.folders) {
             Ok(Effect::Send(command)) => self.send(command),
             Ok(Effect::Open(target)) => crate::open::open(&target),
+            Ok(Effect::InstallUpdate) => self.install_update(),
             Ok(Effect::Press {
                 app,
                 action,
@@ -307,14 +308,7 @@ impl Shell {
             Clicked::Settings => self.open_host("settings"),
             Clicked::Folder => self.open_host("folder"),
             Clicked::Log => self.open_host("log"),
-            Clicked::Update => {
-                // Installing in place is the Tauri updater's (D27) until a
-                // later lane: here Install opens the release page.
-                match commands::open_update(snapshot.as_deref()) {
-                    Ok(url) => crate::open::open(&url),
-                    Err(e) => warn!("Install update: {e}"),
-                }
-            }
+            Clicked::Update => self.install_update(),
             Clicked::Restart => self.restart(),
             Clicked::Exit => {
                 info!("Exit from the tray menu; apps keep running");
@@ -331,6 +325,51 @@ impl Shell {
                 }
             }
             Clicked::Nothing => {}
+        }
+    }
+
+    /// Install update, from the window or the tray menu: downloads, verifies
+    /// and installs the available update (`crate::update`). Until lane
+    /// `switch` that needs `N8TRAY_UPDATE_FEED`; without it the release page
+    /// opens, as before.
+    pub fn install_update(&mut self) {
+        if !crate::update::installs_enabled() {
+            info!("Installing in place waits for the switch (D33); opening the release page");
+            match commands::open_update(self.latest.as_deref()) {
+                Ok(url) => crate::open::open(&url),
+                Err(e) => warn!("Install update: {e}"),
+            }
+            return;
+        }
+        let Some(host) = &self.host else {
+            warn!("Install update: the host is not running");
+            return;
+        };
+        let channel = match self.latest.as_deref().map(|s| s.update.channel.as_str()) {
+            Some("beta") => n8tray_core::settings::Channel::Beta,
+            _ => n8tray_core::settings::Channel::Stable,
+        };
+        crate::update::install_on_click(channel, host.sender(), |installer| {
+            defer(move |s| s.hand_off_update(installer));
+        });
+    }
+
+    /// The verified setup is ready: stop the host (its lock and lease are
+    /// released; apps keep running), start the setup and exit, so it can
+    /// replace this exe and start it again. If the setup does not start, N8
+    /// Tray starts again on its own, with a host.
+    fn hand_off_update(&mut self, installer: n8_update::Installer) {
+        match crate::update::hand_off(installer, || self.shutdown()) {
+            Ok(()) => {
+                info!("{PRODUCT_NAME} exits for the update's setup");
+                let _ = slint::quit_event_loop();
+            }
+            Err(e) => {
+                tracing::error!(
+                    "The update's setup did not start ({e}); restarting {PRODUCT_NAME}"
+                );
+                self.restart();
+            }
         }
     }
 

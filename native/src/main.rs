@@ -30,6 +30,7 @@ mod recent;
 mod report;
 mod shell;
 mod tray;
+mod update;
 mod view;
 mod window;
 
@@ -159,6 +160,35 @@ fn main() {
         warn!("Could not tell whether another copy runs; starting as the first one");
     }
 
+    // Counted only by the copy that holds the single-instance name: a launch
+    // that forwards to the running copy never counts. A start counts as
+    // failed until its event loop has run for update::HEALTHY_AFTER.
+    let mut guard = update::begin_start(&folders);
+    // Safe mode, before anything else that could fail: after two failed
+    // starts, a newer signed version is installed even with checks off.
+    if let Some(installer) = guard
+        .as_ref()
+        .and_then(|g| update::run_safe_mode(&folders, g))
+    {
+        // No host has started, so nothing holds host.lock or the lease.
+        match update::start_setup(installer) {
+            Ok(()) => {
+                if let Some(g) = guard.take() {
+                    let _ = g.abandon();
+                }
+                drop(instance);
+                info!("{PRODUCT_NAME} exited for the update's setup (safe mode)");
+                drop(log_guard);
+                std::process::exit(0);
+            }
+            Err(e) => warn!("Safe mode: the setup did not start ({e}); starting normally"),
+        }
+    }
+    if update::test_fail_start(guard.as_ref().map_or(0, |g| g.failed_before())) {
+        std::process::exit(EXIT_PANIC);
+    }
+    update::cleanup_in_background();
+
     shell::install(folders.clone());
     let mut options = Options::new(folders.clone());
     options.check_updates = true;
@@ -177,6 +207,29 @@ fn main() {
     shell::defer(|s| s.create_tray());
     if args.show {
         shell::defer(|s| s.show(None));
+    }
+    // Test builds only: CI installs the update as a click would.
+    if cfg!(feature = "test-updates") && args.install_update {
+        shell::defer(|s| s.install_update());
+    }
+    // Healthy once the event loop has run this long: the count goes back to
+    // zero. Until then a crash, a panic or an error exit leaves it raised.
+    let guard = std::rc::Rc::new(std::cell::RefCell::new(guard));
+    let healthy = slint::Timer::default();
+    {
+        let guard = guard.clone();
+        healthy.start(
+            slint::TimerMode::SingleShot,
+            update::HEALTHY_AFTER,
+            move || {
+                if let Some(g) = guard.borrow_mut().take() {
+                    match g.healthy() {
+                        Ok(()) => info!("Started cleanly; the start counter is reset"),
+                        Err(e) => warn!("The start counter could not be reset: {e}"),
+                    }
+                }
+            },
+        );
     }
     info!(
         "{PRODUCT_NAME} {} started (native shell, {} renderer, home {}){}",
@@ -222,6 +275,17 @@ fn main() {
             code = EXIT_PANIC;
         }
     }
+    // An exit on purpose before the start was healthy (Exit, Restart, an
+    // update's setup, another copy's --exit) takes its count back; an error
+    // or a panic leaves it raised for safe mode.
+    if code == 0 {
+        if let Some(g) = guard.borrow_mut().take() {
+            if let Err(e) = g.abandon() {
+                warn!("The start counter could not be reset: {e}");
+            }
+        }
+    }
+    drop(healthy);
     drop(instance);
     info!("{PRODUCT_NAME} exited ({code})");
     drop(log_guard);
