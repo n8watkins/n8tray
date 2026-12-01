@@ -324,7 +324,9 @@ try {
     # process that holds it, so it cannot be kept in place on a runner.
     $lockedExe = Join-Path $testRoot "n8tray.exe"
     $user = "$env:USERDOMAIN\$env:USERNAME"
-    $hashBefore = (Get-FileHash -LiteralPath $lockedExe).Hash
+    # Size and time, not a hash: the deny rule may keep this script from reading the file's content.
+    $stampBefore = { $i = Get-Item -LiteralPath $lockedExe; "$($i.Length) $($i.LastWriteTimeUtc.Ticks)" }
+    $before = & $stampBefore
     & icacls $lockedExe /deny "${user}:(WD,AD,D)" | Out-Null
     & icacls $testRoot /deny "${user}:(DC)" | Out-Null
     try {
@@ -333,7 +335,7 @@ try {
         Remove-Item -LiteralPath $marker -ErrorAction SilentlyContinue
         $code = Run-Code $v4 "/P /UPDATE /R /ARGS /c echo restarted> `"$marker`"" 60
         Assert ($code -ne 0) "an update over an exe that cannot be written fails (exit code $code), without hanging"
-        Assert ((Get-FileHash -LiteralPath $lockedExe).Hash -eq $hashBefore) "the old exe is intact"
+        Assert ((& $stampBefore) -eq $before) "the old exe is intact (same size and time)"
         Assert ((Get-ItemProperty -LiteralPath "$uninstRoot\$testName").DisplayVersion -eq "9.2.0-rc.1") "the failed update left the recorded version alone"
         Assert (Wait-Until { Test-Path -LiteralPath $marker }) "/R started the old app again after the failed install"
 
