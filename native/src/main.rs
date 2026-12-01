@@ -278,12 +278,12 @@ fn main() {
     // An exit on purpose before the start was healthy (Exit, Restart, an
     // update's setup, another copy's --exit) takes its count back; an error
     // or a panic leaves it raised for safe mode.
-    if code == 0 {
-        if let Some(g) = guard.borrow_mut().take() {
-            if let Err(e) = g.abandon() {
-                warn!("The start counter could not be reset: {e}");
-            }
-        }
+    let unhealthy = guard.borrow_mut().take();
+    if code == 0
+        && let Some(g) = unhealthy
+        && let Err(e) = g.abandon()
+    {
+        warn!("The start counter could not be reset: {e}");
     }
     drop(healthy);
     drop(instance);

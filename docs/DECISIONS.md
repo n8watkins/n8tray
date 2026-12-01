@@ -656,3 +656,22 @@ An unpinned app in trouble still returns to the main view until the trouble clea
 
 - Turning it on or off sends the same intent as All apps' Pin and Unpin (the app's `pinned` setting, D32), a test checks the two are equal; the hub and All apps follow the next snapshot.
 - It is an ordinary switch of the kit: a screen reader gets its name and whether it is on (`a11y.rs` tests both states), the keyboard reaches it in the section's Tab order, and it has light, dark and High Contrast pictures (`view-panel/unpinned-*`, and `whole-*` with it on).
+
+## D44. The native shell installs its own updates through n8-update, and runs safe mode after two failed starts (2026-12-01)
+
+Lane `updater` of `docs/NATIVE-SWITCH.md` (sections 1 and 2): the native shell installs updates the way the Tauri app does, in `native/src/update.rs`.
+
+- **The mechanism is shared.** The plan named `minisign-verify` directly; the owner chose the shared crate `n8-update` from `n8watkins/native-kit` instead, pinned at `v0.1.0`, which Scribe uses too.
+  It reads the same `latest.json`, checks the signature the way `tauri-plugin-updater` 2.14.1 does, and starts the setup with the same arguments, so nothing about the feed or the key changes for 0.6.x installs.
+- **The signature must name the version** (`SignedVersion::Required`), so an older signed setup cannot be offered as a newer version.
+  No change to the signing was needed: `tauri build` already signs with `version:<v>` in the trusted comment (the published `N8Tray_0.6.0_x64-setup.exe.sig` has `version:0.6.0`), and 0.6.x accepts such a signature when the version matches the feed.
+  App release now fails if a signature lacks it, and the lanes that sign the native setup (`rc-channel`, `switch`) must use `tauri signer sign --app-version`.
+- **No file name prefix** in the trust: the key signs only N8 Tray setups, and their names differ between the Tauri bundle (`N8 Tray_<v>_x64-setup.exe`) and the native one (`N8Tray_<v>_x64-setup.exe`).
+- **The key** is `N8TRAY_KEY`, equal to `plugins.updater.pubkey` (a test keeps them equal); a test build (feature `test-updates`) trusts a throwaway key fixed at compile time (`N8TRAY_TEST_UPDATE_PUBKEY`) and accepts a feed on `127.0.0.1` over plain HTTP; CI refuses a release exe that contains that input.
+- **The hand-off:** download and verify on a worker thread, reporting progress to the host; then, on the UI thread, stop the host (its `host.lock` and lease are released, apps keep running), start the setup with `/P /UPDATE /R /ARGS <this launch's arguments>` (without `--restart-after` and the test switch `--install-update`) and exit.
+  If the setup does not start, N8 Tray restarts itself so the host comes back.
+- **Until lane `switch`** it installs only with `N8TRAY_UPDATE_FEED` set (and only in a home of its own, as before); without it, Install still opens the release page.
+- **Safe mode:** the start counter is `start-count` in the host's folder, counted only by the copy that holds the single-instance name, reset after the event loop has run 30 s, and taken back by an exit on purpose before that (Exit, Restart, an update, another copy's `--exit`).
+  After two failed starts the next one checks the feed before the host starts, even with update checks off, and installs a newer signed version; `safe-mode-tried` records the version, so it is tried at most once and safe mode cannot loop.
+  A failure before the single-instance name is taken (the window system not starting) is not counted.
+  CI tests it with a test build that fails its first two starts on purpose (`N8TRAY_TEST_FAIL_STARTS`, test builds only).

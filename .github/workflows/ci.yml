@@ -380,6 +380,17 @@ jobs:
             exit 1
           fi
           echo "Gallery in $debug, none in $release"
+      # The updater's test input (the test-updates feature: a throwaway key,
+      # plain HTTP on 127.0.0.1, a start that fails on purpose) must never be
+      # in a release build. Job Native update proves the check can fail.
+      - name: The release build has no update test input
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("native\target\release\n8tray-native.exe"))
+          foreach ($marker in "n8-update: loopback-http test feature compiled in", "N8TRAY_TEST_FAIL_STARTS") {
+            if ($text.Contains($marker)) { throw "n8tray-native.exe contains the update test input ($marker)" }
+          }
       - if: runner.os == 'Windows'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -469,6 +480,108 @@ jobs:
         with:
           name: native-e2e-windows
           path: native-e2e-shots/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # The native shell's own updater (native/src/update.rs) end to end: a test
+  # build that trusts a throwaway key fixed at compile time (the test-updates
+  # feature) is installed under a test name with the native installer, then a
+  # bad signature is refused, an update installs through the setup with
+  # /P /UPDATE /R /ARGS after the host stopped, and safe mode installs after
+  # two failed starts with checks off (native/tests/update/native-update.ps1).
+  # The setups are signed with `tauri signer sign --app-version`, the
+  # signature App release publishes; the real key never reaches a pull
+  # request.
+  native-update:
+    name: Native update (Windows)
+    needs: changes
+    if: needs.changes.outputs.checks == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/ui/package-lock.json
+      - run: npm ci --prefix app/ui
+      - run: rustup toolchain install # the version in rust-toolchain.toml
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: native-update
+          cache-on-failure: true
+          workspaces: native
+      - name: Resolve the native lock for N8 Tray's own crates
+        run: cargo fetch --manifest-path native/Cargo.toml
+      - name: Two throwaway updater keys
+        shell: bash
+        run: |
+          app/ui/node_modules/.bin/tauri signer generate --ci -w "$RUNNER_TEMP/throwaway.key"
+          app/ui/node_modules/.bin/tauri signer generate --ci -w "$RUNNER_TEMP/other.key"
+      - name: A test build that trusts the throwaway key
+        shell: bash
+        run: |
+          N8TRAY_TEST_UPDATE_PUBKEY="$(cat "$RUNNER_TEMP/throwaway.key.pub")" \
+            cargo build --manifest-path native/Cargo.toml --release --locked --features test-updates
+      # So the release build's check (job Native) is known to be able to fail.
+      - name: The test build carries the update test input
+        shell: pwsh
+        run: |
+          $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("native\target\release\n8tray-native.exe"))
+          foreach ($marker in "n8-update: loopback-http test feature compiled in", "N8TRAY_TEST_FAIL_STARTS") {
+            if (-not $text.Contains($marker)) { throw "the test build lacks '$marker': the release check would prove nothing" }
+          }
+      - name: NSIS 3.11
+        shell: pwsh
+        run: |
+          $nsis = (Get-Command makensis.exe -ErrorAction SilentlyContinue).Source
+          if (-not $nsis) { $nsis = 'C:\Program Files (x86)\NSIS\makensis.exe' }
+          if (-not (Test-Path $nsis) -or ((& $nsis /VERSION) -ne 'v3.11')) {
+            choco install nsis --version 3.11 --allow-downgrade --force --no-progress -y
+            if ($LASTEXITCODE -ne 0) { throw "choco could not install NSIS 3.11" }
+            $nsis = 'C:\Program Files (x86)\NSIS\makensis.exe'
+          }
+          if ((& $nsis /VERSION) -ne 'v3.11') { throw "NSIS is not v3.11" }
+          "MAKENSIS=$nsis" | Out-File -Append $env:GITHUB_ENV
+      - name: Three test setups, signed as App release signs
+        shell: bash
+        run: |
+          v="$(node -e 'const t=require("fs").readFileSync("Cargo.toml","utf8"); console.log(t.match(/^version = "(\d+\.\d+\.\d+)"$/m)[1])')"
+          IFS=. read -r major minor patch <<< "$v"
+          old="$v"; update="$major.$minor.$((patch + 1))"; rescue="$major.$minor.$((patch + 2))"
+          for version in "$old" "$update" "$rescue"; do
+            pwsh -NoProfile -File native/installer/build-installer.ps1 -Exe native/target/release/n8tray-native.exe \
+              -Out "$RUNNER_TEMP/setups/$version" -TestName "N8 Tray Update CI" -Version "$version" -Makensis "$MAKENSIS"
+          done
+          sign() { app/ui/node_modules/.bin/tauri signer sign -f "$1" -p "" --app-version "$2" "$3"; }
+          setup() { ls "$RUNNER_TEMP/setups/$1/"*-setup.exe; }
+          sign "$RUNNER_TEMP/throwaway.key" "$update" "$(setup "$update")"
+          sign "$RUNNER_TEMP/throwaway.key" "$rescue" "$(setup "$rescue")"
+          # The same file signed by another key: what a tampered feed serves.
+          mkdir -p "$RUNNER_TEMP/bad" && cp "$(setup "$update")" "$RUNNER_TEMP/bad/"
+          sign "$RUNNER_TEMP/other.key" "$update" "$(ls "$RUNNER_TEMP/bad/"*-setup.exe)"
+          {
+            echo "OLD=$(setup "$old")"; echo "OLD_VERSION=$old"
+            echo "UPDATE=$(setup "$update")"; echo "UPDATE_VERSION=$update"
+            echo "RESCUE=$(setup "$rescue")"; echo "RESCUE_VERSION=$rescue"
+            echo "BAD_SIG=$(ls "$RUNNER_TEMP/bad/"*-setup.exe.sig)"
+          } >> "$GITHUB_ENV"
+          ls -laR "$RUNNER_TEMP/setups" "$RUNNER_TEMP/bad"
+      - name: Install, refuse, update and safe mode, end to end
+        shell: pwsh
+        run: |
+          native\tests\update\native-update.ps1 -Old $env:OLD -OldVersion $env:OLD_VERSION `
+            -Update $env:UPDATE -UpdateSig "$($env:UPDATE).sig" -UpdateVersion $env:UPDATE_VERSION `
+            -BadSig $env:BAD_SIG -Rescue $env:RESCUE -RescueSig "$($env:RESCUE).sig" -RescueVersion $env:RESCUE_VERSION `
+            -Product "N8 Tray Update CI" -Out native-update
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-update-windows
+          path: native-update/
           retention-days: 7
           if-no-files-found: ignore
 
@@ -605,7 +718,7 @@ jobs:
   result:
     name: CI result
     if: always()
-    needs: [changes, kit, lint, lint-windows, test, ui, app, native, native-e2e, update, release-check]
+    needs: [changes, kit, lint, lint-windows, test, ui, app, native, native-e2e, native-update, update, release-check]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

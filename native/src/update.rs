@@ -35,12 +35,16 @@ use n8tray_core::folders::Folders;
 use n8tray_core::host::Command;
 use n8tray_core::settings::Channel;
 use n8tray_core::update::{self as core_update, Install};
-use tracing::{error, info, warn};
+use tracing::{info, warn};
 
 /// N8 Tray's updater key: the public half of `TAURI_SIGNING_PRIVATE_KEY`,
 /// the same as `plugins.updater.pubkey` in `app/src-tauri/tauri.conf.json`
 /// (a test keeps them equal). Key ID 9502A66874EE16A3. Every installed copy
 /// trusts only this key, so it must never change.
+#[cfg_attr(
+    feature = "test-updates",
+    allow(dead_code, reason = "a test build trusts its throwaway key instead")
+)]
 pub const N8TRAY_KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDk1MDJBNjY4NzRFRTE2QTMKUldTakZ1NTBhS1lDbFVEVDJzR0s3d2hUWEFEaHpuNnZLNENUQ3F0OXQzSVRqOUhDc3lJTWdJS1UK";
 
 /// The key this build trusts: N8 Tray's, or in a test build the throwaway
@@ -403,18 +407,21 @@ pub fn run_safe_mode(folders: &Folders, guard: &StartGuard) -> Option<Installer>
 /// Test builds only: `N8TRAY_TEST_FAIL_STARTS=<n>` makes a start fail (exit
 /// code 101, as a panic) while fewer than `n` failed starts came before it,
 /// so CI can test safe mode with a build that fails twice.
+/// Other builds never fail on purpose, and do not contain the variable's
+/// name (CI's release check looks for it).
 pub fn test_fail_start(failed_before: u32) -> bool {
-    if !cfg!(feature = "test-updates") {
-        return false;
+    #[cfg(feature = "test-updates")]
+    {
+        let wanted = std::env::var("N8TRAY_TEST_FAIL_STARTS")
+            .ok()
+            .and_then(|v| v.trim().parse::<u32>().ok())
+            .unwrap_or(0);
+        if failed_before < wanted {
+            tracing::error!("Test: this start fails on purpose ({failed_before} of {wanted})");
+            return true;
+        }
     }
-    let wanted = std::env::var("N8TRAY_TEST_FAIL_STARTS")
-        .ok()
-        .and_then(|v| v.trim().parse::<u32>().ok())
-        .unwrap_or(0);
-    if failed_before < wanted {
-        error!("Test: this start fails on purpose ({failed_before} of {wanted})");
-        return true;
-    }
+    let _ = failed_before;
     false
 }
 
