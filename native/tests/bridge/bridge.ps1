@@ -94,7 +94,7 @@ $monitor = $null
 $script:session = $null
 $script:driverRuns = 0
 
-Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 Add-Type -TypeDefinition @"
 using System;
@@ -530,6 +530,17 @@ function Check-Step($stage, [hashtable]$x) {
   foreach ($k in $r.Keys) { Note "     $($k): $($r[$k])" }
 }
 
+# The whole screen, for a step that waits on something it cannot see.
+function Screen-Shot($name) {
+  try {
+    $b = [Windows.Forms.SystemInformation]::VirtualScreen
+    $bmp = New-Object Drawing.Bitmap $b.Width, $b.Height
+    $g = [Drawing.Graphics]::FromImage($bmp)
+    $g.CopyFromScreen($b.Left, $b.Top, 0, 0, $bmp.Size)
+    $g.Dispose(); $bmp.Save((Join-Path $out "$name.png"), [Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
+  } catch { Note "note: no picture of the screen for $name ($($_.Exception.Message))" }
+}
+
 # The real home's files and times: no copy in this test may use it after the
 # first start of step 0.
 function Get-RealHome {
@@ -554,9 +565,27 @@ function Run-By-Hand($setup, $stage) {
   $presses = 0
   $lastPage = ""
   $lastPress = Get-Date
+  $nextLook = (Get-Date).AddSeconds(15)
   while (-not $p.HasExited) {
-    if ((Get-Date) -gt $end) { Fail "$stage the installer did not finish in 300 s; pages so far: $(To-Json $pages)" }
+    if ((Get-Date) -gt $end) {
+      Screen-Shot "$stage-timeout"
+      Fail "$stage the installer did not finish in 300 s; pages so far: $(To-Json $pages)"
+    }
     $handles = [BridgeWin]::Visible([uint32]$p.Id)
+    # What is on screen, now and then, so a page this loop cannot answer is
+    # in the log: the setup's windows and their buttons, and every other
+    # window with a title.
+    if ((Get-Date) -gt $nextLook) {
+      $nextLook = (Get-Date).AddSeconds(15)
+      Note "Looking at the setup (pid $($p.Id)): $($handles.Count) visible window(s)"
+      foreach ($h in $handles) {
+        try {
+          $names = @($UIA::FromHandle($h).FindAll($desc, $all) | ForEach-Object { try { "$($_.Current.ControlType.ProgrammaticName.Replace('ControlType.', '')):'$($_.Current.Name)' enabled=$($_.Current.IsEnabled) offscreen=$($_.Current.IsOffscreen)" } catch { "?" } })
+          Note "  '$([BridgeWin]::Title($h))': $($names -join '; ')"
+        } catch { Note "  (window $h could not be read: $($_.Exception.Message))" }
+      }
+      Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { Note ("  other window: {0} [{1}] '{2}'" -f $_.ProcessName, $_.Id, $_.MainWindowTitle) }
+    }
     $acted = $false
     foreach ($h in $handles) {
       try {
@@ -567,7 +596,7 @@ function Run-By-Hand($setup, $stage) {
             $c = $e.Current
             $name = ($c.Name -replace '&', '').Trim()
             if (-not $name) { continue }
-            if ($c.ControlType -eq $T::Button) { if ($c.IsEnabled -and $c.IsOffscreen -eq $false) { $buttons += [pscustomobject]@{ name = $name; el = $e } } }
+            if ($c.ControlType -eq $T::Button) { if ($c.IsEnabled) { $buttons += [pscustomobject]@{ name = $name; el = $e } } }
             elseif ($c.ControlType -eq $T::RadioButton) {
               $sel = $e.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected
               $choices += "( $(if ($sel) { 'x' } else { ' ' }) ) $name"
