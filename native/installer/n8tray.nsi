@@ -358,6 +358,14 @@ Section Install
   ; missing source file), which waits for a click that never comes in a passive install. So the new
   ; exe is written under another name, the old one is deleted (Delete never shows a box), and
   ; only when that worked is the new one renamed into place.
+  ;
+  ; The uninstaller is written first: if it cannot be (error flag, no box), the install stops before
+  ; the exe is touched, and the app that was there can simply be started again.
+  ClearErrors
+  WriteUninstaller "$INSTDIR\uninstall.exe"
+  ${If} ${Errors}
+    !insertmacro FailInstall "${PRODUCT_NAME}: could not write uninstall.exe."
+  ${EndIf}
   Delete "$INSTDIR\${MAIN_BINARY}.exe.new"
   File "/oname=${MAIN_BINARY}.exe.new" "${EXE_SRC}"
   Delete "$INSTDIR\${MAIN_BINARY}.exe"
@@ -366,7 +374,6 @@ Section Install
     !insertmacro FailInstall "${PRODUCT_NAME}: could not replace ${MAIN_BINARY}.exe (is it still running?)."
   ${EndIf}
   Rename "$INSTDIR\${MAIN_BINARY}.exe.new" "$INSTDIR\${MAIN_BINARY}.exe"
-  WriteUninstaller "$INSTDIR\uninstall.exe"
 
   ; The install folder, for the next install and for the uninstaller (as Tauri's template does).
   WriteRegStr HKCU "${MANUPRODUCTKEY}" "" $INSTDIR

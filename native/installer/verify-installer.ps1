@@ -343,7 +343,8 @@ try {
         Assert ($code -ne 0) "an update over an exe that cannot be written fails (exit code $code), without hanging"
         Assert ((& $stampBefore) -eq $before) "the old exe is intact (same size and time)"
         Assert ((Get-ItemProperty -LiteralPath "$uninstRoot\$testName").DisplayVersion -eq "9.2.0-rc.1") "the failed update left the recorded version alone"
-        Assert (Wait-Until { Test-Path -LiteralPath $marker }) "/R started the old app again after the failed install"
+        # (The deny rule also keeps the exe from being read, so it cannot be started here either:
+        # the restart after a failed install is checked below, with a different failure.)
 
         # Uninstall: it fails too, and keeps the Installed-apps entry, the uninstaller and the exe.
         $un = (Get-ItemProperty -LiteralPath "$uninstRoot\$testName").UninstallString.Trim('"')
@@ -356,6 +357,20 @@ try {
         & icacls $testRoot /remove:d $user | Out-Null
         & icacls $lockedExe /remove:d $user | Out-Null
     }
+
+    # A failed install with a runnable exe: the uninstaller cannot be written. The install stops
+    # before it touches the exe, and /R starts the app that was there again.
+    $oldUn = (Get-ItemProperty -LiteralPath "$uninstRoot\$testName").UninstallString.Trim('"')
+    & icacls $oldUn /deny "${user}:(WD,AD,D)" | Out-Null
+    try {
+        Remove-Item -LiteralPath $marker -ErrorAction SilentlyContinue
+        $code = Run-Code $v4 "/P /UPDATE /R /ARGS /c echo restarted> `"$marker`"" 60
+        Assert ($code -ne 0) "an update that cannot write its uninstaller fails (exit code $code), without hanging"
+        Assert ((& $stampBefore) -eq $before) "the old exe is intact (same size and time)"
+        Assert ((Get-ItemProperty -LiteralPath "$uninstRoot\$testName").DisplayVersion -eq "9.2.0-rc.1") "the failed update left the recorded version alone"
+        Assert (Wait-Until { Test-Path -LiteralPath $marker }) "/R started the old app again after the failed install"
+    }
+    finally { & icacls $oldUn /remove:d $user | Out-Null }
 
     # Close what the update started, then uninstall: the host's folder must survive.
     Get-Process | Where-Object { $_.Path -eq (Join-Path $testRoot "n8tray.exe") } | Stop-Process -Force
