@@ -37,6 +37,10 @@ struct Args {
     show: bool,
     /// Wait for this process to exit first (Restart N8 Tray).
     restart_after: Option<u32>,
+    /// Test builds only: install the update the feed offers, as a click on
+    /// Install would, once started (the macOS and Linux update tests).
+    #[cfg(feature = "e2e")]
+    install_update: bool,
     /// Import the PowerShell N8 Tray's settings file, then exit.
     import_settings: Option<String>,
 }
@@ -50,6 +54,8 @@ fn parse_args() -> Args {
             "--autostart" => args.autostart = true,
             "--hide" => args.hide = true,
             "--show" => args.show = true,
+            #[cfg(feature = "e2e")]
+            "--install-update" => args.install_update = true,
             "--restart-after" => args.restart_after = it.next().and_then(|p| p.parse().ok()),
             "--import-settings" => args.import_settings = it.next(),
             _ => {}
@@ -205,6 +211,12 @@ fn main() {
                     });
                     if args.show {
                         hub::show(&handle, None, None);
+                    }
+                    #[cfg(feature = "e2e")]
+                    if args.install_update {
+                        // The copy that restarts after the update gets the
+                        // same arguments and finds nothing newer: harmless.
+                        updater::install(&handle);
                     }
                     info!(
                         "N8 Tray {} started{}",

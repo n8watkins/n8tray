@@ -600,12 +600,232 @@ jobs:
           path: update-shots/
           if-no-files-found: ignore
 
+  # The macOS and Linux bundles, built the way App release will build them but
+  # with a throwaway updater key (the real key never reaches a pull request):
+  # a universal .dmg and .app.tar.gz on macOS, an AppImage and a .deb on
+  # ubuntu-22.04 (the older glibc). Each is installed and started with the fake
+  # app hosted, then an older build updates itself to a newer one (the test
+  # build's --install-update, cargo feature e2e). The bundles tested are the
+  # test builds: the real config plus the throwaway key, the plain-HTTP feed
+  # and the e2e feature. The deb's own update path (pkexec) is not exercised;
+  # the AppImage's is.
+  bundles-linux:
+    name: Bundles (Linux)
+    needs: changes
+    if: needs.changes.outputs.checks == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    env:
+      APPIMAGE_EXTRACT_AND_RUN: "1" # runners have no FUSE
+      NO_STRIP: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Linux packages for the tray, the WebView, the bundles and Xvfb
+        # The package mirrors' DNS fails now and then: retry the whole step.
+        run: |
+          for attempt in 1 2 3 4 5; do
+            sudo apt-get -o Acquire::Retries=3 update --error-on=any \
+              && sudo apt-get -o Acquire::Retries=3 install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev patchelf file xvfb \
+              && exit 0
+            echo "::warning::apt failed (attempt $attempt of 5)"; sleep $((attempt * 15))
+          done
+          exit 1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/ui/package-lock.json
+      - run: npm ci --prefix app/ui
+      - run: rustup toolchain install # the version in rust-toolchain.toml
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: bundles-linux
+      - run: cargo build --release --locked -p n8tray-conformance --bin n8tray-fake-module
+      - name: A throwaway updater key, trusted by the test builds only
+        run: |
+          app/ui/node_modules/.bin/tauri signer generate --ci -w "$RUNNER_TEMP/throwaway.key"
+          node -e '
+            const fs = require("fs");
+            const pubkey = fs.readFileSync(process.argv[1], "utf8").trim();
+            fs.writeFileSync(process.argv[2], JSON.stringify({ plugins: { updater: { pubkey, dangerousInsecureTransportProtocol: true } } }));
+          ' "$RUNNER_TEMP/throwaway.key.pub" "$RUNNER_TEMP/test-config.json"
+      - name: This version's AppImage and deb
+        shell: bash
+        run: |
+          export TAURI_SIGNING_PRIVATE_KEY="$(cat "$RUNNER_TEMP/throwaway.key")" TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
+          # The bundler downloads linuxdeploy from GitHub releases, which now and
+          # then fails: only a failed download is tried again.
+          set +e
+          for attempt in 1 2 3; do
+            (cd app/src-tauri && ../ui/node_modules/.bin/tauri build --ci --bundles appimage,deb --features e2e --config "$RUNNER_TEMP/test-config.json") 2>&1 | tee "$RUNNER_TEMP/tauri-build.log"
+            [ "${PIPESTATUS[0]}" = 0 ] && break
+            if [ "$attempt" = 3 ] || ! grep -qiE 'hash mismatch|failed to download|error sending request|timed out|connection (reset|closed)' "$RUNNER_TEMP/tauri-build.log"; then exit 1; fi
+            echo "::warning::tauri build failed on a download (attempt $attempt of 3)"; sleep 20
+          done
+          set -e
+          mkdir -p "$RUNNER_TEMP/old" && cp target/release/bundle/appimage/*.AppImage* target/release/bundle/deb/*.deb "$RUNNER_TEMP/old/" && ls -la "$RUNNER_TEMP/old"
+      - name: The deb installs and starts with the fake app hosted
+        run: |
+          deb="$(ls "$RUNNER_TEMP"/old/*.deb)"
+          sudo apt-get install -y "$deb"
+          dpkg -L n8tray | head -20
+          xvfb-run -a node app/ui/tests/e2e/bundle-start.mjs --exe "$(command -v n8tray)" --fake target/release/n8tray-fake-module
+          sudo apt-get remove -y n8tray
+      - name: The AppImage installs and starts with the fake app hosted
+        run: |
+          mkdir -p "$RUNNER_TEMP/appimage" && cp "$RUNNER_TEMP"/old/*.AppImage "$RUNNER_TEMP/appimage/n8tray.AppImage" && chmod +x "$RUNNER_TEMP/appimage/n8tray.AppImage"
+          xvfb-run -a node app/ui/tests/e2e/bundle-start.mjs --exe "$RUNNER_TEMP/appimage/n8tray.AppImage" --fake target/release/n8tray-fake-module
+      - name: The next patch's AppImage
+        shell: bash
+        run: |
+          next="$(node -e '
+            const fs = require("fs");
+            const text = fs.readFileSync("Cargo.toml", "utf8");
+            const [, v] = text.match(/^version = "(\d+\.\d+\.\d+)"$/m);
+            const [a, b, c] = v.split(".").map(Number);
+            const next = `${a}.${b}.${c + 1}`;
+            fs.writeFileSync("Cargo.toml", text.replace(`version = "${v}"`, `version = "${next}"`));
+            console.log(next);
+          ')"
+          echo "NEXT=$next" >> "$GITHUB_ENV"
+          rm -rf target/release/bundle
+          export TAURI_SIGNING_PRIVATE_KEY="$(cat "$RUNNER_TEMP/throwaway.key")" TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
+          set +e
+          for attempt in 1 2 3; do
+            (cd app/src-tauri && ../ui/node_modules/.bin/tauri build --ci --bundles appimage --features e2e --config "$RUNNER_TEMP/test-config.json") 2>&1 | tee "$RUNNER_TEMP/tauri-build.log"
+            [ "${PIPESTATUS[0]}" = 0 ] && break
+            if [ "$attempt" = 3 ] || ! grep -qiE 'hash mismatch|failed to download|error sending request|timed out|connection (reset|closed)' "$RUNNER_TEMP/tauri-build.log"; then exit 1; fi
+            echo "::warning::tauri build failed on a download (attempt $attempt of 3)"; sleep 20
+          done
+          set -e
+          mkdir -p "$RUNNER_TEMP/new" && cp target/release/bundle/appimage/*.AppImage* "$RUNNER_TEMP/new/" && ls -la "$RUNNER_TEMP/new"
+      - name: An update through the AppImage, end to end
+        run: |
+          new="$(ls "$RUNNER_TEMP"/new/*.AppImage)"
+          mkdir -p "$RUNNER_TEMP/installed" && cp "$RUNNER_TEMP"/old/*.AppImage "$RUNNER_TEMP/installed/n8tray.AppImage" && chmod +x "$RUNNER_TEMP/installed/n8tray.AppImage"
+          xvfb-run -a node app/ui/tests/e2e/update-unix.mjs --exe "$RUNNER_TEMP/installed/n8tray.AppImage" --installed "$RUNNER_TEMP/installed/n8tray.AppImage" \
+            --payload "$new" --sig "$new.sig" --platform linux-x86_64 --new-version "$NEXT" --fake target/release/n8tray-fake-module
+      - name: Bundle sizes
+        if: always()
+        run: |
+          {
+            echo "### Linux bundles"
+            ls -l "$RUNNER_TEMP"/old/ | awk 'NR>1 {printf "- %s: %.1f MB\n", $NF, $5/1048576}'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bundles-linux
+          path: |
+            ${{ runner.temp }}/old/*.AppImage
+            ${{ runner.temp }}/old/*.deb
+          retention-days: 7
+          if-no-files-found: ignore
+
+  bundles-macos:
+    name: Bundles (macOS)
+    needs: changes
+    if: needs.changes.outputs.checks == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/ui/package-lock.json
+      - run: npm ci --prefix app/ui
+      - run: rustup toolchain install # the version in rust-toolchain.toml
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: bundles-macos
+      - run: cargo build --release --locked -p n8tray-conformance --bin n8tray-fake-module
+      - name: A throwaway updater key, trusted by the test builds only
+        run: |
+          app/ui/node_modules/.bin/tauri signer generate --ci -w "$RUNNER_TEMP/throwaway.key"
+          node -e '
+            const fs = require("fs");
+            const pubkey = fs.readFileSync(process.argv[1], "utf8").trim();
+            fs.writeFileSync(process.argv[2], JSON.stringify({ plugins: { updater: { pubkey, dangerousInsecureTransportProtocol: true } } }));
+          ' "$RUNNER_TEMP/throwaway.key.pub" "$RUNNER_TEMP/test-config.json"
+      - name: This version's universal dmg and .app.tar.gz
+        run: |
+          export TAURI_SIGNING_PRIVATE_KEY="$(cat "$RUNNER_TEMP/throwaway.key")" TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
+          (cd app/src-tauri && ../ui/node_modules/.bin/tauri build --ci --target universal-apple-darwin --bundles app,dmg --features e2e --config "$RUNNER_TEMP/test-config.json")
+          bundle=target/universal-apple-darwin/release/bundle
+          mkdir -p "$RUNNER_TEMP/old" && cp "$bundle"/dmg/*.dmg "$bundle"/macos/*.app.tar.gz* "$RUNNER_TEMP/old/" && ls -la "$RUNNER_TEMP/old"
+      - name: The dmg's app is a universal accessory app, and it starts with the fake app hosted
+        run: |
+          dmg="$(ls "$RUNNER_TEMP"/old/*.dmg)"
+          mount="$RUNNER_TEMP/dmg-mount"; mkdir -p "$mount" "$RUNNER_TEMP/dmg-app"
+          hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$mount"
+          cp -R "$mount"/*.app "$RUNNER_TEMP/dmg-app/"
+          hdiutil detach "$mount"
+          app="$(ls -d "$RUNNER_TEMP"/dmg-app/*.app)"
+          plist="$app/Contents/Info.plist"
+          exe="$app/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")"
+          lsui="$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' "$plist")"
+          archs="$(lipo -archs "$exe")"
+          echo "LSUIElement=$lsui archs=$archs"
+          [ "$lsui" = true ] || { echo "::error::LSUIElement is '$lsui', not true"; exit 1; }
+          case "$archs" in *arm64*x86_64*|*x86_64*arm64*) ;; *) echo "::error::not universal: $archs"; exit 1 ;; esac
+          codesign --verify --verbose=2 "$app"
+          node app/ui/tests/e2e/bundle-start.mjs --exe "$exe" --fake target/release/n8tray-fake-module
+      - name: The next patch's .app.tar.gz
+        run: |
+          next="$(node -e '
+            const fs = require("fs");
+            const text = fs.readFileSync("Cargo.toml", "utf8");
+            const [, v] = text.match(/^version = "(\d+\.\d+\.\d+)"$/m);
+            const [a, b, c] = v.split(".").map(Number);
+            const next = `${a}.${b}.${c + 1}`;
+            fs.writeFileSync("Cargo.toml", text.replace(`version = "${v}"`, `version = "${next}"`));
+            console.log(next);
+          ')"
+          echo "NEXT=$next" >> "$GITHUB_ENV"
+          rm -rf target/universal-apple-darwin/release/bundle
+          export TAURI_SIGNING_PRIVATE_KEY="$(cat "$RUNNER_TEMP/throwaway.key")" TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
+          (cd app/src-tauri && ../ui/node_modules/.bin/tauri build --ci --target universal-apple-darwin --bundles app --features e2e --config "$RUNNER_TEMP/test-config.json")
+          mkdir -p "$RUNNER_TEMP/new" && cp target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz* "$RUNNER_TEMP/new/" && ls -la "$RUNNER_TEMP/new"
+      - name: An update by replacing the .app, end to end
+        run: |
+          new="$(ls "$RUNNER_TEMP"/new/*.app.tar.gz)"
+          mkdir -p "$RUNNER_TEMP/installed" && tar -xzf "$(ls "$RUNNER_TEMP"/old/*.app.tar.gz)" -C "$RUNNER_TEMP/installed"
+          app="$(ls -d "$RUNNER_TEMP"/installed/*.app)"
+          exe="$app/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
+          # The updater's platform is the one this runner's slice reports.
+          platform="darwin-$(uname -m | sed 's/arm64/aarch64/')"
+          node app/ui/tests/e2e/update-unix.mjs --exe "$exe" --installed "$app" \
+            --payload "$new" --sig "$new.sig" --platform "$platform" --new-version "$NEXT" --fake target/release/n8tray-fake-module
+      - name: Bundle sizes
+        if: always()
+        run: |
+          {
+            echo "### macOS bundles"
+            ls -l "$RUNNER_TEMP"/old/ | awk 'NR>1 {printf "- %s: %.1f MB\n", $NF, $5/1048576}'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bundles-macos
+          path: |
+            ${{ runner.temp }}/old/*.dmg
+            ${{ runner.temp }}/old/*.app.tar.gz
+          retention-days: 7
+          if-no-files-found: ignore
+
   # The only required check: passes when every job above passed or was
   # skipped on purpose by its lane.
   result:
     name: CI result
     if: always()
-    needs: [changes, kit, lint, lint-windows, test, ui, app, native, native-e2e, update, release-check]
+    needs: [changes, kit, lint, lint-windows, test, ui, app, native, native-e2e, update, bundles-linux, bundles-macos, release-check]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
