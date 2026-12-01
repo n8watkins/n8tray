@@ -262,6 +262,10 @@ function Read-Key([string]$path, [string]$instDir) {
   $k = Get-Item -LiteralPath $path
   $o = [ordered]@{}
   foreach ($n in ($k.GetValueNames() | Sort-Object)) {
+    # Tauri's setup records the language it ran in whenever it is not silent
+    # (its passive update included; 0.6.0's /S install has none): Tauri's
+    # own bookkeeping, which no install reads. Recorded, not compared.
+    if ($n -eq "Installer Language") { $script:installerLanguage = "$($k.GetValue($n))"; continue }
     $kind = $k.GetValueKind($n)
     $v = $k.GetValue($n)
     $label = if ($n -eq "") { "(default)" } else { $n }
@@ -480,8 +484,10 @@ function Check-Step($stage, [hashtable]$x) {
   if ($entries.Count -ne 1) { Fail "$stage Installed apps has $($entries.Count) N8 Tray entries: $($entries -join '; ')" }
   if ((Installed-Version) -ne $x.RegistryVersion) { Fail "$stage the Installed-apps entry says $(Installed-Version), not $($x.RegistryVersion)" }
   $r.installedApps = $entries[0]
+  $script:installerLanguage = $null
   $snap = Install-Snapshot
   Set-Content (Join-Path $out "install-$stage.json") $snap
+  if ($script:installerLanguage) { $r.installerLanguage = "the publisher key holds Tauri's 'Installer Language' = $($script:installerLanguage) (not compared)" }
   if ($snap -cne $script:baselineInstall) {
     Compare-Object ($script:baselineInstall -split "`r?`n") ($snap -split "`r?`n") | ForEach-Object { Note ("  {0} {1}" -f $_.SideIndicator, $_.InputObject) }
     # A user who runs a setup by hand answers its finish page, which offers
