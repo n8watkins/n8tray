@@ -633,12 +633,16 @@ The Tauri app stays the macOS and Linux build (D40), so its window now shows wha
 - **Settings keys.** `pinned` and `compact` join `setting_command`, and two commands are new: `set_window_height` (the three preset names, as the native `set_window_height`) and `set_memory_warning` (an app and MiB or null, refused outside `MEMORY_WARNING_MB`, as the native one).
   The tests that said the Tauri list lacks them now say it has them; `native/src/commands.rs` still has comments saying so, which lane `shell-common` removes when the two lists become one.
 - **The height limit** is applied by Rust when it sizes the window (`hub::limited`), for every view as in the native window, and an open window is sized again when the setting changes.
-- **Pinned has a switch in each panel** (the native window has none).
-  The "N more" line, the only way into All apps, exists only while an app is unpinned, so with every app pinned there would be no way to unpin one.
+- **Pinned has a switch in each panel, in both windows** (the owner, 2026-11-30).
+  The "N more" line, the only way into All apps, exists only while an app is unpinned, so with every app pinned there would be no other way to unpin one.
+  Label "Pinned", hint "In the main view. Off: it leaves the main view; the app keeps running."; the native panel gets the same words from its own lane.
+- **All apps keeps the sparkline** (D32's 2026-11-29 decision): Pin or Unpin is drawn over its slot only while the row is hovered or has the focus, stays in the page for the keyboard and screen readers, and is always drawn in Compact rows.
+  A pin made with the keyboard keeps the focus on that app's button when its row moves to the other group.
 - **Linux placement.** An AppIndicator reports no rectangle, so the window opens at the top right of the work area under the panel, or the bottom right when the work area shows a bottom panel.
-  Wayland cannot place a window, so a Wayland session with an X display starts N8 Tray again with `GDK_BACKEND=x11` (set by the process itself through `exec`, because the workspace forbids the unsafe `set_var`); a user's own `GDK_BACKEND` is respected.
-  Without an X display the compositor places the window, as before.
+  Wayland cannot place a window, so `main` calls `gdk::set_allowed_backends("x11,wayland")` before GTK starts: GDK tries XWayland first and falls back to Wayland when there is no X server, where the compositor places the window.
+  It is a GDK call, not the `GDK_BACKEND` variable, so no child process (hosted apps, the browser, the restart copy) inherits it; a user's own `GDK_BACKEND` wins, and a test checks that `main` never re-executes or sets the variable.
+  The trade-off: under XWayland the window does not use fractional scaling, so it can look slightly soft on such displays.
 - **macOS.** The app is an accessory (no Dock icon, no app menu) from `setup`, and the tray icon is a template image: every pixel black with its own transparency, so the menu bar colors it.
   The level dot is therefore a plain dot there; the level is also in the menu's status line and the tooltip.
   The bundle's `LSUIElement` key, which stops the Dock icon from showing for the moment before `setup`, belongs to lane `bundles`.
-- **Tray menu.** Its first line is "Open N8 Tray".
+- **Tray menu.** Its first line is "Open N8 Tray", on every system; the native menu gets the line in lane `shell-common`.

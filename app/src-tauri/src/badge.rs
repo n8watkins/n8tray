@@ -128,7 +128,6 @@ fn template(rgba: &mut [u8]) {
 mod tests {
     use super::*;
 
-    #[cfg(not(target_os = "macos"))]
     fn pixels(image: &Image<'_>) -> Vec<u8> {
         image.rgba().to_vec()
     }
@@ -141,17 +140,27 @@ mod tests {
         assert_eq!(rgba, [0, 0, 0, 200, 0, 0, 0, 0, 0, 0, 0, 255]);
     }
 
-    // macOS draws these as templates (below), so their colors are not compared there.
+    /// The transparency alone: what a macOS template keeps.
+    fn alpha(image: &Image<'_>) -> Vec<u8> {
+        image.rgba().chunks_exact(4).map(|p| p[3]).collect()
+    }
+
     #[test]
-    #[cfg(not(target_os = "macos"))]
     fn healthy_is_the_logo_alone_and_trouble_has_a_dot() {
         for taskbar in TASKBARS {
             let plain = Image::from_bytes(base(taskbar)).unwrap();
             assert_eq!(
-                pixels(&icon(taskbar, LevelName::Ok)),
-                pixels(&plain),
+                alpha(&icon(taskbar, LevelName::Ok)),
+                alpha(&plain),
                 "{taskbar:?}"
             );
+            if cfg!(not(target_os = "macos")) {
+                assert_eq!(
+                    pixels(&icon(taskbar, LevelName::Ok)),
+                    pixels(&plain),
+                    "{taskbar:?}"
+                );
+            }
             for level in [
                 LevelName::Attention,
                 LevelName::Problem,
@@ -163,11 +172,12 @@ mod tests {
                     (drawn.width(), drawn.height()),
                     (plain.width(), plain.height())
                 );
-                assert_ne!(pixels(&drawn), pixels(&plain), "{taskbar:?} {level:?}");
+                assert_ne!(alpha(&drawn), alpha(&plain), "{taskbar:?} {level:?}");
             }
         }
     }
 
+    // A macOS template has the menu bar's color, not the taskbar's art.
     #[test]
     #[cfg(not(target_os = "macos"))]
     fn each_taskbar_has_its_own_art() {

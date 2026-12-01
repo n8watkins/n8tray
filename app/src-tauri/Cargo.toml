@@ -35,3 +35,8 @@ tauri-plugin-updater = "2.14.1"
 tracing = "0.1.44"
 tracing-appender = "0.2.5"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "std", "ansi", "registry"] }
+
+# Only to choose GDK's backends before GTK starts (main.rs); the version is the
+# one tao already uses.
+[target.'cfg(target_os = "linux")'.dependencies]
+gdk = "0.18"

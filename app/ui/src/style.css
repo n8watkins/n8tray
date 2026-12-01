@@ -175,6 +175,15 @@ button { font: inherit; color: inherit; }
 
 /* Pin and Unpin, after a row's action in All apps */
 .app .pin { margin-right: 4px; min-width: 56px; flex: none; }
+/* Normal rows in All apps (D32): the sparkline stays, and Pin or Unpin is drawn over its slot
+   while the row is hovered or has the focus. Undrawn it takes no mouse, so a press goes to the
+   row (a touch opens the panel and never pins unseen); the keyboard and screen readers still reach it. */
+.pinrow { position: relative; }
+.pinrow .slot { width: 56px; display: flex; justify-content: flex-end; }
+.pinrow .fig { width: 56px; }
+.pinrow .pin { position: absolute; right: 102px; top: 50%; transform: translateY(-50%); margin: 0; width: 56px; opacity: 0; pointer-events: none; }
+.pinrow:hover .pin, .pinrow:focus-within .pin { opacity: 1; pointer-events: auto; }
+.pinrow:hover .slot .spark, .pinrow:focus-within .slot .spark { visibility: hidden; }
 
 /* Choices in a row of buttons: the window's height, the memory warning */
 .choices { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 12px 10px; }

@@ -193,7 +193,7 @@ export function Panel({ app, go }: { app: AppView; go: Go }) {
         <h2 id="s-set">In N8 Tray</h2>
         <Toggle
           label="Pinned"
-          hint="Off: it leaves the main view; the app keeps running"
+          hint="In the main view. Off: it leaves the main view; the app keeps running."
           on={app.pinned}
           onChange={(on) => setSetting("pinned", on, app.id)}
         />

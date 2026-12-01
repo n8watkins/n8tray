@@ -2606,6 +2606,7 @@ version = "0.6.0"
 dependencies = [
  "base64 0.23.1",
  "chrono",
+ "gdk",
  "n8tray-core",
  "n8tray-platform",
  "serde",

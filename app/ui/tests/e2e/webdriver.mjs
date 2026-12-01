@@ -227,7 +227,10 @@ try {
     await until("All apps", async () => (await heading()) === "All apps");
     await until("both groups", async () => (await count(".group")) === 2);
     await shot("apps");
-    await click(await until("Pin Fake two", () => button("Pin Fake two")));
+    // Drawn only on hover or focus: the keyboard presses it, as it also does for a screen reader.
+    await until("Pin Fake two", () => button("Pin Fake two"));
+    await js("[...document.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === 'Pin Fake two').focus();");
+    await keys("\uE007"); // Enter
     await until("one group", async () => (await count(".group")) === 1);
     await until("Unpin Fake two", () => button("Unpin Fake two"));
     await keys("\uE00C");

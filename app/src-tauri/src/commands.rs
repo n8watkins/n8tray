@@ -124,7 +124,7 @@ pub fn set_setting(
 /// not a switch, so it has its own command (`set_window_height`).
 fn setting_command(key: &str, on: bool, app: Option<String>) -> Result<Command, String> {
     Ok(match (key, app) {
-        ("pinned", Some(app)) => Command::SetPinned { app, pinned: on },
+        ("pinned", Some(app)) if !app.is_empty() => Command::SetPinned { app, pinned: on },
         ("compact", None) => Command::SetCompact(on),
         ("launchAtSignIn", None) => Command::SetLaunchAtSignIn(on),
         ("notifications", None) => Command::SetNotifications(on),
@@ -168,6 +168,9 @@ pub fn set_memory_warning(
 }
 
 fn memory_warning_command(app: String, mb: Option<u64>) -> Result<Command, String> {
+    if app.is_empty() {
+        return Err("no app".into());
+    }
     match mb {
         Some(mb) if !n8tray_core::settings::MEMORY_WARNING_MB.contains(&mb) => {
             Err(format!("a memory warning of {mb} MB is out of range"))
@@ -206,6 +209,7 @@ mod tests {
             setting_command("compact", true, Some("a".into())).is_err(),
             "density is global"
         );
+        assert!(setting_command("pinned", true, Some(String::new())).is_err());
         assert!(setting_command("windowHeight", true, None).is_err());
         assert!(setting_command("autoStart", true, Some("a".into())).is_ok());
     }
@@ -239,6 +243,7 @@ mod tests {
         for mb in [16, 1024, 1_048_576] {
             assert!(memory_warning_command("a".into(), Some(mb)).is_ok(), "{mb}");
         }
+        assert!(memory_warning_command(String::new(), Some(1024)).is_err());
         for mb in [0, 15, 1_048_577] {
             assert!(
                 memory_warning_command("a".into(), Some(mb)).is_err(),

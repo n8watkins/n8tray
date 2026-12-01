@@ -52,7 +52,7 @@ Where CHANGELOG names no release, the cell says "not dated".
 | Open items: settings, log, folder, readme, and the manifest's menu items | Yes | Yes | 0.2.0 |
 | In N8 Tray: Start with N8 Tray, Show in N8 Tray, Turned on | Yes | Yes | 0.2.0 |
 | Memory warning switch with presets (D38) | Yes | Yes | D38; Tauri: lane `tauri-catch-up` |
-| Pinned switch | No | Yes | Tauri only: the native window reaches pinning through All apps, which needs the "N more" line |
+| Pinned switch | Not yet | Yes | D42: both windows have it (the owner, 2026-11-30); the native one comes from its own lane |
 | Version line | Yes | Yes | not dated |
 
 ## Status details
@@ -98,7 +98,7 @@ Where CHANGELOG names no release, the cell says "not dated".
 | Feature | Windows (native) | macOS and Linux (Tauri) | Since / note |
 |---|---|---|---|
 | Two groups: "In the main view" and "Not in the main view" | Yes | Yes | D32; reached from the "N more" line; Tauri: lane `tauri-catch-up` |
-| Pin or Unpin per app, and Start or Stop per row | Yes | Yes | D32; native shows Pin on hover, Tauri always shows it and drops the sparkline in this view |
+| Pin or Unpin per app, and Start or Stop per row | Yes | Yes | D32; the sparkline stays and Pin or Unpin replaces it on hover or focus (always drawn in Compact rows) |
 
 ## Every view
 
@@ -112,7 +112,7 @@ Where CHANGELOG names no release, the cell says "not dated".
 ## What the Tauri window lacks
 
 Nothing of the native window's features: every row above is Yes for both shells.
-The Tauri window has the Pinned switch in each panel, which the native window does not.
+The Pinned switch in each panel is in the Tauri window now and comes to the native one in its own lane (D42).
 
 ## Outside the window
 

@@ -156,12 +156,7 @@ pub fn fit(app: &AppHandle, height: f64) {
 /// window is open, size and place it again, as the native window does.
 pub fn snapshot_changed(app: &AppHandle, limit: u32) {
     let state = app.state::<AppState>();
-    let changed = {
-        let mut hub = state.hub.lock().unwrap();
-        let changed = hub.height_limit.is_some_and(|last| last != limit);
-        hub.height_limit = Some(limit);
-        changed
-    };
+    let changed = limit_changed(&mut state.hub.lock().unwrap().height_limit, limit);
     if changed
         && let Some(window) = app.get_webview_window(LABEL)
         && window.is_visible().unwrap_or(false)
@@ -369,6 +364,22 @@ fn physical(rect: tauri::Rect) -> Rect {
     Rect::new(p.x, p.y, s.width, s.height)
 }
 
+/// Whether the height limit differs from the one the window was placed with
+/// (never on the first snapshot), remembering the new one.
+fn limit_changed(last: &mut Option<u32>, limit: u32) -> bool {
+    let changed = last.is_some_and(|last| last != limit);
+    *last = Some(limit);
+    changed
+}
+
+/// The window's height in physical pixels for its content and limit (CSS
+/// pixels), the most the screen leaves, and whether the content is cut.
+fn fitted(content: f64, limit: Option<f64>, scale: f64, room: i32) -> (i32, bool) {
+    let wanted = (limited(content, limit) * scale).round() as i32;
+    let height = wanted.min(room);
+    (height, height < (content * scale).round() as i32)
+}
+
 /// The window's height in CSS pixels: the content's, up to the height limit
 /// the user chose (D35), never under the 80 px a window needs.
 fn limited(content: f64, limit: Option<f64>) -> f64 {
@@ -448,9 +459,7 @@ fn place(app: &AppHandle, window: &WebviewWindow, log: bool) {
         .state::<AppState>()
         .latest()
         .map(|s| f64::from(s.settings.window_height_px));
-    let content = limited(content_height, limit);
-    let full = (content_height * scale).round() as i32;
-    let wanted = (content * scale).round() as i32;
+    let wanted = (limited(content_height, limit) * scale).round() as i32;
     // What users see is the visible frame: the inner size plus any border
     // the OS draws, inside invisible resize borders (Windows). Place that.
     let insets = frame_insets(window);
@@ -472,8 +481,7 @@ fn place(app: &AppHandle, window: &WebviewWindow, log: bool) {
     )
     .max_height
         - extra_h;
-    let height = wanted.min(room);
-    let clipped = height < full;
+    let (height, clipped) = fitted(content_height, limit, scale, room);
     let _ = window.set_size(PhysicalSize::new(width as u32, height as u32));
     let spot = placement::place(
         width + extra_w,
@@ -518,6 +526,29 @@ mod tests {
         assert_eq!(limited(700.0, Some(600.0)), 600.0);
         assert_eq!(limited(700.0, None), 700.0);
         assert_eq!(limited(700.0, Some(0.0)), 80.0);
+    }
+
+    /// A taller limit chosen while the window is open places it again, and the
+    /// window grows to the new limit; the same limit again does nothing.
+    #[test]
+    fn a_new_height_limit_resizes_an_open_window_whose_content_is_taller() {
+        let mut last = None;
+        assert!(
+            !limit_changed(&mut last, 400),
+            "the first snapshot only notes it"
+        );
+        let content = 700.0;
+        assert_eq!(fitted(content, Some(400.0), 1.0, 1000), (400, true));
+        assert!(limit_changed(&mut last, 600));
+        assert_eq!(fitted(content, Some(600.0), 1.0, 1000), (600, true));
+        assert_eq!(
+            fitted(content, Some(600.0), 2.0, 1000),
+            (1000, true),
+            "the screen has less room"
+        );
+        assert!(!limit_changed(&mut last, 600));
+        // Content under the limit is not cut.
+        assert_eq!(fitted(300.0, Some(600.0), 1.0, 1000), (300, false));
     }
 
     const SCREEN: Rect = Rect::new(0, 0, 1920, 1080);

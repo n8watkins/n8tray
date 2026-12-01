@@ -34,7 +34,7 @@ export function AppRow({
   const open = () => go({ name: "panel", id: app.id });
   const state = (app.pending ?? app.words) !== line.text && <span class="sr-only">, {app.pending ?? app.words},</span>;
   return (
-    <div class={`app${compact ? " compact" : ""}`}>
+    <div class={`app${compact ? " compact" : ""}${pin && !compact ? " pinrow" : ""}`}>
       <button class="app-main" data-row={index} data-part="main" title={app.detail ?? undefined} onClick={open}>
         <AppIcon id={app.id} path={app.icon} level={app.level} tiny={compact} />
         {compact ? (
@@ -57,7 +57,8 @@ export function AppRow({
           </span>
         )}
         <span class="right">
-          {/* All apps has no sparkline: Pin and Unpin need the room. */}
+          {/* All apps: Pin or Unpin takes the sparkline's slot while the row is hovered or has the focus (D32). */}
+          {!compact && pin && <span class="slot">{app.running && hasHistory(history) && <Spark values={history!} />}</span>}
           {!compact && !pin && app.running && hasHistory(history) && <Spark values={history!} />}
           {figures &&
             (compact ? (
@@ -73,6 +74,7 @@ export function AppRow({
                 )}
               </span>
             ))}
+          {!figures && pin && !compact && <span class="fig" />}
         </span>
       </button>
       {action ? <ActionButton app={app} action={action} row={index} /> : <span class="act" style={{ width: compact ? "24px" : "26px" }} />}
@@ -81,6 +83,7 @@ export function AppRow({
           class="small-btn pin"
           data-row={index}
           data-part="pin"
+          data-pin={app.id}
           aria-label={words.label}
           title={words.hint}
           onClick={() => setSetting("pinned", !app.pinned, app.id)}

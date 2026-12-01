@@ -58,28 +58,18 @@ fn parse_args() -> Args {
     args
 }
 
-/// On Wayland a window cannot be put at a screen position, so the window
-/// would open wherever the compositor likes instead of by the panel. Under
-/// XWayland (which every Wayland desktop that has indicators also has) it can,
-/// so a Wayland session with an X display starts N8 Tray again on the X11
-/// backend. `GDK_BACKEND` set by the user is respected, and it is also what
-/// ends the loop: the second copy sees it set. `set_var` is unsafe (the
-/// workspace forbids unsafe code), so the new process gets it from here.
+/// On Wayland a window cannot be put at a screen position, so it would open
+/// wherever the compositor likes instead of by the panel. Under XWayland it can,
+/// so GDK is told to try X11 first and Wayland after it: a session with no
+/// X server still starts, on Wayland, where the compositor places the window.
+/// This is GDK's own call before GTK starts, not the `GDK_BACKEND` variable,
+/// which every child (the hosted apps, the browser that opens a link, the copy
+/// that restarts) would inherit. A user's own `GDK_BACKEND` still wins.
 #[cfg(target_os = "linux")]
 fn prefer_x11_on_wayland() {
-    use std::os::unix::process::CommandExt;
-    let set = |name: &str| std::env::var_os(name).is_some_and(|v| !v.is_empty());
-    if !set("WAYLAND_DISPLAY") || !set("DISPLAY") || std::env::var_os("GDK_BACKEND").is_some() {
-        return;
+    if std::env::var_os("GDK_BACKEND").is_none() {
+        gdk::set_allowed_backends("x11,wayland");
     }
-    let Ok(exe) = std::env::current_exe() else {
-        return;
-    };
-    // `exec` returns only when it failed: then this copy goes on as it is.
-    let _ = std::process::Command::new(exe)
-        .args(std::env::args_os().skip(1))
-        .env("GDK_BACKEND", "x11")
-        .exec();
 }
 
 fn main() {
@@ -273,4 +263,25 @@ fn wait_for_exit(pid: u32, limit: Duration) {
         std::thread::sleep(Duration::from_millis(100));
     }
     warn!("The previous N8 Tray (pid {pid}) did not exit within {limit:?}");
+}
+
+#[cfg(test)]
+mod tests {
+    /// The backend choice must never reach a child process: no re-exec and no
+    /// `GDK_BACKEND` set from here (reading the user's own is fine).
+    #[test]
+    fn main_does_not_re_exec_or_set_the_backend_variable() {
+        let source = include_str!("main.rs");
+        let code = source.split("#[cfg(test)]").next().unwrap();
+        let var = ["GDK", "_BACKEND"].concat();
+        for banned in [
+            format!(".env(\"{var}\""),
+            format!("set_var(\"{var}\""),
+            [".ex", "ec()"].concat(),
+            ["CommandExt", ""].concat(),
+        ] {
+            assert!(!code.contains(&banned), "main.rs has {banned}");
+        }
+        assert!(code.contains("set_allowed_backends(\"x11,wayland\")"));
+    }
 }
