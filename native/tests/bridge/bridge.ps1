@@ -340,7 +340,7 @@ function Stop-Tray {
     $p = Start-Process -FilePath $exe -ArgumentList "--exit" -PassThru
     $p.WaitForExit(30000) | Out-Null
   }
-  Wait-Until { (Tray-Copies).Count -eq 0 } 45 "every copy of N8 Tray exited" | Out-Null
+  Wait-Until { @(Tray-Copies).Count -eq 0 } 45 "every copy of N8 Tray exited" | Out-Null
 }
 
 # ---- the lease, watched all along ---------------------------------------------
@@ -432,7 +432,7 @@ function Window-Shot($name) {
 # naming $version.
 function Open-Window($version, $stage) {
   Start-Window
-  Wait-Until { (Tray-Copies).Count -eq 1 } 60 "the Tauri app starts under WebDriver" | Out-Null
+  Wait-Until { @(Tray-Copies).Count -eq 1 } 60 "the Tauri app starts under WebDriver" | Out-Null
   # The first check runs a minute after start.
   $banner = "return [...document.querySelectorAll('.banner.update button')].some((b) => b.textContent.trim() === 'Install');"
   Wait-Until { try { JS $banner } catch { $false } } 180 "the update banner offers Install" | Out-Null
@@ -452,7 +452,7 @@ function Press-Install {
 function Check-Step($stage, [hashtable]$x) {
   $r = [ordered]@{}
   $copies = Wait-Until { $c = @(Tray-Copies); if ($c.Count -eq 1) { , $c } } 60 "exactly one n8tray.exe runs from $installDir"
-  $tray = $copies[0]
+  $tray = @($copies)[0]
   $r.tray = "pid $($tray.ProcessId): $($tray.CommandLine)"
   $isNative = Installed-Is-Native
   if (($x.Shell -eq "native") -ne $isNative) { Fail "$stage expected the $($x.Shell) shell in $installDir, found the $(if ($isNative) { 'native' } else { 'Tauri' }) one" }
@@ -739,7 +739,7 @@ try {
   $results.byHandPages = $byHand.pages
   if ($byHand.exitCode -ne 0) { Fail "the 0.6.0 installer run by hand exited with $($byHand.exitCode)" }
   $up = $true
-  try { Wait-Until { (Tray-Copies).Count -eq 1 -and -not (Installed-Is-Native) } 60 "the installer starts 0.6.0" | Out-Null } catch { $up = $false }
+  try { Wait-Until { @(Tray-Copies).Count -eq 1 -and -not (Installed-Is-Native) } 60 "the installer starts 0.6.0" | Out-Null } catch { $up = $false }
   if (-not $up) {
     $results.notes += "5-by-hand: the installer did not start N8 Tray when it finished; started from the Start menu shortcut"
     Note "The installer started nothing; starting N8 Tray from its Start menu shortcut"
