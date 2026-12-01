@@ -7,6 +7,7 @@ exclude = ["native"]
 
 [workspace.package]
 version = "0.6.0"
+authors = ["n8builds.dev <contact@n8builds.dev>"]
 edition = "2024"
 rust-version = "1.89"
 license = "MIT"
