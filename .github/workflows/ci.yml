@@ -318,7 +318,22 @@ jobs:
       - name: Resolve the native lock for N8 Tray's own crates
         run: cargo fetch --manifest-path native/Cargo.toml
       - run: cargo fmt --manifest-path native/Cargo.toml --check
-      - run: cargo clippy --manifest-path native/Cargo.toml --all-targets --locked -- -D warnings
+      # Skia's prebuilt binaries come from GitHub's release downloads, which fail
+      # now and then (HTTP 618). Without them skia-bindings falls back to a
+      # full build from source, which takes minutes and then fails on Windows
+      # (paths too long). So the two steps that fetch the binaries (the first
+      # compile in each profile) are tried again, which is cheap when the
+      # download works and the only thing that helps when it does not.
+      # (FORCE_SKIA_BINARIES_DOWNLOAD=1 does not make a failed download fatal:
+      # with it set, the build script skips the download and builds from source.)
+      - name: cargo clippy
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            cargo clippy --manifest-path native/Cargo.toml --all-targets --locked -- -D warnings && exit 0
+            echo "::warning::cargo clippy failed (attempt $attempt of 3)"; sleep $((attempt * 20))
+          done
+          exit 1
       - run: cargo test --manifest-path native/Cargo.toml --locked
         env:
           # The round trip through the real clipboard (Copy status), only on
@@ -332,7 +347,14 @@ jobs:
           name: golden-diffs-${{ matrix.os }}
           path: native/target/golden-diffs
           if-no-files-found: ignore
-      - run: cargo build --manifest-path native/Cargo.toml --release --locked
+      - name: cargo build --release
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            cargo build --manifest-path native/Cargo.toml --release --locked && exit 0
+            echo "::warning::cargo build failed (attempt $attempt of 3)"; sleep $((attempt * 20))
+          done
+          exit 1
       # Release builds compile ui/main.slint without the widget gallery
       # (build.rs, D36). The check reads the Rust code Slint generated for
       # each build: the test build's (ui/debug.slint) must have the gallery's
@@ -517,7 +539,18 @@ jobs:
         shell: bash
         run: |
           export TAURI_SIGNING_PRIVATE_KEY="$(cat "$RUNNER_TEMP/throwaway.key")" TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
-          ../ui/node_modules/.bin/tauri build --ci --bundles nsis --config "$RUNNER_TEMP/test-config.json"
+          # Tauri downloads NSIS and its plugin from GitHub releases, which now and
+          # then answers with something else ("hash mismatch of downloaded file"):
+          # try again, from a clean copy of what it downloaded.
+          # Only a failed download is tried again; any other failure stops at once.
+          set +e # a failing pipeline must not end the step before PIPESTATUS is read
+          for attempt in 1 2 3; do
+            ../ui/node_modules/.bin/tauri build --ci --bundles nsis --config "$RUNNER_TEMP/test-config.json" 2>&1 | tee "$RUNNER_TEMP/tauri-build.log"
+            [ "${PIPESTATUS[0]}" = 0 ] && break
+            if [ "$attempt" = 3 ] || ! grep -qiE 'hash mismatch|failed to download|error sending request|timed out|connection (reset|closed)' "$RUNNER_TEMP/tauri-build.log"; then exit 1; fi
+            echo "::warning::tauri build failed on a download (attempt $attempt of 3)"; rm -rf "${LOCALAPPDATA:?}/tauri"; sleep 20
+          done
+          set -e
           mkdir -p "$RUNNER_TEMP/old" && cp ../../target/release/bundle/nsis/*-setup.exe* "$RUNNER_TEMP/old/" && ls -la "$RUNNER_TEMP/old"
       - name: The next patch's installer
         working-directory: app/src-tauri
@@ -535,7 +568,14 @@ jobs:
           echo "NEXT=$next" >> "$GITHUB_ENV"
           rm -rf ../../target/release/bundle/nsis
           export TAURI_SIGNING_PRIVATE_KEY="$(cat "$RUNNER_TEMP/throwaway.key")" TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
-          ../ui/node_modules/.bin/tauri build --ci --bundles nsis --config "$RUNNER_TEMP/test-config.json"
+          set +e # a failing pipeline must not end the step before PIPESTATUS is read
+          for attempt in 1 2 3; do
+            ../ui/node_modules/.bin/tauri build --ci --bundles nsis --config "$RUNNER_TEMP/test-config.json" 2>&1 | tee "$RUNNER_TEMP/tauri-build.log"
+            [ "${PIPESTATUS[0]}" = 0 ] && break
+            if [ "$attempt" = 3 ] || ! grep -qiE 'hash mismatch|failed to download|error sending request|timed out|connection (reset|closed)' "$RUNNER_TEMP/tauri-build.log"; then exit 1; fi
+            echo "::warning::tauri build failed on a download (attempt $attempt of 3)"; rm -rf "${LOCALAPPDATA:?}/tauri"; sleep 20
+          done
+          set -e
           mkdir -p "$RUNNER_TEMP/new" && cp ../../target/release/bundle/nsis/*-setup.exe* "$RUNNER_TEMP/new/" && ls -la "$RUNNER_TEMP/new"
       - name: WebDriver tools
         shell: pwsh
