@@ -1,25 +1,15 @@
 // The hub: status card, one row per app with its one action, and N8 Tray
 // itself. Every figure is the host's; this only lays them out.
-import type { AppView } from "../bindings/AppView";
 import type { HostSnapshot } from "../bindings/HostSnapshot";
 import { useState } from "preact/hooks";
 import { hideWindow, openHost, setSetting } from "../api";
 import { UpdateBanner } from "../components/UpdateBanner";
 import { AppIcon, GenericIcon } from "../components/AppIcon";
+import { AppRow } from "../components/AppRow";
 import { Spark } from "../components/Charts";
 import { Glyph } from "../components/Glyph";
-import { ActionButton } from "../components/ActionButton";
 import { memory } from "../format";
-import {
-  hasHistory,
-  hubApps,
-  levelWords,
-  rowAction,
-  rowFigures,
-  rowLine,
-  sections,
-  statusCard,
-} from "../model";
+import { hasHistory, levelWords, mainViewApps, sections, statusCard } from "../model";
 import type { Go } from "../main";
 
 export function HubHead({ snapshot, go }: { snapshot: HostSnapshot; go: Go }) {
@@ -48,7 +38,8 @@ export function CloseButton() {
 }
 
 export function Hub({ snapshot, go }: { snapshot: HostSnapshot; go: Go }) {
-  const apps = hubApps(snapshot);
+  const apps = mainViewApps(snapshot);
+  const compact = snapshot.settings.compact;
   const card = statusCard(snapshot);
   let row = 0;
   return (
@@ -67,7 +58,7 @@ export function Hub({ snapshot, go }: { snapshot: HostSnapshot; go: Go }) {
         <span class="more">Details</span>
       </button>
       <div class="list" role="group" aria-label="Apps">
-        {apps.length === 0 && <p class="empty">No apps yet. An app appears here once it installs its manifest.</p>}
+        {apps.length === 0 && !snapshot.more && <p class="empty">No apps yet. An app appears here once it installs its manifest.</p>}
         {sections(apps).map((g) => (
           <div key={g.name ?? "-"}>
             {g.name && (
@@ -76,7 +67,7 @@ export function Hub({ snapshot, go }: { snapshot: HostSnapshot; go: Go }) {
               </div>
             )}
             {g.apps.map((app) => (
-              <Row key={app.id} app={app} index={row++} go={go} watching={snapshot.legacyTray} />
+              <AppRow key={app.id} app={app} index={row++} go={go} watching={snapshot.legacyTray} compact={compact} />
             ))}
           </div>
         ))}
@@ -99,8 +90,14 @@ export function Hub({ snapshot, go }: { snapshot: HostSnapshot; go: Go }) {
             </div>
           </div>
         ))}
+        {snapshot.more && (
+          <button class={`more-line${compact ? " compact" : ""}`} data-row={row++} data-part="main" aria-description="Opens All apps" onClick={() => go({ name: "apps" })}>
+            <span class="grow">{snapshot.more.text}</span>
+            <Glyph name="chevron" size={11} />
+          </button>
+        )}
         <div class="divider" aria-hidden="true" />
-        <TrayRow snapshot={snapshot} index={row++} go={go} />
+        <TrayRow snapshot={snapshot} index={row++} go={go} compact={compact} />
       </div>
     </div>
   );
@@ -132,83 +129,46 @@ function WatchNote() {
   );
 }
 
-function Row({ app, index, go, watching }: { app: AppView; index: number; go: Go; watching: boolean }) {
-  // While watching, nothing here starts or stops apps: no dimmed buttons.
-  const action = watching ? null : rowAction(app);
-  const line = rowLine(app);
-  const figures = rowFigures(app);
-  const history = app.history?.memoryMb;
+function TrayRow({ snapshot, index, go, compact }: { snapshot: HostSnapshot; index: number; go: Go; compact: boolean }) {
+  const t = snapshot.tray;
+  const figure = memory(t.privateMb ?? t.rssMb);
   return (
-    <div class="app">
-      <button
-        class="app-main"
-        data-row={index}
-        data-part="main"
-        title={app.detail ?? undefined}
-        onClick={() => go({ name: "panel", id: app.id })}
-      >
-        <AppIcon id={app.id} path={app.icon} level={app.level} />
-        <span class="text">
-          <span class="name" style={{ display: "block" }}>
-            {app.name}
-            {(app.pending ?? app.words) !== line.text && <span class="sr-only">, {app.pending ?? app.words},</span>}
+    <div class={`app${compact ? " compact" : ""}`}>
+      <button class="app-main" data-row={index} data-part="main" onClick={() => go({ name: "details" })}>
+        <AppIcon id="n8tray" path={null} level="ok" tiny={compact} />
+        {compact ? (
+          <span class="text one">
+            <span class="name">N8 Tray</span>
+            <span class="line">This app</span>
           </span>
-          <span class={`line ${line.tone}`} style={{ display: "block" }}>
-            {line.text}
+        ) : (
+          <span class="text">
+            <span class="name" style={{ display: "block" }}>
+              N8 Tray
+            </span>
+            <span class="line" style={{ display: "block" }}>
+              This app
+            </span>
           </span>
-        </span>
+        )}
         <span class="right">
-          {app.running && hasHistory(history) && <Spark values={history!} />}
-          {figures && (
+          {!compact && hasHistory(t.history?.memoryMb) && <Spark values={t.history!.memoryMb} />}
+          {compact ? (
+            <b class="fig-one">{figure}</b>
+          ) : (
             <span class="fig">
-              <b>{figures.memory}</b>
-              {figures.sub && (
+              <b>{figure}</b>
+              {t.windowMb > 0 && (
                 <>
                   <br />
-                  {figures.sub}
+                  window {memory(t.windowPrivateMb ?? t.windowMb)}
                 </>
               )}
             </span>
           )}
         </span>
       </button>
-      {action ? (
-        <ActionButton app={app} action={action} row={index} />
-      ) : (
-        <span class="act" style={{ width: "26px" }} />
-      )}
-    </div>
-  );
-}
-
-function TrayRow({ snapshot, index, go }: { snapshot: HostSnapshot; index: number; go: Go }) {
-  const t = snapshot.tray;
-  return (
-    <div class="app">
-      <button class="app-main" data-row={index} data-part="main" onClick={() => go({ name: "details" })}>
-        <AppIcon id="n8tray" path={null} level="ok" />
-        <span class="text">
-          <span class="name" style={{ display: "block" }}>
-            N8 Tray
-          </span>
-          <span class="line" style={{ display: "block" }}>
-            This app
-          </span>
-        </span>
-        <span class="right">
-          {hasHistory(t.history?.memoryMb) && <Spark values={t.history!.memoryMb} />}
-          <span class="fig">
-            <b>{memory(t.privateMb ?? t.rssMb)}</b>
-            {t.windowMb > 0 && (
-              <>
-                <br />
-                window {memory(t.windowPrivateMb ?? t.windowMb)}
-              </>
-            )}
-          </span>
-        </span>
-      </button>
-      <span class="act" style={{ width: "26px" }} />
+      <span class="act" style={{ width: compact ? "24px" : "26px" }} />
     </div>
   );
 }

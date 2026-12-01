@@ -15,6 +15,30 @@ export function hubApps(snapshot: HostSnapshot): AppView[] {
 }
 
 /**
+ * The apps in the main view (D32): pinned, or pulled in by trouble. The
+ * others are behind the "N more" line and in All apps.
+ */
+export function mainViewApps(snapshot: HostSnapshot): AppView[] {
+  return hubApps(snapshot).filter((a) => a.inMainView);
+}
+
+/** All apps' two groups, each in the snapshot's order; an empty group is left out. */
+export function allAppsGroups(snapshot: HostSnapshot): { heading: string; apps: AppView[] }[] {
+  const apps = hubApps(snapshot);
+  return [
+    { heading: "In the main view", apps: apps.filter((a) => a.inMainView) },
+    { heading: "Not in the main view", apps: apps.filter((a) => !a.inMainView) },
+  ].filter((g) => g.apps.length > 0);
+}
+
+/** What the Pin or Unpin button of an app says, names and explains. */
+export function pinWords(app: AppView): { text: string; label: string; hint: string } {
+  return app.pinned
+    ? { text: "Unpin", label: `Unpin ${app.name}`, hint: "Leave the main view. The app keeps running." }
+    : { text: "Pin", label: `Pin ${app.name}`, hint: "Show it in the main view" };
+}
+
+/**
  * The hub's list: one list in the snapshot's order (what runs first, then
  * what needs a look, what is stopped and what is not installed), with no
  * headings (D29).
@@ -89,15 +113,65 @@ export function levelWords(level: LevelName): string {
   }
 }
 
-/** The status card's lines. */
+/**
+ * The status card's lines. The counts are the pinned apps' (D32): "2 of 2
+ * running", or "Nothing pinned" while every app is unpinned.
+ */
 export function statusCard(s: HostSnapshot): { big: string; small: string } {
   const n8 = `N8 ${memory(s.memory.n8Mb)} in all`;
   if (s.total === 0) return { big: s.reason ?? "No apps installed yet", small: n8 };
-  const running = `${s.running} of ${s.total} running`;
+  if (s.pinnedTotal === 0) return { big: s.reason ?? s.pinnedText, small: n8 };
+  const running = s.pinnedText;
   if (s.reason) return { big: s.reason, small: `${running} · ${n8}` };
-  if (s.running === s.total) return { big: "Everything is running", small: `${running} · ${n8}` };
+  if (s.pinnedRunning === s.pinnedTotal && !s.more) return { big: "Everything is running", small: `${running} · ${n8}` };
   return { big: running, small: n8 };
 }
+
+/** The memory warning's values to choose from (D38), in MiB. */
+export const MEMORY_PRESETS = [250, 500, 1024, 2048, 4096];
+
+/** The warning the switch turns on when the app suggests none. */
+export const MEMORY_DEFAULT = 1024;
+
+/** MiB as the warning's choices say it: "500 MB", "1 GB", "1.5 GB". */
+export function mbText(mb: number): string {
+  if (mb < 1024) return `${Math.round(mb)} MB`;
+  return mb % 1024 === 0 ? `${mb / 1024} GB` : `${(mb / 1024).toFixed(1)} GB`;
+}
+
+/** The MiB the memory warning takes when it is turned on: the app's suggestion, else 1 GB. */
+export function memoryDefault(app: AppView): number {
+  return app.suggestedWarningMb ?? MEMORY_DEFAULT;
+}
+
+/** What the Memory warning row says under its name. */
+export function memoryHint(app: AppView): string {
+  return app.memoryWarningMb === null ? "Off: no warning, however much memory it uses" : "Needs attention when memory stays above this";
+}
+
+/**
+ * The presets, with the app's suggestion and the value in force when they are
+ * not presets, smallest first; the suggestion is marked.
+ */
+export function memoryChoices(app: AppView): { mb: number; text: string; label: string; suggested: boolean; checked: boolean }[] {
+  const values = new Set<number>(MEMORY_PRESETS);
+  if (app.suggestedWarningMb !== null) values.add(app.suggestedWarningMb);
+  if (app.memoryWarningMb !== null) values.add(app.memoryWarningMb);
+  return [...values]
+    .sort((a, b) => a - b)
+    .map((mb) => {
+      const suggested = app.suggestedWarningMb === mb;
+      const text = mbText(mb);
+      return { mb, text, label: suggested ? `${text}, suggested` : text, suggested, checked: app.memoryWarningMb === mb };
+    });
+}
+
+/** The window's height limit, three presets (D35). */
+export const HEIGHTS = [
+  { id: "short", text: "Short", px: 400 },
+  { id: "medium", text: "Medium", px: 500 },
+  { id: "tall", text: "Tall", px: 600 },
+] as const;
 
 /**
  * Points of a sparkline or chart: values scaled into a w x h box, from

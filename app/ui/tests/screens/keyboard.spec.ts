@@ -97,3 +97,85 @@ test("while the PowerShell tray manages the apps, rows offer no action and Learn
   await expect(page.getByRole("button", { name: "Show less" })).toHaveAttribute("aria-expanded", "true");
   await expect(page.getByRole("note").first()).toContainText("Exit the PowerShell N8 Tray");
 });
+
+test("the more line opens All apps, Pin and Unpin ask for the pinned setting, and Back from a panel returns to All apps", async ({ page }) => {
+  await open(page, "pinned");
+  const more = page.getByRole("button", { name: "2 more · 1 running, 24 MB" });
+  await more.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("All apps");
+  await expect(page.getByRole("heading", { level: 2 })).toHaveText(["In the main view", "Not in the main view"]);
+  await page.getByRole("button", { name: "Pin N8 Commentary" }).click();
+  await page.getByRole("button", { name: "Unpin VoiceDock" }).click();
+  const sent = (await calls(page)).filter((c) => c.cmd === "set_setting").map((c) => c.args);
+  expect(sent).toEqual([
+    { key: "pinned", on: true, app: "n8commentary" },
+    { key: "pinned", on: false, app: "voicedock" },
+  ]);
+  // A row opens its panel; Escape and Back return here, not to the hub.
+  await page.getByRole("button", { name: /^N8 Hotkeys/ }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("N8 Hotkeys");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("All apps");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("N8 Tray");
+});
+
+test("the panel's Pinned switch and Memory warning ask the host for exactly that", async ({ page }) => {
+  await open(page, "pinned", "panel:voicedock");
+  await page.getByRole("switch", { name: "Pinned" }).focus();
+  await page.keyboard.press("Space");
+  // Off by default: no choices until it is turned on, then the app's suggestion.
+  const warning = page.getByRole("switch", { name: "Memory warning" });
+  await expect(warning).not.toBeChecked();
+  await expect(page.getByRole("group", { name: "Memory warning level" })).toHaveCount(0);
+  await warning.focus();
+  await page.keyboard.press("Space");
+  await open(page, "pinned", "panel:leadscraper");
+  // The user's 1 GB is chosen, 2 GB is the suggestion, and 4 GB is a click away.
+  await expect(page.getByRole("button", { name: "1 GB", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("button", { name: "2 GB, suggested" })).toHaveAttribute("aria-pressed", "false");
+  await page.getByRole("button", { name: "4 GB" }).click();
+  await page.getByRole("switch", { name: "Memory warning" }).click();
+  const calls2 = await calls(page);
+  expect(calls2.filter((c) => c.cmd === "set_memory_warning").map((c) => c.args)).toEqual([
+    { id: "leadscraper", mb: 4096 },
+    { id: "leadscraper", mb: null },
+  ]);
+});
+
+test("Compact and the window height ask for their settings", async ({ page }) => {
+  await open(page, "busy", "settings");
+  await page.getByRole("switch", { name: "Compact" }).click();
+  await expect(page.getByRole("button", { name: "Short" })).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Tall" }).click();
+  await page.getByRole("button", { name: "Medium" }).click();
+  const sent = (await calls(page)).filter((c) => ["set_setting", "set_window_height"].includes(c.cmd));
+  expect(sent).toEqual([
+    { cmd: "set_setting", args: { key: "compact", on: true, app: null } },
+    { cmd: "set_window_height", args: { name: "tall" } },
+    { cmd: "set_window_height", args: { name: "medium" } },
+  ]);
+});
+
+test("Compact rows keep one line per app and the same actions", async ({ page }) => {
+  await open(page, "busy", "hub", "&compact=1");
+  await expect(page.locator(".app.compact")).toHaveCount(5);
+  await expect(page.locator(".app.compact .sparkline, .app.compact .spark")).toHaveCount(0);
+  await page.getByRole("button", { name: "Stop VoiceDock" }).click();
+  expect((await calls(page)).filter((c) => c.cmd === "module_action").map((c) => c.args)).toEqual([
+    { id: "voicedock", action: "stop", component: null },
+  ]);
+});
+
+test("the settings' version line opens About, which links the release page only while an update names one", async ({ page }) => {
+  await open(page, "updating", "settings");
+  await page.getByRole("button", { name: /^N8 Tray \d/ }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("About N8 Tray");
+  await page.getByRole("button", { name: "Release page" }).click();
+  expect((await calls(page)).some((c) => c.cmd === "open_update")).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings");
+  await open(page, "busy", "about");
+  await expect(page.getByRole("button", { name: "Release page" })).toHaveCount(0);
+});

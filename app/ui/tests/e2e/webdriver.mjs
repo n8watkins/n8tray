@@ -1,7 +1,9 @@
 // The real window in the real app, through tauri-driver (WebDriver): N8 Tray
 // starts in its own folders with two fake apps, opens its window, shows a
 // row per app with the app's own icon, starts and stops an app from its row,
-// opens a panel and comes back with Escape. Windows (msedgedriver) and Linux
+// opens a panel and comes back with Escape, pins and unpins an app (the "more"
+// line and All apps), switches Compact rows and the window's height, and sets
+// an app's memory warning. Windows (msedgedriver) and Linux
 // (WebKitWebDriver); tauri-driver has no macOS support.
 //
 //   node tests/e2e/webdriver.mjs --app <n8tray> --fake <n8tray-fake-module>
@@ -133,6 +135,19 @@ async function button(label) {
   return find("return [...document.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === arguments[0]) || null;", label);
 }
 
+// A switch by its label, in the settings or a panel: the checkbox itself.
+const switchFor = (label) =>
+  find("return [...document.querySelectorAll('label.toggle')].find((l) => l.querySelector('.text span')?.textContent.trim() === arguments[0])?.querySelector('input') || null;", label);
+const checked = (label) =>
+  js("return [...document.querySelectorAll('label.toggle')].find((l) => l.querySelector('.text span')?.textContent.trim() === arguments[0])?.querySelector('input')?.checked ?? null;", label);
+const count = async (selector) => (await css(selector)).length;
+async function openPanel(name) {
+  const row = await until(`the row of ${name}`, () => rowFor(name));
+  const main = idOf(await wd("POST", `/session/${session}/element/${row}/element`, { using: "css selector", value: ".app-main" }));
+  await click(main);
+  await until(`the panel of ${name}`, async () => (await heading()) === name);
+}
+
 async function step(name, fn) {
   const started = Date.now();
   try {
@@ -194,6 +209,73 @@ try {
     await until("the details", async () => (await heading()) === "Status details");
     await shot("details");
     await keys("");
+  });
+
+  await step("a panel's Pinned switch moves an app behind the more line; All apps pins it back", async () => {
+    await openPanel("Fake two");
+    await click(await until("the Pinned switch", () => switchFor("Pinned")));
+    await until("it to be unpinned", async () => (await checked("Pinned")) === false);
+    await keys(""); // Escape
+    await until("the hub", async () => (await heading()) === "N8 Tray");
+    await until("the more line", async () => (await count(".more-line")) === 1);
+    if (await rowFor("Fake two")) throw new Error("Fake two is still in the main view");
+    if (!(await rowFor("Fake one"))) throw new Error("Fake one left the main view");
+    const words = await js("return document.querySelector('.more-line').textContent.trim();");
+    if (!/^1 more/.test(words)) throw new Error(`the more line says "${words}"`);
+    await shot("hub-more");
+    await click((await css(".more-line"))[0]);
+    await until("All apps", async () => (await heading()) === "All apps");
+    await until("both groups", async () => (await count(".group")) === 2);
+    await shot("apps");
+    await click(await until("Pin Fake two", () => button("Pin Fake two")));
+    await until("one group", async () => (await count(".group")) === 1);
+    await until("Unpin Fake two", () => button("Unpin Fake two"));
+    await keys("");
+    await until("the hub", async () => (await heading()) === "N8 Tray");
+    await until("Fake two back in the main view", () => rowFor("Fake two"));
+    if ((await count(".more-line")) !== 0) throw new Error("the more line is still there");
+  });
+
+  await step("Compact makes one line per app; the window height has three choices", async () => {
+    await click((await css("button[aria-label='Settings']"))[0]);
+    await until("the settings", async () => (await heading()) === "Settings");
+    await click(await until("the Compact switch", () => switchFor("Compact")));
+    await until("it on", async () => (await checked("Compact")) === true);
+    await shot("settings-window");
+    await keys("");
+    await until("the hub", async () => (await heading()) === "N8 Tray");
+    await until("compact rows", async () => (await count(".app.compact")) >= 3);
+    await shot("hub-compact");
+    await click((await css("button[aria-label='Settings']"))[0]);
+    await until("the settings", async () => (await heading()) === "Settings");
+    const pressed = (name) => js("return [...document.querySelectorAll('.height .small-btn')].find((b) => b.textContent.trim() === arguments[0])?.getAttribute('aria-pressed') ?? null;", name);
+    if ((await pressed("Short")) !== "true") throw new Error("Short is not chosen by default");
+    for (const name of ["Medium", "Tall", "Short"]) {
+      await click(await find("return [...document.querySelectorAll('.height .small-btn')].find((b) => b.textContent.trim() === arguments[0]) || null;", name));
+      await until(`${name} chosen`, async () => (await pressed(name)) === "true");
+    }
+    await click(await switchFor("Compact"));
+    await until("it off", async () => (await checked("Compact")) === false);
+    await keys("");
+    await until("the hub", async () => (await heading()) === "N8 Tray");
+    await until("normal rows", async () => (await count(".app.compact")) === 0);
+  });
+
+  await step("a panel's memory warning is off until set, then offers its values", async () => {
+    await openPanel("Fake one");
+    if ((await checked("Memory warning")) !== false) throw new Error("the memory warning is not off by default");
+    if ((await count(".choices")) !== 0) throw new Error("choices show while it is off");
+    await click(await switchFor("Memory warning"));
+    await until("it on", async () => (await checked("Memory warning")) === true);
+    await until("its choices", async () => (await count(".choices .small-btn")) >= 5);
+    await until("1 GB chosen", async () => (await js("return document.querySelector(\".choices .small-btn[aria-pressed='true']\")?.textContent.trim() ?? null;")) === "1 GB");
+    await shot("panel-memory-warning");
+    await click(await find("return [...document.querySelectorAll('.choices .small-btn')].find((b) => b.textContent.trim() === '500 MB') || null;"));
+    await until("500 MB chosen", async () => (await js("return document.querySelector(\".choices .small-btn[aria-pressed='true']\")?.textContent.trim() ?? null;")) === "500 MB");
+    await click(await switchFor("Memory warning"));
+    await until("it off", async () => (await checked("Memory warning")) === false);
+    await keys("");
+    await until("the hub", async () => (await heading()) === "N8 Tray");
   });
 
   await step("the window is 380 CSS pixels wide", async () => {

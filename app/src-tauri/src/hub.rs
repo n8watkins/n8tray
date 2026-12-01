@@ -43,6 +43,9 @@ pub struct HubState {
     content_height: Option<f64>,
     /// The view a new window opens on.
     view: Option<String>,
+    /// The height limit (CSS pixels) the window was last placed with, so a
+    /// change of the setting places an open window again (D35).
+    height_limit: Option<u32>,
 }
 
 impl HubState {
@@ -145,6 +148,24 @@ pub fn fit(app: &AppHandle, height: f64) {
     if first {
         reveal(app, &window);
     } else if window.is_visible().unwrap_or(false) {
+        place(app, &window, false);
+    }
+}
+
+/// A new snapshot: when the window's height limit changed (D35) and the
+/// window is open, size and place it again, as the native window does.
+pub fn snapshot_changed(app: &AppHandle, limit: u32) {
+    let state = app.state::<AppState>();
+    let changed = {
+        let mut hub = state.hub.lock().unwrap();
+        let changed = hub.height_limit.is_some_and(|last| last != limit);
+        hub.height_limit = Some(limit);
+        changed
+    };
+    if changed
+        && let Some(window) = app.get_webview_window(LABEL)
+        && window.is_visible().unwrap_or(false)
+    {
         place(app, &window, false);
     }
 }
@@ -348,6 +369,32 @@ fn physical(rect: tauri::Rect) -> Rect {
     Rect::new(p.x, p.y, s.width, s.height)
 }
 
+/// The window's height in CSS pixels: the content's, up to the height limit
+/// the user chose (D35), never under the 80 px a window needs.
+fn limited(content: f64, limit: Option<f64>) -> f64 {
+    content.min(limit.map_or(f64::MAX, |l| l.max(80.0)))
+}
+
+/// Where the window goes when the tray icon's position is unknown: the corner
+/// of the work area by the taskbar. Linux never says where its icon is (an
+/// AppIndicator has no rectangle), and its panel is at the top unless the
+/// work area shows it elsewhere, so there it is the top right, where GNOME's
+/// and most other desktops' indicators are; elsewhere it is the bottom right.
+fn fallback_anchor(screen: Rect, work: Rect, linux: bool) -> Rect {
+    let bottom_panel = screen.bottom() - work.bottom() > 0
+        && work.y == screen.y
+        && work.x == screen.x
+        && work.right() == screen.right();
+    if linux && !bottom_panel {
+        // A point, not a pixel: the corner itself is on the right and top
+        // edges both, so the top edge (listed first) wins when no panel
+        // shows in the work area.
+        Rect::new(work.right(), work.y, 0, 0)
+    } else {
+        Rect::new(work.right(), work.bottom(), 1, 1)
+    }
+}
+
 /// Sizes the window to its content and places it next to the icon, inside
 /// the work area of the icon's monitor.
 fn place(app: &AppHandle, window: &WebviewWindow, log: bool) {
@@ -391,11 +438,19 @@ fn place(app: &AppHandle, window: &WebviewWindow, log: bool) {
         area.size.width as i32,
         area.size.height as i32,
     ));
-    // Without an icon (no tray rectangle yet): the corner of the work area
-    // by the taskbar, bottom-right by default.
-    let anchor = anchor.unwrap_or(Rect::new(work.right(), work.bottom(), 1, 1));
+    // Without an icon (no tray rectangle: never on Linux, and before the
+    // first click elsewhere): a corner of the work area (`fallback_anchor`).
+    let anchor = anchor.unwrap_or(fallback_anchor(screen, work, cfg!(target_os = "linux")));
     let width = (WIDTH * scale).round() as i32;
-    let wanted = (content_height * scale).round() as i32;
+    // As tall as the content, up to the height-limit setting (D35); the
+    // window's own scroll area takes the rest.
+    let limit = app
+        .state::<AppState>()
+        .latest()
+        .map(|s| f64::from(s.settings.window_height_px));
+    let content = limited(content_height, limit);
+    let full = (content_height * scale).round() as i32;
+    let wanted = (content * scale).round() as i32;
     // What users see is the visible frame: the inner size plus any border
     // the OS draws, inside invisible resize borders (Windows). Place that.
     let insets = frame_insets(window);
@@ -418,6 +473,7 @@ fn place(app: &AppHandle, window: &WebviewWindow, log: bool) {
     .max_height
         - extra_h;
     let height = wanted.min(room);
+    let clipped = height < full;
     let _ = window.set_size(PhysicalSize::new(width as u32, height as u32));
     let spot = placement::place(
         width + extra_w,
@@ -429,7 +485,7 @@ fn place(app: &AppHandle, window: &WebviewWindow, log: bool) {
     );
     let (left, top) = insets.map(|(l, t, _, _)| (l, t)).unwrap_or((0, 0));
     let _ = window.set_position(PhysicalPosition::new(spot.x - left, spot.y - top));
-    let _ = window.emit_to(LABEL, "fit", height < wanted);
+    let _ = window.emit_to(LABEL, "fit", clipped);
     if log {
         info!(
             "The window opens at {},{} ({}x{}, scale {scale}) by the {:?} taskbar; icon at {},{} ({}x{}), work area {},{} ({}x{})",
@@ -447,5 +503,54 @@ fn place(app: &AppHandle, window: &WebviewWindow, log: bool) {
             work.width,
             work.height
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The window grows with its content up to the chosen height, then scrolls.
+    #[test]
+    fn the_window_stops_growing_at_the_height_limit() {
+        assert_eq!(limited(300.0, Some(400.0)), 300.0);
+        assert_eq!(limited(700.0, Some(400.0)), 400.0);
+        assert_eq!(limited(700.0, Some(600.0)), 600.0);
+        assert_eq!(limited(700.0, None), 700.0);
+        assert_eq!(limited(700.0, Some(0.0)), 80.0);
+    }
+
+    const SCREEN: Rect = Rect::new(0, 0, 1920, 1080);
+    const W: i32 = 380;
+    const H: i32 = 500;
+
+    fn spot(work: Rect, linux: bool) -> placement::Placement {
+        let anchor = fallback_anchor(SCREEN, work, linux);
+        placement::place(W, H, anchor, SCREEN, work, placement::GAP)
+    }
+
+    /// GNOME's top bar: the window opens at the top right of the work area,
+    /// under the bar, whether or not the work area shows the bar.
+    #[test]
+    fn linux_without_an_icon_opens_at_the_top_right_under_the_bar() {
+        for work in [Rect::new(0, 32, 1920, 1048), SCREEN] {
+            let p = spot(work, true);
+            assert_eq!(p.edge, placement::Edge::Top, "{work:?}");
+            assert_eq!(p.x + W, work.right() - placement::GAP, "{work:?}");
+            assert!(p.y >= work.y + placement::GAP, "{work:?}");
+            assert!(p.y <= work.y + 6, "right under the bar: {p:?}");
+        }
+    }
+
+    /// A panel at the bottom (KDE's default) keeps the bottom-right corner.
+    #[test]
+    fn linux_with_a_bottom_panel_and_other_systems_keep_the_bottom_right() {
+        let work = Rect::new(0, 0, 1920, 1032);
+        for (work, linux) in [(work, true), (work, false), (SCREEN, false)] {
+            let p = spot(work, linux);
+            assert_eq!(p.edge, placement::Edge::Bottom, "{work:?} {linux}");
+            assert_eq!(p.x + W, work.right() - placement::GAP);
+            assert_eq!(p.y + H, work.bottom() - placement::GAP);
+        }
     }
 }

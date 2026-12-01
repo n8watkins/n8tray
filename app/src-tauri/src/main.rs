@@ -58,7 +58,33 @@ fn parse_args() -> Args {
     args
 }
 
+/// On Wayland a window cannot be put at a screen position, so the window
+/// would open wherever the compositor likes instead of by the panel. Under
+/// XWayland (which every Wayland desktop that has indicators also has) it can,
+/// so a Wayland session with an X display starts N8 Tray again on the X11
+/// backend. `GDK_BACKEND` set by the user is respected, and it is also what
+/// ends the loop: the second copy sees it set. `set_var` is unsafe (the
+/// workspace forbids unsafe code), so the new process gets it from here.
+#[cfg(target_os = "linux")]
+fn prefer_x11_on_wayland() {
+    use std::os::unix::process::CommandExt;
+    let set = |name: &str| std::env::var_os(name).is_some_and(|v| !v.is_empty());
+    if !set("WAYLAND_DISPLAY") || !set("DISPLAY") || std::env::var_os("GDK_BACKEND").is_some() {
+        return;
+    }
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    // `exec` returns only when it failed: then this copy goes on as it is.
+    let _ = std::process::Command::new(exe)
+        .args(std::env::args_os().skip(1))
+        .env("GDK_BACKEND", "x11")
+        .exec();
+}
+
 fn main() {
+    #[cfg(target_os = "linux")]
+    prefer_x11_on_wayland();
     let args = parse_args();
     let Some(folders) = Folders::from_env() else {
         eprintln!("N8 Tray: no home folder; set HOME or USERPROFILE");
@@ -129,6 +155,8 @@ fn main() {
             commands::hide_window,
             commands::app_icon,
             commands::set_setting,
+            commands::set_window_height,
+            commands::set_memory_warning,
             commands::host_command,
             commands::open_host,
             commands::open_update,
@@ -141,6 +169,9 @@ fn main() {
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
+            // A tray app: no Dock icon and no app menu on macOS.
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             app.manage(AppState::default());
             tray::create(&handle)?;
 
@@ -158,6 +189,7 @@ fn main() {
                     *events.state::<AppState>().latest.lock().unwrap() = Some(snapshot.clone());
                     let _ = events.emit_to("hub", "snapshot", &*snapshot);
                     tray::update(&events, &snapshot);
+                    hub::snapshot_changed(&events, snapshot.settings.window_height_px);
                 }
                 Event::Notify { title, body } => {
                     use tauri_plugin_notification::NotificationExt;

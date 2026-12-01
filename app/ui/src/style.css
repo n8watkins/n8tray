@@ -135,6 +135,9 @@ button { font: inherit; color: inherit; }
 .appicon { width: 28px; height: 28px; position: relative; flex: none; display: block; }
 .appicon > img, .appicon > svg { width: 100%; height: 100%; display: block; border-radius: 6px; }
 .appicon.small { width: 24px; height: 24px; }
+.appicon.tiny { width: 18px; height: 18px; }
+.appicon.tiny > img, .appicon.tiny > svg { border-radius: 4px; }
+.appicon.tiny .dot { width: 8px; height: 8px; border-width: 1.5px; right: -2px; bottom: -2px; }
 .dot { position: absolute; right: -2px; bottom: -2px; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--bg); background: var(--off); }
 .dot.ok { background: var(--ok); }
 .dot.attention { background: var(--attention); }
@@ -150,6 +153,40 @@ button { font: inherit; color: inherit; }
 .fig { text-align: right; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); line-height: 1.25; min-width: 50px; white-space: nowrap; }
 .fig b { color: var(--fg); font-weight: 600; }
 .spark { width: 44px; height: 20px; display: block; flex: none; }
+
+/* Compact rows (D35): one line per app, the memory in bold at the right. */
+.app.compact .app-main { grid-template-columns: 18px 1fr auto; gap: 8px; padding: 4px 2px 4px 8px; }
+.app.compact .iconbtn { width: 24px; height: 24px; }
+.app.compact .act { margin-right: 4px; }
+.text.one { display: flex; align-items: baseline; gap: 8px; }
+.text.one .name { flex: 0 1 auto; }
+.text.one .line { flex: 1 1 0; min-width: 0; }
+.app.compact .line.problem { display: block; white-space: nowrap; -webkit-line-clamp: unset; }
+.fig-one { font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* The line to the apps outside the main view (D32) */
+.more-line {
+  display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--muted); font-size: 12.5px; text-align: left; cursor: pointer;
+}
+.more-line:hover { background: var(--hover); color: var(--fg); }
+.more-line svg { flex: none; }
+.more-line.compact { padding: 4px 8px; font-size: 12px; }
+
+/* Pin and Unpin, after a row's action in All apps */
+.app .pin { margin-right: 4px; min-width: 56px; flex: none; }
+
+/* Choices in a row of buttons: the window's height, the memory warning */
+.choices { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 12px 10px; }
+.choice { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.choice .note { font-size: 10.5px; color: var(--muted); }
+.small-btn.chosen { background: var(--accent); border-color: transparent; color: var(--on-accent); }
+.height { border-top: 1px solid var(--line); }
+.height .toggle { border-top: 0; cursor: default; padding-bottom: 4px; }
+
+.say.about { margin: 4px 10px 0; padding: 0; }
+.opens.single { grid-template-columns: 1fr; margin: 0 10px; padding: 4px 0; }
+.version { margin: 4px 10px 6px; font-size: 12px; }
 
 /* Footer */
 .foot { border-top: 1px solid var(--line); display: flex; align-items: center; gap: 2px; padding: 5px 6px; flex: none; }
@@ -244,6 +281,7 @@ td.num, th.num { text-align: right; }
   .toggle input { border-color: ButtonText; }
   .toggle input::after { background: ButtonText; forced-color-adjust: none; }
   .toggle input:checked { background: Highlight; }
+  .small-btn.chosen { background: Highlight; color: HighlightText; border-color: Highlight; forced-color-adjust: none; }
   .toggle input:checked::after { background: HighlightText; }
   :focus-visible { outline: 2px solid Highlight; }
   .spark polygon, .chart polygon { fill: none; }

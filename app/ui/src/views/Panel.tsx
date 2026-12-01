@@ -1,13 +1,23 @@
 // One app's panel: its state, components, actions, the last 15 minutes,
 // its processes, what it lets you open, and its settings.
 import type { AppView } from "../bindings/AppView";
-import { openItem, setSetting } from "../api";
+import { openItem, setMemoryWarning, setSetting } from "../api";
 import { ActionButton } from "../components/ActionButton";
 import { AppIcon } from "../components/AppIcon";
 import { Chart } from "../components/Charts";
 import { Glyph, type GlyphName } from "../components/Glyph";
 import { cpu, memory, percent } from "../format";
-import { appActions, componentActions, hasHistory, restartAction, rowAction, rowLine } from "../model";
+import {
+  appActions,
+  componentActions,
+  hasHistory,
+  memoryChoices,
+  memoryDefault,
+  memoryHint,
+  restartAction,
+  rowAction,
+  rowLine,
+} from "../model";
 import { CloseButton } from "./Hub";
 import { Toggle } from "./Settings";
 import type { Go } from "../main";
@@ -182,6 +192,12 @@ export function Panel({ app, go }: { app: AppView; go: Go }) {
       <section class="section" aria-labelledby="s-set">
         <h2 id="s-set">In N8 Tray</h2>
         <Toggle
+          label="Pinned"
+          hint="Off: it leaves the main view; the app keeps running"
+          on={app.pinned}
+          onChange={(on) => setSetting("pinned", on, app.id)}
+        />
+        <Toggle
           label="Start with N8 Tray"
           hint="When N8 Tray starts, or when the app is installed"
           on={app.autoStart}
@@ -199,10 +215,48 @@ export function Panel({ app, go }: { app: AppView; go: Go }) {
           on={app.enabled}
           onChange={(on) => setSetting("enabled", on, app.id)}
         />
+        <MemoryWarning app={app} />
       </section>
       <p class="say" style={{ margin: "4px 10px 0", padding: 0 }}>
         {app.name} {app.version}
       </p>
     </div>
+  );
+}
+
+/**
+ * The user's memory warning (D38): off by default; on, the values to choose
+ * from, the app's suggestion marked.
+ */
+function MemoryWarning({ app }: { app: AppView }) {
+  const on = app.memoryWarningMb !== null;
+  const noted = app.suggestedWarningMb !== null;
+  return (
+    <>
+      <Toggle
+        label="Memory warning"
+        hint={memoryHint(app)}
+        on={on}
+        onChange={(next) => setMemoryWarning(app.id, next ? memoryDefault(app) : null)}
+      />
+      {on && (
+        <div class="choices" role="group" aria-label="Memory warning level">
+          {memoryChoices(app).map((c) => (
+            <div class="choice" key={c.mb}>
+              <button
+                class={`small-btn${c.checked ? " chosen" : ""}`}
+                aria-pressed={c.checked}
+                aria-label={c.label}
+                title={c.suggested ? "Suggested by the app" : undefined}
+                onClick={() => setMemoryWarning(app.id, c.mb)}
+              >
+                {c.text}
+              </button>
+              {noted && <span class="note">{c.suggested ? "suggested" : "\u00a0"}</span>}
+            </div>
+          ))}
+        </div>
+      )}
+    </>
   );
 }
