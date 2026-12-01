@@ -95,7 +95,6 @@ $script:session = $null
 $script:driverRuns = 0
 
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 Add-Type -TypeDefinition @"
 using System;
 using System.Collections.Generic;
@@ -119,7 +118,36 @@ public static class BridgeWin {
     return found.ToArray();
   }
 
-  public static string Title(IntPtr h) { var s = new StringBuilder(512); GetWindowText(h, s, 512); return s.ToString(); }
+  public static string Title(IntPtr h) { var s = new StringBuilder(4096); GetWindowText(h, s, 4096); return s.ToString(); }
+
+  // The controls of a classic Win32 dialog (an NSIS setup), read and pressed
+  // through the window messages they answer: UI Automation reports every
+  // control of an NSIS page as a plain pane.
+  [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, EnumProc f, IntPtr p);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int index);
+  [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr h);
+  [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+
+  /// Every visible child control, in tab order (the order Windows keeps).
+  public static IntPtr[] Controls(IntPtr parent) {
+    var found = new List<IntPtr>();
+    EnumChildWindows(parent, (h, p) => { if (IsWindowVisible(h)) found.Add(h); return true; }, IntPtr.Zero);
+    return found.ToArray();
+  }
+  public static string Class(IntPtr h) { var s = new StringBuilder(256); GetClassName(h, s, 256); return s.ToString(); }
+  /// For a "Button": push, check box or radio button.
+  public static string ButtonKind(IntPtr h) {
+    switch (GetWindowLong(h, -16) & 0xF) {
+      case 2: case 3: case 5: case 6: return "check";
+      case 4: case 9: return "radio";
+      case 7: return "group";
+      default: return "push";
+    }
+  }
+  public static bool Checked(IntPtr h) { return SendMessage(h, 0x00F0 /* BM_GETCHECK */, IntPtr.Zero, IntPtr.Zero) == (IntPtr)1; }
+  public static void Click(IntPtr h) { PostMessage(h, 0x00F5 /* BM_CLICK */, IntPtr.Zero, IntPtr.Zero); }
 }
 
 public static class LinkAumid {
@@ -553,11 +581,27 @@ function Get-RealHome {
 # page with its default: each page's text, radio buttons and check boxes are
 # recorded with a picture, then the first enabled button of OK, Yes, Next,
 # Install, Finish, Close is pressed. Returns the pages.
+# Each visible window of the setup as its controls: texts, choices with their
+# state, and the enabled push buttons (name and handle).
+function Read-Dialog($h) {
+  $texts = @(); $choices = @(); $buttons = @()
+  foreach ($c in [BridgeWin]::Controls($h)) {
+    $class = [BridgeWin]::Class($c)
+    $name = ([BridgeWin]::Title($c) -replace '&', '').Trim()
+    if (-not $name) { continue }
+    if ($class -eq "Button") {
+      switch ([BridgeWin]::ButtonKind($c)) {
+        "push" { if ([BridgeWin]::IsWindowEnabled($c)) { $buttons += [pscustomobject]@{ name = $name; h = $c } } }
+        "radio" { $choices += "( $(if ([BridgeWin]::Checked($c)) { 'x' } else { ' ' }) ) $name" }
+        "check" { $choices += "[ $(if ([BridgeWin]::Checked($c)) { 'x' } else { ' ' }) ] $name" }
+        default { $texts += $name }
+      }
+    } else { $texts += $name }
+  }
+  [pscustomobject]@{ texts = $texts; choices = $choices; buttons = $buttons }
+}
+
 function Run-By-Hand($setup, $stage) {
-  $UIA = [Windows.Automation.AutomationElement]
-  $all = [Windows.Automation.Condition]::TrueCondition
-  $desc = [Windows.Automation.TreeScope]::Descendants
-  $T = [Windows.Automation.ControlType]
   $order = @("OK", "Yes", "Next >", "Install", "Finish", "Close")
   $p = Start-Process -FilePath $setup -PassThru
   $pages = @()
@@ -580,8 +624,8 @@ function Run-By-Hand($setup, $stage) {
       Note "Looking at the setup (pid $($p.Id)): $($handles.Count) visible window(s)"
       foreach ($h in $handles) {
         try {
-          $names = @($UIA::FromHandle($h).FindAll($desc, $all) | ForEach-Object { try { "$($_.Current.ControlType.ProgrammaticName.Replace('ControlType.', '')):'$($_.Current.Name)' enabled=$($_.Current.IsEnabled) offscreen=$($_.Current.IsOffscreen)" } catch { "?" } })
-          Note "  '$([BridgeWin]::Title($h))': $($names -join '; ')"
+          $d = Read-Dialog $h
+          Note "  '$([BridgeWin]::Title($h))': buttons [$(@($d.buttons | ForEach-Object { $_.name }) -join ', ')]; choices [$($d.choices -join ', ')]; $($d.texts.Count) text(s)"
         } catch { Note "  (window $h could not be read: $($_.Exception.Message))" }
       }
       Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { Note ("  other window: {0} [{1}] '{2}'" -f $_.ProcessName, $_.Id, $_.MainWindowTitle) }
@@ -589,23 +633,8 @@ function Run-By-Hand($setup, $stage) {
     $acted = $false
     foreach ($h in $handles) {
       try {
-        $win = $UIA::FromHandle($h)
-        $texts = @(); $choices = @(); $buttons = @()
-        foreach ($e in $win.FindAll($desc, $all)) {
-          try {
-            $c = $e.Current
-            $name = ($c.Name -replace '&', '').Trim()
-            if (-not $name) { continue }
-            if ($c.ControlType -eq $T::Button) { if ($c.IsEnabled) { $buttons += [pscustomobject]@{ name = $name; el = $e } } }
-            elseif ($c.ControlType -eq $T::RadioButton) {
-              $sel = $e.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected
-              $choices += "( $(if ($sel) { 'x' } else { ' ' }) ) $name"
-            } elseif ($c.ControlType -eq $T::CheckBox) {
-              $st = $e.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState
-              $choices += "[ $(if ("$st" -eq 'On') { 'x' } else { ' ' }) ] $name"
-            } elseif ($c.ControlType -eq $T::Text -or $c.ControlType -eq $T::Edit) { $texts += $name }
-          } catch { continue }
-        }
+        $d = Read-Dialog $h
+        $texts = $d.texts; $choices = $d.choices; $buttons = $d.buttons
         $press = $null
         foreach ($want in $order) { $press = $buttons | Where-Object { $_.name -eq $want } | Select-Object -First 1; if ($press) { break } }
         if (-not $press) { continue }
@@ -632,8 +661,7 @@ function Run-By-Hand($setup, $stage) {
         foreach ($t in $texts) { Note "     text: $t" }
         foreach ($c in $choices) { Note "     $c" }
         $lastPage = $page
-        $ip = $press.el.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
-        try { $ip.Invoke() } catch { Note "note: pressing '$($press.name)' reported $($_.Exception.Message)" }
+        [BridgeWin]::Click($press.h)
         $acted = $true
         Start-Sleep -Milliseconds 700
         break
