@@ -208,20 +208,76 @@ Var NoShortcutMode
   Push $3
 !macroend
 
+; ---- failing without waiting for anyone -----------------------------------------------------
+
+; Abort ends the install, but a passive install then stays on its "failed" page until someone
+; clicks Close or Cancel (and .onInstFailed only runs on that click): nobody does in an update. So
+; passive and silent runs leave at once with exit code 2, and the installer starts the app that
+; was there again first (/R), as .onInstFailed's comment promises.
+!macro FailInstall message
+  ${If} $PassiveMode = 1
+  ${OrIf} ${Silent}
+    DetailPrint "${message}"
+    Call RestartApp
+    SetErrorLevel 2
+    Quit
+  ${EndIf}
+  Abort "${message}"
+!macroend
+
+!macro FailUninstall message
+  ${If} $PassiveMode = 1
+  ${OrIf} ${Silent}
+    SetErrorLevel 2
+    Quit
+  ${EndIf}
+  Abort "${message}"
+!macroend
+
 ; ---- closing the running app ----------------------------------------------------------------
 
 ; Ends the n8tray.exe that runs from $INSTDIR, and nothing else: the Restart Manager is asked about
 ; that one file, so a copy running from another folder and the hosted apps are never touched.
-; No file in use (or no such file) is a success. Aborts the install when the process stays.
+; No file in use (or no such file) is a success.
+;
+; The Restart Manager can also report a failure when nothing of ours runs: a virus scanner that is
+; still looking at a file written a moment ago holds a handle, and it cannot be shut down. So a
+; failure is tried again a few times, and then:
+;   - a normal (interactive) run says so and stops, so the user can close the app;
+;   - a passive or silent run never shows a dialog (an update has nobody to click it, and one
+;     here once hung a CI run for good): the INSTALLER goes on, and the file copy that follows
+;     fails the install (and starts the old app again with /R) if the exe really is still in use.
+;     The UNINSTALLER has no such second check (it would delete the Installed-apps entry and
+;     leave the exe), so it stops, without a dialog, whenever the app could not be closed.
 !macro CloseAppFunction un
 Function ${un}CloseApp
   ${If} ${FileExists} "$INSTDIR\${MAIN_BINARY}.exe"
-    !insertmacro RestartManager_ShutdownFile "$INSTDIR\${MAIN_BINARY}.exe" $0
+    StrCpy $1 0
+    ${Do}
+      !insertmacro RestartManager_ShutdownFile "$INSTDIR\${MAIN_BINARY}.exe" $0
+      ${If} $0 = 0
+        ${ExitDo}
+      ${EndIf}
+      IntOp $1 $1 + 1
+      ${If} $1 >= 5
+        ${ExitDo}
+      ${EndIf}
+      Sleep 1000
+    ${Loop}
     ${If} $0 <> 0
-      ${IfNot} ${Silent}
+      ${If} $PassiveMode <> 1
+      ${AndIfNot} ${Silent}
         MessageBox MB_ICONSTOP "${PRODUCT_NAME} is running and could not be closed (error $0). Close it and try again."
       ${EndIf}
-      Abort "${PRODUCT_NAME} is running and could not be closed (error $0)."
+      !if "${un}" == ""
+        ${If} $PassiveMode <> 1
+        ${AndIfNot} ${Silent}
+          Abort "${PRODUCT_NAME} is running and could not be closed (error $0)."
+        ${EndIf}
+        DetailPrint "The Restart Manager reported error $0 for ${MAIN_BINARY}.exe; going on."
+      !else
+        !insertmacro FailUninstall "${PRODUCT_NAME} is running and could not be closed (error $0)."
+      !endif
     ${EndIf}
   ${EndIf}
 FunctionEnd
@@ -294,16 +350,63 @@ FunctionEnd
 
 Section Install
   SetOutPath $INSTDIR
+
+  ; An install that died between its two renames leaves no exe but an .exe.old: put it back first,
+  ; so the app that was there is never lost (and /R of a failed install can start it).
+  ${IfNot} ${FileExists} "$INSTDIR\${MAIN_BINARY}.exe"
+  ${AndIf} ${FileExists} "$INSTDIR\${MAIN_BINARY}.exe.old"
+    Rename "$INSTDIR\${MAIN_BINARY}.exe.old" "$INSTDIR\${MAIN_BINARY}.exe"
+  ${EndIf}
+
   Call CloseApp
 
-  ; A file that stays locked (the app could not be closed in time) must fail the install, also in
-  ; silent mode, instead of leaving the old exe next to a new version number.
+  ; An exe that stays locked (the app could not be closed in time) must fail the install instead
+  ; of leaving the old exe next to a new version number. Writing over it with File would raise
+  ; NSIS's own "Error opening file for writing" Abort/Retry/Ignore box (/nonfatal only covers a
+  ; missing source file), which waits for a click that never comes in a passive install. So the
+  ; exe is replaced by renaming (below), where every failure sets the error flag and no box.
+  ;
+  ; The uninstaller is written first: if it cannot be (error flag, no box), the install stops before
+  ; the exe is touched, and the app that was there can simply be started again.
   ClearErrors
-  File "/oname=${MAIN_BINARY}.exe" "${EXE_SRC}"
-  ${If} ${Errors}
-    Abort "${PRODUCT_NAME}: could not write ${MAIN_BINARY}.exe (is it still running?)."
-  ${EndIf}
   WriteUninstaller "$INSTDIR\uninstall.exe"
+  ${If} ${Errors}
+    !insertmacro FailInstall "${PRODUCT_NAME}: could not write uninstall.exe."
+  ${EndIf}
+  ; The exe is replaced by renaming, in an order that never leaves the folder without an exe (a
+  ; running exe cannot be deleted or overwritten, but it CAN be renamed, within its folder):
+  ;   1. stale leftovers of an earlier install go (.exe.old, .exe.new);
+  ;   2. the new exe is written as .exe.new (after a probe: a file that cannot be opened would
+  ;      raise the same Abort/Retry/Ignore box);
+  ;   3. the old exe is renamed to .exe.old - if that fails the old exe is untouched;
+  ;   4. .exe.new is renamed to the exe - if that fails, .exe.old goes back;
+  ;   5. .exe.old is deleted once the registry is written (a failure is harmless: the next install
+  ;      and the uninstaller delete it).
+  ; A first install has no exe to rename aside.
+  Delete "$INSTDIR\${MAIN_BINARY}.exe.old"
+  Delete "$INSTDIR\${MAIN_BINARY}.exe.new"
+  ClearErrors
+  FileOpen $0 "$INSTDIR\${MAIN_BINARY}.exe.new" w
+  ${If} ${Errors}
+    !insertmacro FailInstall "${PRODUCT_NAME}: could not write ${MAIN_BINARY}.exe.new."
+  ${EndIf}
+  FileClose $0
+  File "/oname=${MAIN_BINARY}.exe.new" "${EXE_SRC}"
+  ${If} ${FileExists} "$INSTDIR\${MAIN_BINARY}.exe"
+    ClearErrors
+    Rename "$INSTDIR\${MAIN_BINARY}.exe" "$INSTDIR\${MAIN_BINARY}.exe.old"
+    ${If} ${Errors}
+      Delete "$INSTDIR\${MAIN_BINARY}.exe.new"
+      !insertmacro FailInstall "${PRODUCT_NAME}: could not replace ${MAIN_BINARY}.exe (is it still running?)."
+    ${EndIf}
+  ${EndIf}
+  ClearErrors
+  Rename "$INSTDIR\${MAIN_BINARY}.exe.new" "$INSTDIR\${MAIN_BINARY}.exe"
+  ${If} ${Errors}
+    Rename "$INSTDIR\${MAIN_BINARY}.exe.old" "$INSTDIR\${MAIN_BINARY}.exe"
+    Delete "$INSTDIR\${MAIN_BINARY}.exe.new"
+    !insertmacro FailInstall "${PRODUCT_NAME}: could not put ${MAIN_BINARY}.exe in place."
+  ${EndIf}
 
   ; The install folder, for the next install and for the uninstaller (as Tauri's template does).
   WriteRegStr HKCU "${MANUPRODUCTKEY}" "" $INSTDIR
@@ -322,6 +425,9 @@ Section Install
   IntOp $0 $0 + ${ESTIMATEDSIZE}
   IntFmt $0 "0x%08X" $0
   WriteRegDWORD HKCU "${UNINSTKEY}" "EstimatedSize" "$0"
+
+  ; The old exe set aside above is no longer needed (a failure to delete it is harmless).
+  Delete "$INSTDIR\${MAIN_BINARY}.exe.old"
 
   Call CreateOrUpdateStartMenuShortcut
   ; Silent and passive installs have no finish page, so they create the desktop shortcut here.
@@ -379,11 +485,26 @@ FunctionEnd
 
 ; An install that fails (the app could not be closed, a file stayed locked) must not leave an
 ; update without its tray: the app that was there is started again, as /R asked.
+;
+; A passive install would otherwise stay on its "failed" page waiting for a click: it leaves with a
+; nonzero exit code instead (a silent one does so by itself).
 Function .onInstFailed
   Call RestartApp
+  ${If} $PassiveMode = 1
+    SetErrorLevel 2
+    Quit
+  ${EndIf}
 FunctionEnd
 
 ; ---- uninstall ------------------------------------------------------------------------------
+
+; Same for a failed passive uninstall: no waiting on a page.
+Function un.onUninstFailed
+  ${If} $PassiveMode = 1
+    SetErrorLevel 2
+    Quit
+  ${EndIf}
+FunctionEnd
 
 Function un.onInit
   SetShellVarContext current
@@ -404,6 +525,13 @@ Section Uninstall
   Call un.CloseApp
 
   Delete "$INSTDIR\${MAIN_BINARY}.exe"
+  ; An exe that could not be deleted must not leave the Installed-apps entry gone: stop here, with
+  ; the entry, the shortcuts and the uninstaller still in place, so the uninstall can be run again.
+  ${If} ${FileExists} "$INSTDIR\${MAIN_BINARY}.exe"
+    !insertmacro FailUninstall "${PRODUCT_NAME}: could not delete ${MAIN_BINARY}.exe (is it still running?)."
+  ${EndIf}
+  Delete "$INSTDIR\${MAIN_BINARY}.exe.new"
+  Delete "$INSTDIR\${MAIN_BINARY}.exe.old"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
 
