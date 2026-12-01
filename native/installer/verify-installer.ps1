@@ -370,7 +370,11 @@ try {
         Assert ((Get-ItemProperty -LiteralPath "$uninstRoot\$testName").DisplayVersion -eq "9.2.0-rc.1") "the failed update left the recorded version alone"
         Assert (Wait-Until { Test-Path -LiteralPath $marker }) "/R started the old app again after the failed install"
     }
-    finally { & icacls $oldUn /remove:d $user | Out-Null }
+    finally { & icacls $oldUn /remove:d $user 2>&1 | Out-Null }
+    # NSIS had already removed the old uninstaller when it failed to write the new one: put an
+    # install back (the same version again), so the uninstall below has something to run.
+    Run $v3 "/P /UPDATE"
+    Assert (Test-Path -LiteralPath $oldUn) "a repeated update restored the uninstaller"
 
     # Close what the update started, then uninstall: the host's folder must survive.
     Get-Process | Where-Object { $_.Path -eq (Join-Path $testRoot "n8tray.exe") } | Stop-Process -Force
