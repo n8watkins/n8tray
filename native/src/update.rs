@@ -107,6 +107,17 @@ pub fn limits() -> Limits {
     }
 }
 
+/// Safe mode's rules: it runs before N8 Tray shows anything, so it gives up
+/// quickly on a slow or silent server and starts normally instead.
+pub fn safe_mode_limits() -> Limits {
+    Limits {
+        connect: Duration::from_secs(10),
+        stall: Duration::from_secs(20),
+        total: Duration::from_secs(120),
+        ..limits()
+    }
+}
+
 /// What an update must prove: a signature by `public_key` that names the
 /// version the feed announces (every release since 0.6.0 is signed with it:
 /// `tauri build` adds `version:` to the trusted comment). No file name
@@ -178,16 +189,6 @@ pub fn fetch_verified(
     Ok(Installer::nsis(verified, InstallMode::Passive, current)?.restart_with(restart))
 }
 
-/// Stops the host, then starts the setup; on success this copy must exit at
-/// once so the setup can replace its exe. The host is stopped first, as the
-/// plugin's `on_before_exit` does, so `host.lock` and the lease are free
-/// when the setup starts this exe again (apps keep running).
-pub fn hand_off(installer: Installer, stop_host: impl FnOnce()) -> Result<(), Error> {
-    info!("Stopping the host for the update (its lock and lease are released; apps keep running)");
-    stop_host();
-    start_setup(installer)
-}
-
 /// Starts the setup (its signature is checked once more first); on success
 /// this copy must exit at once. Safe mode calls it before any host started.
 pub fn start_setup(installer: Installer) -> Result<(), Error> {
@@ -204,62 +205,137 @@ pub fn start_setup(installer: Installer) -> Result<(), Error> {
 /// One install at a time.
 static INSTALLING: AtomicBool = AtomicBool::new(false);
 
-/// Installs the newest update of `channel` on a worker thread, reporting its
-/// progress to the host; once it is verified, `ready` gets the setup on the
-/// UI thread (`Shell::hand_off_update`). Does nothing while an install runs,
-/// or while installs are off (the caller opens the release page then).
+/// How long the worker waits for the UI thread to stop the host.
+const STOP_HOST_WAIT: Duration = Duration::from_secs(60);
+
+/// One install in progress. Dropped, it ends the install: `INSTALLING` is
+/// cleared, and unless the install ended in a known way ([`Ticket::fail`],
+/// [`Ticket::handed_off`]) the host hears that it failed, so a panic on the
+/// worker never leaves "Installing" showing or blocks the next click.
+#[derive(Debug)]
+pub struct Ticket {
+    host: Sender<Command>,
+    armed: bool,
+}
+
+impl Ticket {
+    fn report(&self, install: Install) {
+        let _ = self.host.send(Command::UpdateInstall(install));
+    }
+
+    /// The install ended without a running setup: say why, to `host` when
+    /// given (a host started again after a failed hand-off), else to the
+    /// host it started with.
+    pub fn fail(mut self, host: Option<Sender<Command>>, why: String) {
+        warn!("The update was not installed: {why}");
+        if let Some(host) = host {
+            self.host = host;
+        }
+        self.report(Install::Failed(why));
+        self.armed = false;
+    }
+
+    /// The setup runs; this copy exits now.
+    pub fn handed_off(mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for Ticket {
+    fn drop(&mut self) {
+        if self.armed {
+            warn!("The update stopped unexpectedly");
+            self.report(Install::Failed("the update stopped unexpectedly".into()));
+        }
+        INSTALLING.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Installs the newest update of `channel`, as a click does; see
+/// [`install_from`]. Does nothing while installs are off (the caller opens
+/// the release page then).
 pub fn install_on_click(
     channel: Channel,
     host: Sender<Command>,
-    ready: impl FnOnce(Installer) + Send + 'static,
+    stop_host: impl FnOnce(Sender<()>) + Send + 'static,
+    finished: impl FnOnce(Result<(), Error>, Ticket) + Send + 'static,
 ) {
     let Some(feed) = install_feed(channel) else {
         return;
     };
+    install_from(
+        feed,
+        PUBLIC_KEY.to_string(),
+        restart_args(std::env::args_os().skip(1)),
+        host,
+        stop_host,
+        finished,
+    );
+}
+
+/// On a worker thread, reporting progress to `host`: reads `feed`,
+/// downloads and verifies the setup against `public_key`, then asks the UI
+/// thread to stop the host (`stop_host` gets a sender to answer on once it
+/// has), starts the setup, and hands the outcome to `finished` with the
+/// install's [`Ticket`]. The setup is started, and a failed one's download
+/// dropped, on the worker, never on the UI thread. Does nothing while
+/// another install runs.
+pub fn install_from(
+    feed: String,
+    public_key: String,
+    restart: Vec<OsString>,
+    host: Sender<Command>,
+    stop_host: impl FnOnce(Sender<()>) + Send + 'static,
+    finished: impl FnOnce(Result<(), Error>, Ticket) + Send + 'static,
+) {
     if INSTALLING.swap(true, Ordering::SeqCst) {
         info!("An update is already being installed");
         return;
     }
-    let report = move |install: Install| {
-        let _ = host.send(Command::UpdateInstall(install));
-    };
+    let ticket = Ticket { host, armed: true };
     let spawned = std::thread::Builder::new()
         .name("n8tray-updater".into())
         .spawn(move || {
-            report(Install::Downloading(None));
+            ticket.report(Install::Downloading(None));
             let current = n8tray_core::VERSION;
             let limits = limits();
-            let restart = restart_args(std::env::args_os().skip(1));
             let prepared = find(&feed, current, &limits).and_then(|found| match found {
                 Some(release) => {
-                    fetch_verified(&release, current, PUBLIC_KEY, &limits, restart, |percent| {
-                        report(Install::Downloading(percent))
+                    fetch_verified(&release, current, &public_key, &limits, restart, |percent| {
+                        ticket.report(Install::Downloading(percent))
                     })
                     .map(Some)
                 }
                 None => Ok(None),
             });
-            match prepared {
-                Ok(Some(installer)) => {
-                    report(Install::Installing);
-                    ready(installer);
-                }
+            let installer = match prepared {
+                Ok(Some(installer)) => installer,
                 Ok(None) => {
-                    report(Install::Failed(
+                    return ticket.fail(
+                        None,
                         "the feed has no newer version for this computer".into(),
-                    ));
-                    INSTALLING.store(false, Ordering::SeqCst);
+                    );
                 }
-                Err(e) => {
-                    warn!("The update was not installed: {e}");
-                    report(Install::Failed(e.to_string()));
-                    INSTALLING.store(false, Ordering::SeqCst);
-                }
+                Err(e) => return ticket.fail(None, e.to_string()),
+            };
+            // The host is stopped first, as the plugin's `on_before_exit`
+            // does, so `host.lock` and the lease are free when the setup
+            // starts this exe again.
+            ticket.report(Install::Installing);
+            let (stopped_tx, stopped) = std::sync::mpsc::channel();
+            stop_host(stopped_tx);
+            if stopped.recv_timeout(STOP_HOST_WAIT).is_err() {
+                // The UI thread is gone or stuck: start nothing.
+                return ticket.fail(None, "N8 Tray did not stop its host for the setup".into());
             }
+            info!("The host stopped for the update (its lock and lease are released; apps keep running)");
+            let result = start_setup(installer);
+            finished(result, ticket);
         });
     if let Err(e) = spawned {
         warn!("The update could not start: {e}");
-        INSTALLING.store(false, Ordering::SeqCst);
+        // The ticket went with the closure and was dropped: INSTALLING is
+        // clear again.
     }
 }
 
@@ -371,13 +447,18 @@ pub fn run_safe_mode(folders: &Folders, guard: &StartGuard) -> Option<Installer>
         "Safe mode: {} starts in a row failed; checking for an update before starting",
         guard.failed_before()
     );
+    let began = std::time::Instant::now();
     let outcome = safe_mode(
         guard.failed_before(),
         install_feed(channel).as_deref(),
         &folders.base().join(SAFE_MODE_MEMO),
         PUBLIC_KEY,
-        &limits(),
+        &safe_mode_limits(),
         restart_args(std::env::args_os().skip(1)),
+    );
+    info!(
+        "Safe mode: the check took {:.1} s",
+        began.elapsed().as_secs_f64()
     );
     match outcome {
         SafeMode::NotNeeded => None,
@@ -402,6 +483,16 @@ pub fn run_safe_mode(folders: &Folders, guard: &StartGuard) -> Option<Installer>
             Some(*installer)
         }
     }
+}
+
+/// Starts safe mode's setup. When it does not start, no setup ran, so the
+/// memo is removed: the next failed start may try this version again.
+pub fn start_safe_mode_setup(folders: &Folders, installer: Installer) -> Result<(), Error> {
+    let started = start_setup(installer);
+    if started.is_err() {
+        let _ = std::fs::remove_file(folders.base().join(SAFE_MODE_MEMO));
+    }
+    started
 }
 
 /// Test builds only: `N8TRAY_TEST_FAIL_STARTS=<n>` makes a start fail (exit
@@ -611,14 +702,157 @@ mod tests {
         // download removed.
         if !cfg!(windows) {
             let folder = installer.path().parent().unwrap().to_path_buf();
-            let mut stopped = false;
-            assert!(matches!(
-                hand_off(installer, || stopped = true),
-                Err(Error::Unsupported)
-            ));
-            assert!(stopped, "the host is stopped before the setup starts");
+            assert!(matches!(start_setup(installer), Err(Error::Unsupported)));
             assert!(!folder.exists());
         }
+    }
+
+    /// The tests that install through `install_from` share `INSTALLING`.
+    static ONE_INSTALL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// What one `install_from` run did: the reports the host got, whether
+    /// the host was asked to stop, and how it finished.
+    struct Run {
+        reports: Vec<Install>,
+        stopped: bool,
+        finished: Option<Result<(), String>>,
+    }
+
+    /// One `install_from` run to its end; `stop` decides whether the UI
+    /// thread answers the stop request, and a finished run's ticket fails
+    /// as `Shell::after_hand_off` does when the setup did not start.
+    fn install_once(feed: &str, key: &str, answer_stop: bool) -> Run {
+        let (host, reports) = std::sync::mpsc::channel();
+        let (stop_tx, stop_rx) = std::sync::mpsc::channel();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        install_from(
+            feed.to_string(),
+            key.to_string(),
+            vec!["--autostart".into()],
+            host,
+            move |stopped: Sender<()>| {
+                let _ = stop_tx.send(());
+                if answer_stop {
+                    let _ = stopped.send(());
+                }
+            },
+            move |started, ticket| {
+                let _ = done_tx.send(started.as_ref().map_err(|e| e.to_string()).copied());
+                if let Err(e) = started {
+                    ticket.fail(None, format!("the setup did not start: {e}"));
+                }
+            },
+        );
+        // Every report, until the worker dropped its ticket (and with it the
+        // host's sender).
+        let reports: Vec<Install> = reports
+            .iter()
+            .map(|c| match c {
+                Command::UpdateInstall(i) => i,
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        Run {
+            reports,
+            stopped: stop_rx.try_recv().is_ok(),
+            finished: done_rx.try_recv().ok(),
+        }
+    }
+
+    #[test]
+    fn a_refused_install_clears_the_way_for_the_next_click() {
+        let _one = ONE_INSTALL.lock().unwrap_or_else(|p| p.into_inner());
+        let key = Key::new();
+        let other = Key::new();
+        let setup = setup_bytes();
+        let version = newer();
+        let feed = serve(
+            &version,
+            &other.sign(&setup, "N8Tray_x64-setup.exe", Some(&version)),
+            setup,
+        );
+        for click in 1..=2 {
+            let run = install_once(&feed, &key.public, true);
+            assert!(
+                !run.stopped,
+                "click {click}: the host is never stopped for a refused update"
+            );
+            assert!(run.finished.is_none(), "click {click}");
+            assert!(
+                matches!(run.reports.last(), Some(Install::Failed(why)) if why.contains("signature")),
+                "click {click}: {:?}",
+                run.reports
+            );
+            assert!(!INSTALLING.load(Ordering::SeqCst), "click {click}");
+        }
+    }
+
+    #[test]
+    fn a_setup_that_does_not_start_shows_a_failure_and_allows_another_try() {
+        let _one = ONE_INSTALL.lock().unwrap_or_else(|p| p.into_inner());
+        if cfg!(windows) {
+            // Here the setup would really start.
+            return;
+        }
+        let key = Key::new();
+        let setup = setup_bytes();
+        let version = newer();
+        let feed = serve(
+            &version,
+            &key.sign(&setup, "N8Tray_x64-setup.exe", Some(&version)),
+            setup,
+        );
+        let run = install_once(&feed, &key.public, true);
+        assert!(run.stopped, "the host is stopped before the setup starts");
+        // Elsewhere than Windows no setup can start: the hand-off fails.
+        assert!(matches!(&run.finished, Some(Err(_))), "{:?}", run.finished);
+        assert!(
+            run.reports.contains(&Install::Installing),
+            "{:?}",
+            run.reports
+        );
+        assert!(
+            matches!(run.reports.last(), Some(Install::Failed(why)) if why.starts_with("the setup did not start")),
+            "{:?}",
+            run.reports
+        );
+        assert!(!INSTALLING.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_host_that_never_stops_starts_no_setup() {
+        let _one = ONE_INSTALL.lock().unwrap_or_else(|p| p.into_inner());
+        let key = Key::new();
+        let setup = setup_bytes();
+        let version = newer();
+        let feed = serve(
+            &version,
+            &key.sign(&setup, "N8Tray_x64-setup.exe", Some(&version)),
+            setup,
+        );
+        // The UI thread drops the request without answering (it is gone).
+        let run = install_once(&feed, &key.public, false);
+        assert!(run.stopped);
+        assert!(run.finished.is_none(), "no setup was started");
+        assert!(matches!(run.reports.last(), Some(Install::Failed(_))));
+        assert!(!INSTALLING.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_ticket_dropped_unfinished_reports_a_failure() {
+        let _one = ONE_INSTALL.lock().unwrap_or_else(|p| p.into_inner());
+        let (host, reports) = std::sync::mpsc::channel();
+        INSTALLING.store(true, Ordering::SeqCst);
+        drop(Ticket { host, armed: true });
+        assert!(!INSTALLING.load(Ordering::SeqCst));
+        assert!(matches!(
+            reports.try_recv(),
+            Ok(Command::UpdateInstall(Install::Failed(_)))
+        ));
+        // A ticket whose setup started reports nothing more.
+        let (host, reports) = std::sync::mpsc::channel();
+        Ticket { host, armed: true }.handed_off();
+        assert!(reports.try_recv().is_err());
     }
 
     #[test]

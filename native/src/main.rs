@@ -39,11 +39,11 @@ mod ui {
     slint::include_modules!();
 }
 
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use n8tray_core::PRODUCT_NAME;
 use n8tray_core::folders::Folders;
-use n8tray_core::host::{self, Options};
 use n8tray_platform::single::{self, Instance, Request};
 use tracing::{error, info, warn};
 
@@ -163,44 +163,44 @@ fn main() {
     // Counted only by the copy that holds the single-instance name: a launch
     // that forwards to the running copy never counts. A start counts as
     // failed until its event loop has run for update::HEALTHY_AFTER.
-    let mut guard = update::begin_start(&folders);
+    keep_log(log_guard);
+    let guard = update::begin_start(&folders);
     // Safe mode, before anything else that could fail: after two failed
     // starts, a newer signed version is installed even with checks off.
-    if let Some(installer) = guard
+    let rescue = guard
         .as_ref()
-        .and_then(|g| update::run_safe_mode(&folders, g))
-    {
+        .and_then(|g| update::run_safe_mode(&folders, g));
+    let failed_before = guard.as_ref().map_or(0, |g| g.failed_before());
+    *lock(&START) = guard;
+    // A sign-out, restart or shut down ends this process on purpose, however
+    // soon after the start (Windows sends WM_ENDSESSION first).
+    if !n8tray_platform::session::watch_end(|| {
+        info!("The Windows session ends; {PRODUCT_NAME} is ended on purpose");
+        ended_on_purpose();
+    }) {
+        warn!("The end of the Windows session cannot be watched");
+    }
+    if let Some(installer) = rescue {
         // No host has started, so nothing holds host.lock or the lease.
-        match update::start_setup(installer) {
+        match update::start_safe_mode_setup(&folders, installer) {
             Ok(()) => {
-                if let Some(g) = guard.take() {
-                    let _ = g.abandon();
-                }
-                drop(instance);
-                info!("{PRODUCT_NAME} exited for the update's setup (safe mode)");
-                drop(log_guard);
-                std::process::exit(0);
+                info!("{PRODUCT_NAME} exits for the update's setup (safe mode)");
+                exit_now(0);
             }
             Err(e) => warn!("Safe mode: the setup did not start ({e}); starting normally"),
         }
     }
-    if update::test_fail_start(guard.as_ref().map_or(0, |g| g.failed_before())) {
-        std::process::exit(EXIT_PANIC);
+    if update::test_fail_start(failed_before) {
+        exit_now(EXIT_PANIC);
     }
     update::cleanup_in_background();
 
     shell::install(folders.clone());
-    let mut options = Options::new(folders.clone());
-    options.check_updates = true;
-    // The native shell never touches the sign-in entry: the installed app
-    // owns it until the switch (D33). `None` leaves it alone.
-    options.autostart_command = None;
-    let started = host::start(options, |event| shell::defer(move |s| s.on_event(event)));
-    match started {
+    match shell::start_host(&folders) {
         Ok(host) => shell::with(|s| s.set_host(host)),
         Err(e) => {
             error!("{PRODUCT_NAME} cannot start: {e}");
-            std::process::exit(1);
+            exit_now(1);
         }
     }
     // The tray icon needs the event loop; it is created on its first turn.
@@ -214,23 +214,15 @@ fn main() {
     }
     // Healthy once the event loop has run this long: the count goes back to
     // zero. Until then a crash, a panic or an error exit leaves it raised.
-    let guard = std::rc::Rc::new(std::cell::RefCell::new(guard));
     let healthy = slint::Timer::default();
-    {
-        let guard = guard.clone();
-        healthy.start(
-            slint::TimerMode::SingleShot,
-            update::HEALTHY_AFTER,
-            move || {
-                if let Some(g) = guard.borrow_mut().take() {
-                    match g.healthy() {
-                        Ok(()) => info!("Started cleanly; the start counter is reset"),
-                        Err(e) => warn!("The start counter could not be reset: {e}"),
-                    }
-                }
-            },
-        );
-    }
+    healthy.start(slint::TimerMode::SingleShot, update::HEALTHY_AFTER, || {
+        if let Some(g) = lock(&START).take() {
+            match g.healthy() {
+                Ok(()) => info!("Started cleanly; the start counter is reset"),
+                Err(e) => warn!("The start counter could not be reset: {e}"),
+            }
+        }
+    });
     info!(
         "{PRODUCT_NAME} {} started (native shell, {} renderer, home {}){}",
         n8tray_core::VERSION,
@@ -275,20 +267,46 @@ fn main() {
             code = EXIT_PANIC;
         }
     }
-    // An exit on purpose before the start was healthy (Exit, Restart, an
-    // update's setup, another copy's --exit) takes its count back; an error
-    // or a panic leaves it raised for safe mode.
-    let unhealthy = guard.borrow_mut().take();
-    if code == 0
-        && let Some(g) = unhealthy
+    drop(healthy);
+    drop(instance);
+    info!("{PRODUCT_NAME} exited ({code})");
+    exit_now(code);
+}
+
+/// This start's counter until it is healthy (`update::HEALTHY_AFTER`) or
+/// the process ends.
+static START: Mutex<Option<n8_update::StartGuard>> = Mutex::new(None);
+/// The log's writer, flushed by [`exit_now`].
+static LOG: Mutex<Option<tracing_appender::non_blocking::WorkerGuard>> = Mutex::new(None);
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn keep_log(guard: Option<tracing_appender::non_blocking::WorkerGuard>) {
+    *lock(&LOG) = guard;
+}
+
+/// The process ends on purpose before the start was healthy (Exit, Restart,
+/// an update's setup, another copy's `--exit`, the end of the Windows
+/// session): the start's count is taken back. An error or a panic leaves it
+/// raised for safe mode.
+fn ended_on_purpose() {
+    if let Some(g) = lock(&START).take()
         && let Err(e) = g.abandon()
     {
         warn!("The start counter could not be reset: {e}");
     }
-    drop(healthy);
-    drop(instance);
-    info!("{PRODUCT_NAME} exited ({code})");
-    drop(log_guard);
+}
+
+/// Ends the process now with `code` (0 is an end on purpose), after the log
+/// is written out. Nothing else is taken apart: the caller has done what it
+/// needs (the update's hand-off removes the tray icon first).
+pub fn exit_now(code: i32) -> ! {
+    if code == 0 {
+        ended_on_purpose();
+    }
+    drop(lock(&LOG).take());
     std::process::exit(code);
 }
 

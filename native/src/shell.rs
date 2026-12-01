@@ -63,6 +63,18 @@ pub struct Shell {
     exit_code: i32,
 }
 
+/// Starts the host for `folders`, its events going to the shell: at start,
+/// and again in place after an update's setup did not start.
+pub fn start_host(folders: &Folders) -> Result<HostHandle, String> {
+    let mut options = n8tray_core::host::Options::new(folders.clone());
+    options.check_updates = true;
+    // The native shell never touches the sign-in entry: the installed app
+    // owns it until the switch (D33). `None` leaves it alone.
+    options.autostart_command = None;
+    n8tray_core::host::start(options, |event| defer(move |s| s.on_event(event)))
+        .map_err(|e| e.to_string())
+}
+
 /// Puts a new shell on this thread.
 pub fn install(folders: Folders) {
     let shell = Shell {
@@ -349,26 +361,60 @@ impl Shell {
             Some("beta") => n8tray_core::settings::Channel::Beta,
             _ => n8tray_core::settings::Channel::Stable,
         };
-        crate::update::install_on_click(channel, host.sender(), |installer| {
-            defer(move |s| s.hand_off_update(installer));
-        });
+        crate::update::install_on_click(
+            channel,
+            host.sender(),
+            // The verified setup is ready: stop the host (its lock and lease
+            // are released; apps keep running), then the worker starts it.
+            |stopped| {
+                defer(move |s| {
+                    info!(
+                        "Stopping the host for the update (its lock and lease are released; apps keep running)"
+                    );
+                    s.shutdown();
+                    let _ = stopped.send(());
+                });
+            },
+            |started, ticket| defer(move |s| s.after_hand_off(started, ticket)),
+        );
     }
 
-    /// The verified setup is ready: stop the host (its lock and lease are
-    /// released; apps keep running), start the setup and exit, so it can
-    /// replace this exe and start it again. If the setup does not start, N8
-    /// Tray starts again on its own, with a host.
-    fn hand_off_update(&mut self, installer: n8_update::Installer) {
-        match crate::update::hand_off(installer, || self.shutdown()) {
+    /// The setup started, or did not. Started: this copy exits at once, as
+    /// the Tauri plugin does, so the copy the setup starts finds the
+    /// single-instance name and the tray free. Not started: the host starts
+    /// again in place and shows the failure; if even that fails, N8 Tray
+    /// exits with code 1 so the next start is clean.
+    fn after_hand_off(
+        &mut self,
+        started: Result<(), n8_update::Error>,
+        ticket: crate::update::Ticket,
+    ) {
+        match started {
             Ok(()) => {
+                ticket.handed_off();
                 info!("{PRODUCT_NAME} exits for the update's setup");
-                let _ = slint::quit_event_loop();
+                self.hub.close();
+                drop(self.tray.take());
+                crate::exit_now(0);
             }
             Err(e) => {
-                tracing::error!(
-                    "The update's setup did not start ({e}); restarting {PRODUCT_NAME}"
-                );
-                self.restart();
+                tracing::error!("The update's setup did not start: {e}");
+                match start_host(&self.folders) {
+                    Ok(host) => {
+                        info!("The host started again after the failed update");
+                        let sender = host.sender();
+                        self.set_host(host);
+                        ticket.fail(Some(sender), format!("the setup did not start: {e}"));
+                    }
+                    Err(again) => {
+                        tracing::error!(
+                            "The host could not start again ({again}); {PRODUCT_NAME} exits"
+                        );
+                        drop(ticket);
+                        self.exit_code = 1;
+                        self.exit();
+                    }
+                }
             }
         }
     }

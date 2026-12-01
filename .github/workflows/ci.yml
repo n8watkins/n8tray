@@ -497,7 +497,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.checks == 'true'
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -521,16 +521,33 @@ jobs:
         run: |
           app/ui/node_modules/.bin/tauri signer generate --ci -w "$RUNNER_TEMP/throwaway.key"
           app/ui/node_modules/.bin/tauri signer generate --ci -w "$RUNNER_TEMP/other.key"
-      - name: A test build that trusts the throwaway key
+      # This version and the next two patches, each a test build with its own
+      # version (the root workspace's, which the exe reports), as the Update
+      # job raises the Tauri app's. The tree is put back afterwards.
+      - name: Three test builds that trust the throwaway key
         shell: bash
         run: |
-          N8TRAY_TEST_UPDATE_PUBKEY="$(cat "$RUNNER_TEMP/throwaway.key.pub")" \
+          v="$(node -e 'const t=require("fs").readFileSync("Cargo.toml","utf8"); console.log(t.match(/^version = "(\d+\.\d+\.\d+)"$/m)[1])')"
+          IFS=. read -r major minor patch <<< "$v"
+          old="$v"; update="$major.$minor.$((patch + 1))"; rescue="$major.$minor.$((patch + 2))"
+          export N8TRAY_TEST_UPDATE_PUBKEY="$(cat "$RUNNER_TEMP/throwaway.key.pub")"
+          for version in "$old" "$update" "$rescue"; do
+            node -e '
+              const fs = require("fs");
+              const text = fs.readFileSync("Cargo.toml", "utf8");
+              fs.writeFileSync("Cargo.toml", text.replace(/^version = "\d+\.\d+\.\d+"$/m, `version = "${process.argv[1]}"`));
+            ' "$version"
+            cargo fetch --manifest-path native/Cargo.toml
             cargo build --manifest-path native/Cargo.toml --release --locked --features test-updates
+            mkdir -p "$RUNNER_TEMP/exe/$version" && cp native/target/release/n8tray-native.exe "$RUNNER_TEMP/exe/$version/"
+          done
+          git checkout -- Cargo.toml native/Cargo.lock
+          { echo "OLD_VERSION=$old"; echo "UPDATE_VERSION=$update"; echo "RESCUE_VERSION=$rescue"; } >> "$GITHUB_ENV"
       # So the release build's check (job Native) is known to be able to fail.
       - name: The test build carries the update test input
         shell: pwsh
         run: |
-          $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("native\target\release\n8tray-native.exe"))
+          $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$env:RUNNER_TEMP\exe\$env:OLD_VERSION\n8tray-native.exe"))
           foreach ($marker in "n8-update: loopback-http test feature compiled in", "N8TRAY_TEST_FAIL_STARTS") {
             if (-not $text.Contains($marker)) { throw "the test build lacks '$marker': the release check would prove nothing" }
           }
@@ -549,11 +566,9 @@ jobs:
       - name: Three test setups, signed as App release signs
         shell: bash
         run: |
-          v="$(node -e 'const t=require("fs").readFileSync("Cargo.toml","utf8"); console.log(t.match(/^version = "(\d+\.\d+\.\d+)"$/m)[1])')"
-          IFS=. read -r major minor patch <<< "$v"
-          old="$v"; update="$major.$minor.$((patch + 1))"; rescue="$major.$minor.$((patch + 2))"
+          old="$OLD_VERSION"; update="$UPDATE_VERSION"; rescue="$RESCUE_VERSION"
           for version in "$old" "$update" "$rescue"; do
-            pwsh -NoProfile -File native/installer/build-installer.ps1 -Exe native/target/release/n8tray-native.exe \
+            pwsh -NoProfile -File native/installer/build-installer.ps1 -Exe "$RUNNER_TEMP/exe/$version/n8tray-native.exe" \
               -Out "$RUNNER_TEMP/setups/$version" -TestName "N8 Tray Update CI" -Version "$version" -Makensis "$MAKENSIS"
           done
           sign() { app/ui/node_modules/.bin/tauri signer sign -f "$1" -p "" --app-version "$2" "$3"; }
@@ -564,9 +579,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/bad" && cp "$(setup "$update")" "$RUNNER_TEMP/bad/"
           sign "$RUNNER_TEMP/other.key" "$update" "$(ls "$RUNNER_TEMP/bad/"*-setup.exe)"
           {
-            echo "OLD=$(setup "$old")"; echo "OLD_VERSION=$old"
-            echo "UPDATE=$(setup "$update")"; echo "UPDATE_VERSION=$update"
-            echo "RESCUE=$(setup "$rescue")"; echo "RESCUE_VERSION=$rescue"
+            echo "OLD=$(setup "$old")"; echo "UPDATE=$(setup "$update")"; echo "RESCUE=$(setup "$rescue")"
             echo "BAD_SIG=$(ls "$RUNNER_TEMP/bad/"*-setup.exe.sig)"
           } >> "$GITHUB_ENV"
           ls -laR "$RUNNER_TEMP/setups" "$RUNNER_TEMP/bad"

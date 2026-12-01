@@ -7,12 +7,15 @@
 #      keeps running and nothing is installed;
 #   2. an update: Install downloads and verifies it, stops the host, starts
 #      the setup with /P /UPDATE /R /ARGS and exits; the setup installs the
-#      new version and starts the exe again with the same arguments, which
-#      takes the host lock at once (so the old copy had released it);
+#      new version and starts it with the same arguments, which takes the
+#      host lock at once (so the old copy had released it);
 #   3. safe mode: with update checks off and N8TRAY_TEST_FAIL_STARTS=2, two
 #      starts fail (exit code 101), the third installs the newer version
-#      before it starts, and the copy the setup starts runs normally and
-#      resets the start counter after 30 s.
+#      before it starts, and the new version the setup starts finds nothing
+#      newer, runs normally and resets the start counter after 30 s.
+#
+# Each setup carries a build of its own version, so the restarted copies
+# report the version they were updated to.
 #
 # Runs on a CI runner only (CI=true): it installs and uninstalls a test
 # product and starts and stops its exe. Never on a PC someone is using.
@@ -156,7 +159,7 @@ try {
   Note "Restarted: $($new.CommandLine)"
   if ($new.CommandLine -notmatch "--autostart") { Fail "the restarted copy lost its arguments: $($new.CommandLine)" }
   if ($new.CommandLine -match "--install-update") { Fail "the restarted copy got the test switch: $($new.CommandLine)" }
-  Wait-Until { ([regex]::Matches((Log-Text $homeB), "started \(native shell")).Count -ge 2 } 60 "the restarted copy starts its host"
+  Wait-Until { (Log-Text $homeB) -match "N8 Tray $([regex]::Escape($UpdateVersion)) started \(native shell" } 60 "the restarted copy, at $UpdateVersion, starts its host"
   $log = Log-Text $homeB
   $stop = $log.IndexOf("Stopping the host for the update")
   $setup = $log.IndexOf("Starting the setup")
@@ -196,16 +199,17 @@ try {
   if ($log -notmatch "Safe mode: 2 starts in a row failed") { Fail "the third start did not run safe mode" }
   if ($log -notmatch "Safe mode: installing the update") { Fail "safe mode did not install" }
   if ((Get-Content (Join-Path $homeC "safe-mode-tried")).Trim() -ne $RescueVersion) { Fail "safe mode did not record $RescueVersion" }
-  # The copy the setup starts: safe mode sees the version it already tried,
-  # starts normally, and is healthy after 30 s.
+  # The copy the setup starts is the new version: safe mode finds nothing
+  # newer, it starts normally, and is healthy after 30 s.
   Wait-Until { @(Running-Copies | Where-Object { $_.ProcessId -ne $thirdPid }).Count -eq 1 } 60 "the setup starts the new copy"
-  Wait-Until { (Log-Text $homeC) -match "Safe mode: $([regex]::Escape($RescueVersion)) was already tried once" } 60 "the new copy does not install again"
+  Wait-Until { (Log-Text $homeC) -match "N8 Tray $([regex]::Escape($RescueVersion)) started \(native shell" } 60 "the new copy runs $RescueVersion"
+  if ((Log-Text $homeC) -notmatch "Safe mode: no newer version; starting normally") { Fail "the new copy's safe mode did not find itself up to date" }
   Wait-Until { (Log-Text $homeC) -match "Started cleanly; the start counter is reset" } 90 "the new copy runs 30 s"
   $count = (Get-Content (Join-Path $homeC "start-count")).Trim()
   if ($count -ne "0") { Fail "the counter is $count after a healthy start" }
   Stop-Copies $homeC
   Copy-Logs $homeC "safe-mode"
-  $results.safeMode = "two starts failed with 101; the third installed $RescueVersion with checks off; the new copy did not install again and reset the counter"
+  $results.safeMode = "two starts failed with 101; the third installed $RescueVersion with checks off; the new copy ran $RescueVersion, found nothing newer and reset the counter"
   Note "3. Safe mode: installed $RescueVersion after two failed starts"
 
   $results.passed = $true
