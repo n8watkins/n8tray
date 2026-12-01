@@ -34,12 +34,34 @@ export function checkTauriConf(conf) {
   return problems;
 }
 
-/** A workflow's lines without comments (whole-line and trailing `# ...`). */
+/**
+ * A workflow's commands without comments (whole-line and trailing `# ...`),
+ * with a line that ends in a backslash joined to the next one, so a flag on a
+ * continuation line is read together with its command.
+ */
 function commandLines(yaml) {
-  return yaml
-    .split("\n")
-    .map((line) => line.replace(/(^|\s)#.*$/, "").trimEnd())
-    .filter((line) => line.trim() !== "");
+  const lines = [];
+  let pending = "";
+  for (const raw of yaml.split("\n")) {
+    const line = raw.replace(/(^|\s)#.*$/, "").trimEnd();
+    if (/\\$/.test(line)) {
+      pending += `${line.slice(0, -1).trimEnd()} `;
+      continue;
+    }
+    const whole = `${pending}${line.trimStart()}`.trimEnd();
+    pending = "";
+    if (whole.trim() !== "") lines.push(whole);
+  }
+  if (pending.trim() !== "") lines.push(pending.trim());
+  return lines;
+}
+
+/** Whether a command enables the cargo feature `e2e` (`--features`, `-F` or `-f`, with a space or `=`). */
+function enablesE2e(line) {
+  for (const [, value] of line.matchAll(/(?:--features|-[fF])(?:\s+|=)("[^"]*"|'[^']*'|\S+)/g)) {
+    if (/(^|[\s,"'])e2e($|[\s,"'])/.test(value)) return true;
+  }
+  return false;
 }
 
 /** Problems in app-release.yml's text. */
@@ -54,9 +76,11 @@ export function checkReleaseWorkflow(yaml) {
     [/--manifest-path/, "points cargo at another manifest"],
     // The test builds (CI's bundle jobs) trust a throwaway key, accept a plain-HTTP
     // feed and carry the test-only --install-update: a release must have none of it.
-    [/--features\b.*\be2e\b|\bfeatures\s*=\s*\S*e2e/, "enables the test-only e2e feature"],
+    [{ test: enablesE2e }, "enables the test-only e2e feature"],
     [/--all-features/, "enables every cargo feature, the test-only e2e one included"],
-    [/--config\b/, "overrides the Tauri config (the test builds' throwaway key)"],
+    [/(^|\s)--config\b/, "overrides the Tauri config (the test builds' throwaway key)"],
+    [{ test: (line) => /\btauri\s+build\b/.test(line) && /\s-c(\s+\S|=)/.test(line) }, "overrides the Tauri config with -c (the test builds' throwaway key)"],
+    [/\bTAURI_CONFIG\b/, "overrides the Tauri config through TAURI_CONFIG"],
     [/dangerousInsecureTransportProtocol/, "allows plain-HTTP updates"],
   ];
   for (const line of lines) {
@@ -84,6 +108,14 @@ function selfTest() {
     ["the native crate by name", checkReleaseWorkflow(goodYaml + "  - run: cargo build -p n8tray-native\n"), 2],
     ["the native manifest", checkReleaseWorkflow(goodYaml + "  - run: cargo build --manifest-path native/Cargo.toml\n"), 3],
     ["the e2e feature", checkReleaseWorkflow(goodYaml + "  - run: tauri build --ci --features e2e\n"), 1],
+    ["the e2e feature with -f", checkReleaseWorkflow(goodYaml + "  - run: tauri build --ci -f e2e\n"), 1],
+    ["the e2e feature with =", checkReleaseWorkflow(goodYaml + "  - run: tauri build --ci --features=e2e\n"), 1],
+    ["the e2e feature among others", checkReleaseWorkflow(goodYaml + "  - run: tauri build --ci --features \"custom-protocol,e2e\"\n"), 1],
+    ["the e2e feature on a continuation line", checkReleaseWorkflow(goodYaml + "  - run: |\n      tauri build --ci --features \\\n        e2e\n"), 1],
+    ["a feature and a test path", checkReleaseWorkflow(goodYaml + "  - run: tauri build --features custom-protocol && ls tests/e2e\n"), 0],
+    ["a config override with -c", checkReleaseWorkflow(goodYaml + "  - run: tauri build --ci -c test-config.json\n"), 1],
+    ["a config override on a continuation line", checkReleaseWorkflow(goodYaml + "  - run: |\n      tauri build --ci \\\n        --config test-config.json\n"), 1],
+    ["a TAURI_CONFIG override", checkReleaseWorkflow(goodYaml + "  - run: TAURI_CONFIG='{}' tauri build --ci\n"), 1],
     ["every feature", checkReleaseWorkflow(goodYaml + "  - run: cargo build --all-features\n"), 2],
     ["a config override", checkReleaseWorkflow(goodYaml + "  - run: tauri build --ci --config test-config.json\n"), 1],
     ["plain-HTTP updates", checkReleaseWorkflow(goodYaml + "  - run: echo dangerousInsecureTransportProtocol\n"), 1],

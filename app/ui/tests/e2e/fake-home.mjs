@@ -100,11 +100,17 @@ const alive = (pid) => {
 
 /** Asks the running N8 Tray to exit and waits for its process to be gone; kills it after `ms`. */
 export async function stopHost(exe, env, home, ms = 60000) {
-  const pid = hostPid(home);
+  let pid = hostPid(home);
   spawn(exe, ["--exit"], { env, stdio: "ignore" });
   if (!pid) return;
   const end = Date.now() + ms;
-  while (Date.now() < end && alive(pid)) await sleep(250);
+  while (Date.now() < end) {
+    // The lease may name a newer host (a restart in flight): follow it.
+    pid = hostPid(home) ?? pid;
+    if (!alive(pid)) break;
+    await sleep(250);
+  }
+  pid = hostPid(home) ?? pid;
   if (alive(pid)) {
     console.log(`N8 Tray (pid ${pid}) did not exit within ${ms} ms; killing it`);
     process.kill(pid, "SIGKILL");

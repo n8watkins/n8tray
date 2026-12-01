@@ -86,6 +86,8 @@ async fn run(app: &AppHandle, feed: String, quiet_if_current: bool) -> Result<()
                 "No newer N8 Tray than {} in {feed}; nothing to install",
                 n8tray_core::VERSION
             );
+            // Back from the Downloading state reported at the start.
+            report(app, Install::Idle);
             return Ok(());
         }
         return Err("the feed has no newer version for this computer".into());
