@@ -678,3 +678,14 @@ Lane `updater` of `docs/NATIVE-SWITCH.md` (sections 1 and 2): the native shell i
   It runs before anything is shown, so it has tight limits (10 s to connect, 20 s without data, 2 min in all for the feed and the download together) and logs how long it took; showing the tray while it checks was left out, since the tray is built from the host's snapshot, which comes after.
   A failure before the single-instance name is taken (the window system not starting) is not counted.
   CI tests it with a test build that fails its first two starts on purpose (`N8TRAY_TEST_FAIL_STARTS`, test builds only).
+
+## D45. Release candidates go out through the beta feed, signed in a job of their own, from main only (2026-12-01)
+
+The "Release candidate" workflow (`.github/workflows/rc.yml`, lane `rc-channel`) hands the owner a native build through the beta channel (D40, decision 2).
+It builds the installer from any commit, signs it, and replaces `beta.json` on the `beta` release.
+
+- **Four jobs, one key.** `build` runs the commit's code with no secrets; `sign` is the only job that sees `TAURI_SIGNING_PRIVATE_KEY` and runs only the workflow's own ref, with the installer as data; `feed` is read-only; `publish` is the only job with write access and is skipped by a dry run.
+- **Signed as D44 asks.** `tauri signer sign --app-version <version>` puts `version:<version>` in the trusted comment, which the native updater requires and 0.6.x accepts. `scripts/verify-updater-signature.mjs` checks the result against the public key in `tauri.conf.json` before anything is published (it also verifies the real 0.6.0 setup).
+- **Only `beta.json` is replaced.** The setup, its signature and its checksums carry the version in their names and are never overwritten (a clash stops the run); the feed goes up last.
+- **Publishing runs only from main.** A non-dry run from any other ref is refused, so the code that touches the key is code that was reviewed; a dry run works from any branch.
+- **The candidate knows its version.** The build sets the root `Cargo.toml` version in its own checkout, because release-kit bumps it only at a release, so an installed candidate does not offer itself again.
