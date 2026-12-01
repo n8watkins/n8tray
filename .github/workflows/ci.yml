@@ -170,6 +170,8 @@ jobs:
         working-directory: app/ui
       - run: npm test
         working-directory: app/ui
+      # The release scripts' tests (the Tauri CLI they sign with is installed above).
+      - run: node --test scripts/*.test.mjs
       - name: Chromium and its Linux packages (retried, as the apt steps)
         working-directory: app/ui
         run: |
