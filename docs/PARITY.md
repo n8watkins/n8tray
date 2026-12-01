@@ -50,6 +50,7 @@ Where CHANGELOG names no release, the cell says "not dated".
 | Open items: settings, log, folder, readme, and the manifest's menu items | Yes | Yes | 0.2.0 |
 | In N8 Tray: Start with N8 Tray, Show in N8 Tray, Turned on | Yes | Yes | 0.2.0 |
 | Memory warning switch with presets (D38) | Yes | No | D38; lane `tauri-catch-up` names it |
+| Pinned switch in the panel (D42) | Yes | No | D42; PR #74 (lane `tauri-catch-up`) adds it to the Tauri window |
 | Version line | Yes | Yes | not dated |
 
 ## Status details

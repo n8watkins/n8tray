@@ -72,6 +72,8 @@ export global PanelModel {
     in-out property <bool> auto-start;
     in-out property <bool> hosted;
     in-out property <bool> enabled;
+    // Whether the app is in the main view (D32, D42).
+    in-out property <bool> pinned;
     // The user's memory warning (D38): on or off (off by default), the
     // row's hint, the MiB it takes when turned on (the app's suggestion, or
     // 1 GB), the values to choose from, and whether any is marked.

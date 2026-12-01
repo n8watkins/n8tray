@@ -625,3 +625,12 @@ Four of the runs were cut short by the script's own guard because the owner's fo
   `measure.ps1`'s two `skia` runs need a build with the feature; on a build without it the script marks them invalid and warns, so it cannot report software's figures under a Skia label.
 - The product name has one source, `n8tray_core::PRODUCT_NAME`: the host, the tray, the report and `main.rs` use the constant, and `native/build.rs` reads it from `crates/n8tray-core/src/lib.rs` as text (a build script cannot link the crate it builds) for the exe's FileDescription and ProductName. Words for the installed Tauri app or the PowerShell tray stay literal; `view::PRODUCT` is still its own literal (the `a11y` lane's files) until the rename lane points it at the constant. A test pins the value, and the rename must change it together with the title table in `native/tests/e2e/native-e2e.ps1`.
 - Not compared: the pictures against today's Tauri window pixel for pixel (a WebView draws text with another engine, so no renderer of ours matches it exactly), and the other screens in Skia (the gallery renders on the headless software platform only).
+
+## D42. Each app's panel has a "Pinned" switch (2026-11-30)
+
+The owner (2026-11-30): with every app pinned, which is the default, the hub shows no "N more" line, and that line is the only way into All apps, so nothing could be unpinned.
+Each app's panel now has a "Pinned" switch in its "In N8 Tray" section, after "Show in N8 Tray".
+
+- The hint reads "In the main view. Off: it leaves the main view; the app keeps running."; the Tauri window gets the same words.
+- Turning it on or off sends the same intent as All apps' Pin and Unpin (the app's `pinned` setting, D32); the hub and All apps follow the next snapshot.
+- It is an ordinary switch of the kit: a screen reader gets its name and whether it is on, the keyboard reaches it in the section's Tab order, and it has light, dark and High Contrast pictures (`view-panel/unpinned-*`, and `whole-*` with it on).

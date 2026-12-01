@@ -95,6 +95,13 @@ pub const SHOTS: &[super::router::Shot] = &[
         stage: Some(stage_memory_on),
         ..super::router::Shot::of("memory-on", "busy")
     },
+    // Left out of the main view (D42): "Pinned" off; `whole` shows it on.
+    super::router::Shot {
+        app: "voicedock",
+        height: WHOLE,
+        stage: Some(stage_unpinned),
+        ..super::router::Shot::of("unpinned", "busy")
+    },
     // Rows of buttons that wrap: the State section's, each component's and
     // the memory warning's (seven values, one suggested), so each row keeps
     // its exact height (`Theme.flex-height`) on two lines as on one.
@@ -137,6 +144,11 @@ fn stage_wrap(stage: &mut super::router::Stage) {
 fn stage_memory_on(stage: &mut super::router::Stage) {
     let app = voicedock(stage);
     app.memory_warning_mb = app.suggested_warning_mb;
+}
+
+#[cfg(debug_assertions)]
+fn stage_unpinned(stage: &mut super::router::Stage) {
+    voicedock(stage).pinned = false;
 }
 
 /// The height limit of the pictures that show the whole panel: more than
@@ -621,6 +633,7 @@ pub fn fill(ui: &dyn Models, ctx: &mut Ctx) {
     m.set_auto_start(app.auto_start);
     m.set_hosted(app.hosted);
     m.set_enabled(app.enabled);
+    m.set_pinned(app.pinned);
     m.set_memory_warning(app.memory_warning_mb.is_some());
     m.set_memory_hint(memory_hint(app).into());
     m.set_memory_default(memory_default(app).min(i32::MAX as u32) as i32);
@@ -837,6 +850,13 @@ mod tests {
                 key: "1".into()
             }
         );
+        // The panel's "Pinned" switch asks what All apps' Pin and Unpin do.
+        for on in [true, false] {
+            assert_eq!(
+                setting_intent("voicedock", "pinned", on),
+                super::super::all_apps::pin_intent("voicedock", on).unwrap()
+            );
+        }
         assert_eq!(
             setting_intent("voicedock", "hosted", false),
             Intent::Setting {
