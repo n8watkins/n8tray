@@ -625,3 +625,20 @@ Four of the runs were cut short by the script's own guard because the owner's fo
   `measure.ps1`'s two `skia` runs need a build with the feature; on a build without it the script marks them invalid and warns, so it cannot report software's figures under a Skia label.
 - The product name has one source, `n8tray_core::PRODUCT_NAME`: the host, the tray, the report and `main.rs` use the constant, and `native/build.rs` reads it from `crates/n8tray-core/src/lib.rs` as text (a build script cannot link the crate it builds) for the exe's FileDescription and ProductName. Words for the installed Tauri app or the PowerShell tray stay literal; `view::PRODUCT` is still its own literal (the `a11y` lane's files) until the rename lane points it at the constant. A test pins the value, and the rename must change it together with the title table in `native/tests/e2e/native-e2e.ps1`.
 - Not compared: the pictures against today's Tauri window pixel for pixel (a WebView draws text with another engine, so no renderer of ours matches it exactly), and the other screens in Skia (the gallery renders on the headless software platform only).
+
+## D42. The Tauri window takes the native window's features, and two Linux and macOS fixes (2026-11-30)
+
+The Tauri app stays the macOS and Linux build (D40), so its window now shows what D32, D35 and D38 added to the core, and the native window's All apps and About views.
+
+- **Settings keys.** `pinned` and `compact` join `setting_command`, and two commands are new: `set_window_height` (the three preset names, as the native `set_window_height`) and `set_memory_warning` (an app and MiB or null, refused outside `MEMORY_WARNING_MB`, as the native one).
+  The tests that said the Tauri list lacks them now say it has them; `native/src/commands.rs` still has comments saying so, which lane `shell-common` removes when the two lists become one.
+- **The height limit** is applied by Rust when it sizes the window (`hub::limited`), for every view as in the native window, and an open window is sized again when the setting changes.
+- **Pinned has a switch in each panel** (the native window has none).
+  The "N more" line, the only way into All apps, exists only while an app is unpinned, so with every app pinned there would be no way to unpin one.
+- **Linux placement.** An AppIndicator reports no rectangle, so the window opens at the top right of the work area under the panel, or the bottom right when the work area shows a bottom panel.
+  Wayland cannot place a window, so a Wayland session with an X display starts N8 Tray again with `GDK_BACKEND=x11` (set by the process itself through `exec`, because the workspace forbids the unsafe `set_var`); a user's own `GDK_BACKEND` is respected.
+  Without an X display the compositor places the window, as before.
+- **macOS.** The app is an accessory (no Dock icon, no app menu) from `setup`, and the tray icon is a template image: every pixel black with its own transparency, so the menu bar colors it.
+  The level dot is therefore a plain dot there; the level is also in the menu's status line and the tooltip.
+  The bundle's `LSUIElement` key, which stops the Dock icon from showing for the moment before `setup`, belongs to lane `bundles`.
+- **Tray menu.** Its first line is "Open N8 Tray".
