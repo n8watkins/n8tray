@@ -51,10 +51,17 @@ for (const bad of ["", "beta", "beta.txt", "../beta.json", "a/beta.json", "a\\be
   });
 }
 
-test("--feed-name without a value is refused", () => {
-  const r = run("--out", join(dir, "novalue"), "--feed-name");
-  assert.equal(r.status, 1);
-  assert.match(r.stderr, /not a plain feed file name/);
+test("a flag without a value, or whose value is another flag, is refused", () => {
+  const none = run("--out", join(dir, "novalue"), "--feed-name");
+  assert.equal(none.status, 1);
+  assert.match(none.stderr, /--feed-name needs a value/);
+  const flag = run("--out", "--feed-name", "beta.json");
+  assert.equal(flag.status, 1);
+  assert.match(flag.stderr, /--out needs a value/);
+  assert.equal(existsSync("--feed-name"), false);
+  const repeated = spawnSync(process.execPath, [script, "--version", "0.7.0", "--out", dir, "--platform", "windows-x86_64", "--url", "--sig", "--sig", sig], { encoding: "utf8" });
+  assert.equal(repeated.status, 1);
+  assert.match(repeated.stderr, /--url needs a value/);
 });
 
 test("the other checks still hold with --feed-name", () => {

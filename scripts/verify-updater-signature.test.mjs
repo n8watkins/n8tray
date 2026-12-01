@@ -11,11 +11,14 @@ import { fileURLToPath } from "node:url";
 
 const script = fileURLToPath(new URL("./verify-updater-signature.mjs", import.meta.url));
 const tauri = fileURLToPath(new URL("../app/ui/node_modules/@tauri-apps/cli/tauri.js", import.meta.url));
-const skip = existsSync(tauri) ? false : "app/ui dependencies are not installed";
+// Locally the tests are skipped without the CLI; in CI (CI=true) they run and
+// fail, so a missing CLI can never make them pass by not running.
+const skip = existsSync(tauri) || process.env.CI ? false : "app/ui dependencies are not installed";
 const dir = mkdtempSync(join(tmpdir(), "verify-sig-"));
 const tauriRun = (...a) => spawnSync(process.execPath, [tauri, ...a], { encoding: "utf8" });
 
 function keypair(name) {
+  assert.ok(existsSync(tauri), "the Tauri CLI is missing: run `npm ci --prefix app/ui`");
   const key = join(dir, `${name}.key`);
   const made = tauriRun("signer", "generate", "--ci", "-w", key);
   assert.equal(made.status, 0, made.stderr);
@@ -63,4 +66,10 @@ test("a signature without a version is refused", { skip }, () => {
   const r = verify(mine.conf, "0.7.0-rc.1", file, `${file}.sig`);
   assert.equal(r.status, 1);
   assert.match(r.stderr, /does not name version/);
+});
+
+test("a flag whose value is another flag is refused", () => {
+  const r = spawnSync(process.execPath, [script, "--file", "--sig", "x"], { encoding: "utf8" });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /--file needs a value/);
 });

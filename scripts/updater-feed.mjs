@@ -20,11 +20,18 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const args = process.argv.slice(2);
+// A flag's value is never another flag: `--out --feed-name` is a mistake, not a
+// folder called "--feed-name".
+const valueOf = (name, at) => {
+  const value = args[at + 1];
+  if (value === undefined || value.startsWith("--")) fail(`--${name} needs a value`);
+  return value;
+};
 const one = (name) => {
   const at = args.indexOf(`--${name}`);
-  return at === -1 ? undefined : args[at + 1];
+  return at === -1 ? undefined : valueOf(name, at);
 };
-const all = (name) => args.flatMap((a, i) => (a === `--${name}` ? [args[i + 1]] : []));
+const all = (name) => args.flatMap((a, i) => (a === `--${name}` ? [valueOf(name, i)] : []));
 const fail = (message) => {
   console.error(`updater-feed: ${message}`);
   process.exit(1);

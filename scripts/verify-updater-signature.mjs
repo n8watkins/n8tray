@@ -16,9 +16,13 @@ import { createHash, createPublicKey, verify } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 const args = process.argv.slice(2);
+// A flag's value is never another flag.
 const one = (name) => {
   const at = args.indexOf(`--${name}`);
-  return at === -1 ? undefined : args[at + 1];
+  if (at === -1) return undefined;
+  const value = args[at + 1];
+  if (value === undefined || value.startsWith("--")) fail(`--${name} needs a value`);
+  return value;
 };
 const fail = (message) => {
   console.error(`verify-updater-signature: ${message}`);
