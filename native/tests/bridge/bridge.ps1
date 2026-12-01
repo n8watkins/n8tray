@@ -1,0 +1,772 @@
+# The update bridge on a Windows runner (CI's "Bridge (Windows)" job;
+# docs/NATIVE-SWITCH.md, "The update bridge"): a real N8 Tray 0.6.0, built
+# from its tag, updates to the native shell through its own Tauri updater, and
+# the native shell goes back to the Tauri app the same way. Every setup is
+# signed with one throwaway key that every build here trusts, and the feed is
+# served from this runner over plain HTTP.
+#
+#   0. 0.6.0 is installed (/S) and started once in its real folders, so it
+#      writes its sign-in entry as a user's copy does; then it runs in a test
+#      home (N8TRAY_HOME) with a fake app it starts and hosts.
+#   1. Old to new: Install in 0.6.0's window (WebDriver) takes the native
+#      setup (Native1) through the Tauri updater.
+#   2. Safe mode: the native shell (a test build) fails its first two starts;
+#      the third installs the next native setup (Native2) with checks off.
+#   3. New to old: the native shell installs the Tauri app built from this
+#      commit (Tauri3) with --install-update, the rollback release.
+#   4. Old to new again: that Tauri app's window installs Native4, as after a
+#      rollback the next native release would.
+#   5. By hand: the 0.6.0 installer is run over the native install as a user
+#      runs it (no flags), every page it shows is recorded and answered with
+#      its default, then the same checks.
+#
+# After each step: one n8tray.exe runs from %LOCALAPPDATA%\N8 Tray and it is
+# the expected shell and version; Installed apps has exactly one N8 Tray entry
+# with that version, and the install (both registry keys, the shortcuts with
+# their AppUserModelID, the folder's files) equals 0.6.0's own; the fake app
+# kept its pid and is hosted again; the lease's longest gap during the step is
+# under 15 s and it is fresh again; the sign-in entry is byte-identical; and
+# every settings key is kept with its value.
+#
+# Installs the real product name: CI runners only (CI=true and
+# GITHUB_ACTIONS). Never on a PC someone is using.
+#
+#   powershell -NoProfile -ExecutionPolicy Bypass -File native\tests\bridge\bridge.ps1 `
+#     -OldSetup <0.6.0 setup> -OldVersion 0.6.0 -NativeExe <the native exe> -NativeVersion 0.7.0 `
+#     -Native1 <setup> -Native1Version 0.7.0 -Native2 <setup> -Native2Version 0.7.1 `
+#     -Tauri3 <setup> -Tauri3Version 0.7.2 -Native4 <setup> -Native4Version 0.7.3 `
+#     -Fake <n8tray-fake-module.exe> -NativeDriver <msedgedriver.exe> -Out bridge
+#   (each setup's signature is the file next to it, <setup>.sig)
+param(
+  [Parameter(Mandatory)] [string]$OldSetup,
+  [Parameter(Mandatory)] [string]$OldVersion,
+  [Parameter(Mandatory)] [string]$NativeExe,
+  [Parameter(Mandatory)] [string]$NativeVersion,
+  [Parameter(Mandatory)] [string]$Native1,
+  [Parameter(Mandatory)] [string]$Native1Version,
+  [Parameter(Mandatory)] [string]$Native2,
+  [Parameter(Mandatory)] [string]$Native2Version,
+  [Parameter(Mandatory)] [string]$Tauri3,
+  [Parameter(Mandatory)] [string]$Tauri3Version,
+  [Parameter(Mandatory)] [string]$Native4,
+  [Parameter(Mandatory)] [string]$Native4Version,
+  [Parameter(Mandatory)] [string]$Fake,
+  [Parameter(Mandatory)] [string]$NativeDriver,
+  [string]$Out = "bridge",
+  [string]$Work = (Join-Path $env:RUNNER_TEMP "bridge-run"),
+  [int]$Port = 8766
+)
+$ErrorActionPreference = "Stop"
+if ($env:CI -ne "true" -or -not $env:GITHUB_ACTIONS) { throw "This test installs N8 Tray under its real name: GitHub runners only (CI=true, GITHUB_ACTIONS)." }
+
+$product = "N8 Tray"
+$publisher = "n8builds.dev"
+$aumid = "com.n8watkins.n8tray"
+$installDir = Join-Path $env:LOCALAPPDATA $product
+$exe = Join-Path $installDir "n8tray.exe"
+$uninstRoot = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall"
+$uninstallKey = "$uninstRoot\$product"
+$runKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+$startLink = Join-Path ([Environment]::GetFolderPath("Programs")) "$product.lnk"
+$webViewData = Join-Path $env:LOCALAPPDATA "com.n8watkins.n8tray"
+$realHome = Join-Path $env:LOCALAPPDATA "N8Tray"
+if ((Test-Path $uninstallKey) -or (Test-Path $installDir) -or (Test-Path $realHome)) { throw "An N8 Tray install or data folder is already here: this test needs a fresh runner." }
+
+New-Item -ItemType Directory -Force $Work, $Out | Out-Null
+$Work = (Resolve-Path $Work).Path
+$out = (Resolve-Path $Out).Path
+$home8 = Join-Path $Work "home"
+$runDir = Join-Path $home8 "run"
+$feedDir = Join-Path $Work "feed"
+$feedUrl = "http://127.0.0.1:$Port/latest.json"
+$fakeDir = Join-Path $home8 "apps\fake"
+$fakePath = Join-Path $fakeDir "fakeapp.exe"
+$leaseLog = Join-Path $Work "lease.log"
+$leaseStop = Join-Path $Work "lease.stop"
+$nativeHash = (Get-FileHash $NativeExe -Algorithm SHA256).Hash
+$repo = (Resolve-Path (Join-Path $PSScriptRoot "..\..\..")).Path
+$wdBase = "http://127.0.0.1:4444"
+$results = [ordered]@{ passed = $false; steps = [ordered]@{}; notes = @() }
+$server = $null
+$monitor = $null
+$script:session = $null
+$script:driverRuns = 0
+
+Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+Add-Type -TypeDefinition @"
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+using System.Text;
+
+public static class BridgeWin {
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
+  delegate bool EnumProc(IntPtr h, IntPtr p);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr p);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+
+  /// The visible top-level windows of a process, topmost first.
+  public static IntPtr[] Visible(uint pid) {
+    var found = new List<IntPtr>();
+    EnumWindows((h, p) => { uint q; GetWindowThreadProcessId(h, out q); if (q == pid && IsWindowVisible(h)) found.Add(h); return true; }, IntPtr.Zero);
+    return found.ToArray();
+  }
+
+  public static string Title(IntPtr h) { var s = new StringBuilder(512); GetWindowText(h, s, 512); return s.ToString(); }
+}
+
+public static class LinkAumid {
+  [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
+  class ShellLink { }
+
+  [StructLayout(LayoutKind.Sequential)]
+  struct PropertyKey { public Guid fmtid; public uint pid; }
+
+  [StructLayout(LayoutKind.Sequential)]
+  struct PropVariant { public ushort vt; public ushort r1; public ushort r2; public ushort r3; public IntPtr p; public IntPtr p2; }
+
+  [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99")]
+  interface IPropertyStore {
+    int GetCount(out uint count);
+    int GetAt(uint i, out PropertyKey key);
+    int GetValue(ref PropertyKey key, out PropVariant value);
+    int SetValue(ref PropertyKey key, ref PropVariant value);
+    int Commit();
+  }
+
+  [DllImport("ole32.dll")]
+  static extern int PropVariantClear(ref PropVariant pv);
+
+  /// The shortcut's System.AppUserModel.ID, or "" when it has none.
+  public static string Read(string path) {
+    object link = new ShellLink();
+    ((IPersistFile)link).Load(path, 0);
+    var store = (IPropertyStore)link;
+    var key = new PropertyKey { fmtid = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), pid = 5 };
+    PropVariant v;
+    store.GetValue(ref key, out v);
+    string s = (v.vt == 31 || v.vt == 8) && v.p != IntPtr.Zero ? Marshal.PtrToStringUni(v.p) : "";
+    PropVariantClear(ref v);
+    Marshal.ReleaseComObject(link);
+    return s;
+  }
+}
+"@
+
+# ---- small helpers -----------------------------------------------------------
+
+function Note($text) {
+  $line = "{0:HH:mm:ss} {1}" -f (Get-Date), $text
+  Write-Host $line
+  Add-Content (Join-Path $out "bridge.log") $line
+}
+function Fail($text) { throw "FAILED: $text" }
+function Wait-Until([scriptblock]$Condition, [int]$Seconds, [string]$What) {
+  $end = (Get-Date).AddSeconds($Seconds)
+  while ((Get-Date) -lt $end) {
+    $v = & $Condition
+    if ($v) { return $v }
+    Start-Sleep -Milliseconds 250
+  }
+  Fail "$What (waited $Seconds s)"
+}
+function Read-Json($path) {
+  for ($i = 0; $i -lt 8; $i++) {
+    try { return (Get-Content -Raw -LiteralPath $path -ErrorAction Stop | ConvertFrom-Json) } catch { Start-Sleep -Milliseconds 150 }
+  }
+  $null
+}
+function To-Json($o) { $o | ConvertTo-Json -Depth 8 }
+function Write-Utf8($path, $text) { [IO.File]::WriteAllText($path, $text, (New-Object Text.UTF8Encoding $false)) }
+
+function Status { Read-Json (Join-Path $home8 "status.json") }
+function App-Running($id) { $s = Status; if ($s) { @($s.apps | Where-Object { $_.id -eq $id -and $_.running }).Count -eq 1 } else { $false } }
+
+# The lease as the host wrote it. The heartbeat is read from the text, so
+# nothing turns it into a local time on the way.
+function Lease {
+  $t = $null
+  try { $t = [IO.File]::ReadAllText((Join-Path $runDir "host.json")) } catch { return $null }
+  $p = [regex]::Match($t, '"pid"\s*:\s*(\d+)').Groups[1].Value
+  $hb = [regex]::Match($t, '"heartbeat"\s*:\s*"([^"]+)"').Groups[1].Value
+  $hosting = [regex]::Match($t, '"hosting"\s*:\s*\[([^\]]*)\]').Groups[1].Value
+  if (-not $p -or -not $hb) { return $null }
+  [pscustomobject]@{
+    hostPid   = [int]$p
+    heartbeat = [DateTimeOffset]::Parse($hb, [Globalization.CultureInfo]::InvariantCulture)
+    hosting   = @([regex]::Matches($hosting, '"([^"]+)"') | ForEach-Object { $_.Groups[1].Value })
+  }
+}
+
+# The n8tray.exe processes running from the install folder.
+function Tray-Copies {
+  @(Get-CimInstance Win32_Process -Filter "Name = 'n8tray.exe'" |
+    Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($installDir + "\", [StringComparison]::OrdinalIgnoreCase) })
+}
+function Fake-Processes {
+  @(Get-CimInstance Win32_Process -Filter "Name = 'fakeapp.exe'" | Where-Object { $_.ExecutablePath -ieq $fakePath })
+}
+function Installed-Is-Native { (Test-Path $exe) -and ((Get-FileHash $exe -Algorithm SHA256).Hash -eq $nativeHash) }
+function Installed-Version { (Get-ItemProperty -Path $uninstallKey -ErrorAction SilentlyContinue).DisplayVersion }
+
+# Every Installed-apps entry that names N8 Tray, for this user and the machine.
+function Installed-Entries {
+  $roots = @(
+    "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall",
+    "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall",
+    "HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"
+  )
+  @(foreach ($r in $roots) {
+    Get-ChildItem $r -ErrorAction SilentlyContinue | ForEach-Object {
+      $p = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue
+      if ($_.PSChildName -like "*N8*Tray*" -or ($p -and "$($p.DisplayName)" -like "*N8*Tray*")) { "$($_.Name) = '$($p.DisplayName)' $($p.DisplayVersion)" }
+    }
+  })
+}
+
+# The sign-in entry, kind and value as stored (environment names unexpanded).
+function Run-Value {
+  $k = Get-Item $runKey
+  if ($k.GetValueNames() -notcontains $product) { return $null }
+  "$($k.GetValueKind($product))|$($k.GetValue($product, $null, 'DoNotExpandEnvironmentNames'))"
+}
+
+# What an install leaves behind, as native/installer/verify-installer.ps1
+# records it: the version and the size normalised, everything else literal.
+function Read-Shortcut([string]$path, [string]$instDir) {
+  if (-not (Test-Path -LiteralPath $path)) { return "absent" }
+  $sh = New-Object -ComObject WScript.Shell
+  $l = $sh.CreateShortcut($path)
+  $norm = { param($t) if ($t) { $t.Replace($instDir, "<INSTDIR>") } else { "" } }
+  [ordered]@{
+    target  = & $norm $l.TargetPath
+    args    = $l.Arguments
+    workdir = & $norm $l.WorkingDirectory
+    icon    = & $norm $l.IconLocation
+    window  = $l.WindowStyle
+    aumid   = [LinkAumid]::Read($path)
+  }
+}
+function Read-Key([string]$path, [string]$instDir) {
+  if (-not (Test-Path -LiteralPath $path)) { return "absent" }
+  $k = Get-Item -LiteralPath $path
+  $o = [ordered]@{}
+  foreach ($n in ($k.GetValueNames() | Sort-Object)) {
+    $kind = $k.GetValueKind($n)
+    $v = $k.GetValue($n)
+    $label = if ($n -eq "") { "(default)" } else { $n }
+    if ($n -in @("DisplayVersion", "EstimatedSize")) { $v = "<varies>" }
+    elseif ($v -is [string]) { $v = $v.Replace($instDir, "<INSTDIR>") }
+    $o["$label [$kind]"] = $v
+  }
+  $o
+}
+function Install-Snapshot([switch]$NoDesktop) {
+  $manu = "HKCU:\Software\$publisher\$product"
+  $files = if (Test-Path -LiteralPath $installDir) {
+    @(Get-ChildItem -LiteralPath $installDir -Recurse -Force | ForEach-Object { $_.FullName.Substring($installDir.Length).TrimStart('\').ToLowerInvariant() } | Sort-Object)
+  } else { @("(no folder)") }
+  $s = [ordered]@{
+    files         = $files
+    installedApps = Read-Key $uninstallKey $installDir
+    publisherKey  = Read-Key $manu $installDir
+    startMenuLink = Read-Shortcut $startLink $installDir
+  }
+  if (-not $NoDesktop) { $s.desktopLink = Read-Shortcut (Join-Path ([Environment]::GetFolderPath("DesktopDirectory")) "$product.lnk") $installDir }
+  To-Json $s
+}
+
+# Settings as path -> JSON text of each value, objects walked, arrays whole.
+function Leaves($node, [string]$path, [hashtable]$acc) {
+  if ($node -is [System.Management.Automation.PSCustomObject]) {
+    $props = @($node.PSObject.Properties)
+    if ($props.Count -eq 0) { $acc[$path] = "{}" }
+    foreach ($p in $props) { Leaves $p.Value "$path/$($p.Name)" $acc }
+  } else {
+    $acc[$path] = ConvertTo-Json -InputObject $node -Compress -Depth 20
+  }
+}
+function Settings-Leaves {
+  $s = Read-Json (Join-Path $home8 "settings.json")
+  if (-not $s) { Fail "the test home's settings.json cannot be read" }
+  $acc = @{}
+  Leaves $s "" $acc
+  $acc
+}
+# The baseline's keys that are missing now or have another value.
+function Settings-Lost([hashtable]$baseline) {
+  $now = Settings-Leaves
+  @(foreach ($k in ($baseline.Keys | Sort-Object)) {
+    if (-not $now.ContainsKey($k)) { "$k missing (was $($baseline[$k]))" }
+    elseif ($now[$k] -cne $baseline[$k]) { "$k is $($now[$k]), was $($baseline[$k])" }
+  })
+}
+function Set-Setting($path, $value) {
+  node (Join-Path $PSScriptRoot "set-json.mjs") (Join-Path $home8 "settings.json") $path $value
+  if ($LASTEXITCODE -ne 0) { Fail "set-json.mjs $path" }
+}
+
+function Log-Text {
+  $logs = Join-Path $home8 "logs"
+  if (-not (Test-Path $logs)) { return "" }
+  (Get-ChildItem $logs -File | Sort-Object LastWriteTime | ForEach-Object { Get-Content -Raw $_.FullName }) -join "`n"
+}
+function Native-Starts { ([regex]::Matches((Log-Text), "started \(native shell")).Count }
+function Copy-Logs($name) {
+  $dest = Join-Path $out "logs-$name"
+  New-Item -ItemType Directory -Force $dest | Out-Null
+  Copy-Item (Join-Path $home8 "logs\*") $dest -ErrorAction SilentlyContinue
+}
+
+# The feed, as App release writes it (scripts/updater-feed.mjs), naming one
+# setup on this runner; its signature is the file next to it.
+function Publish($version, $setup) {
+  $name = "setup-$version.exe"
+  Copy-Item -LiteralPath $setup (Join-Path $feedDir $name) -Force
+  node (Join-Path $repo "scripts\updater-feed.mjs") --version $version --out (Join-Path $feedDir "latest.json") `
+    --platform windows-x86_64 --url "http://127.0.0.1:$Port/$name" --sig "$setup.sig" --allow-http
+  if ($LASTEXITCODE -ne 0) { Fail "updater-feed.mjs for $version" }
+  Note "Feed: $version ($(Split-Path -Leaf $setup))"
+}
+
+# Asks the running copy (either shell) to exit, then waits until none runs.
+function Stop-Tray {
+  if (Test-Path $exe) {
+    $p = Start-Process -FilePath $exe -ArgumentList "--exit" -PassThru
+    $p.WaitForExit(30000) | Out-Null
+  }
+  Wait-Until { (Tray-Copies).Count -eq 0 } 45 "every copy of N8 Tray exited" | Out-Null
+}
+
+# ---- the lease, watched all along ---------------------------------------------
+# Each change of host.json is one line: when it was seen, the host's pid, its
+# heartbeat and the apps it hosts.
+function Start-LeaseMonitor {
+  Start-Job -ArgumentList (Join-Path $runDir "host.json"), $leaseLog, $leaseStop -ScriptBlock {
+    param($path, $log, $stop)
+    $last = ""
+    while (-not (Test-Path $stop)) {
+      try {
+        $t = [IO.File]::ReadAllText($path)
+        $p = [regex]::Match($t, '"pid"\s*:\s*(\d+)').Groups[1].Value
+        $hb = [regex]::Match($t, '"heartbeat"\s*:\s*"([^"]+)"').Groups[1].Value
+        $hosting = [regex]::Match($t, '"hosting"\s*:\s*\[([^\]]*)\]').Groups[1].Value -replace '\s', ''
+        $key = "$p|$hb|$hosting"
+        if ($p -and $hb -and $key -ne $last) {
+          Add-Content $log ("{0}|{1}" -f [DateTimeOffset]::UtcNow.ToString("o"), $key)
+          $last = $key
+        }
+      } catch {}
+      Start-Sleep -Milliseconds 200
+    }
+  }
+}
+
+# The longest time between two heartbeats during a step: over 15 s, an app
+# that follows the lease shows its own icon (spec 8.2). With a host running
+# when the step began, from its last heartbeat before $since on; with
+# $FirstPid (a copy started at $since), from that copy's first heartbeat,
+# or from $since itself when it wrote none (an upper bound).
+function Lease-Gap([DateTimeOffset]$since, [int]$FirstPid = 0) {
+  $entries = @()
+  if (Test-Path $leaseLog) {
+    $entries = @(Get-Content $leaseLog | ForEach-Object {
+      $f = $_.Split("|")
+      [pscustomobject]@{ seen = [DateTimeOffset]::Parse($f[0], [Globalization.CultureInfo]::InvariantCulture); hostPid = $f[1]; heartbeat = [DateTimeOffset]::Parse($f[2], [Globalization.CultureInfo]::InvariantCulture) }
+    })
+  }
+  $after = @($entries | Where-Object { $_.seen -ge $since })
+  $beats = @()
+  if ($FirstPid) {
+    if ($after.Count -gt 0 -and "$($after[0].hostPid)" -eq "$FirstPid") { $beats += $after[0].heartbeat; $after = @($after | Select-Object -Skip 1) }
+    else { $beats += $since }
+  } else {
+    $before = @($entries | Where-Object { $_.seen -lt $since } | Select-Object -Last 1)
+    if ($before.Count -eq 1) { $beats += $before[0].heartbeat } else { $beats += $since }
+  }
+  $beats += @($after | ForEach-Object { $_.heartbeat })
+  $longest = 0.0; $at = ""
+  for ($i = 1; $i -lt $beats.Count; $i++) {
+    $d = ($beats[$i] - $beats[$i - 1]).TotalSeconds
+    if ($d -gt $longest) { $longest = $d; $at = "$($beats[$i - 1].ToString('HH:mm:ss.fff')) to $($beats[$i].ToString('HH:mm:ss.fff'))" }
+  }
+  [pscustomobject]@{ seconds = [math]::Round($longest, 2); between = $at; hosts = @($after | ForEach-Object { $_.hostPid } | Select-Object -Unique) }
+}
+
+# ---- WebDriver, for the Tauri app's window -----------------------------------
+function WD($method, $path, $body) {
+  $params = @{ Method = $method; Uri = "$wdBase$path"; ContentType = "application/json"; TimeoutSec = 120 }
+  if ($null -ne $body) { $params.Body = ($body | ConvertTo-Json -Depth 10 -Compress) }
+  (Invoke-RestMethod @params).value
+}
+function Start-Window {
+  $script:driverRuns++
+  $logBase = Join-Path $out "tauri-driver-$($script:driverRuns)"
+  Start-Process -FilePath "tauri-driver" -ArgumentList @("--native-driver", "`"$NativeDriver`"") -NoNewWindow -PassThru `
+    -RedirectStandardOutput "$logBase.out.txt" -RedirectStandardError "$logBase.err.txt" | Out-Null
+  Wait-Until { try { Invoke-RestMethod "$wdBase/status" -TimeoutSec 2 | Out-Null; $true } catch { $false } } 30 "tauri-driver answers" | Out-Null
+  $caps = @{ capabilities = @{ alwaysMatch = @{ "tauri:options" = @{ application = $exe; args = @("--show") } } } }
+  $script:session = (WD POST "/session" $caps).sessionId
+}
+function Stop-Window {
+  if ($script:session) {
+    try { WD DELETE "/session/$($script:session)" $null | Out-Null } catch {}
+    $script:session = $null
+  }
+  Get-Process tauri-driver, msedgedriver -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+}
+function JS($code) { WD POST "/session/$($script:session)/execute/sync" @{ script = $code; args = @() } }
+function Window-Shot($name) {
+  try {
+    $png = WD GET "/session/$($script:session)/screenshot" $null
+    [IO.File]::WriteAllBytes((Join-Path $out "$name.png"), [Convert]::FromBase64String($png))
+  } catch { Note "note: no picture of the window for $name ($($_.Exception.Message))" }
+}
+
+# Opens the installed Tauri app's window and waits for its update banner
+# naming $version.
+function Open-Window($version, $stage) {
+  Start-Window
+  Wait-Until { (Tray-Copies).Count -eq 1 } 60 "the Tauri app starts under WebDriver" | Out-Null
+  # The first check runs a minute after start.
+  $banner = "return [...document.querySelectorAll('.banner.update button')].some((b) => b.textContent.trim() === 'Install');"
+  Wait-Until { try { JS $banner } catch { $false } } 180 "the update banner offers Install" | Out-Null
+  $text = JS "return document.querySelector('.banner.update')?.textContent ?? '';"
+  Note "Banner: $text"
+  if ($text -notmatch [regex]::Escape($version)) { Fail "the banner does not name $version" }
+  Window-Shot "$stage-update-available"
+}
+# Presses Install in the banner, as a user does. Returns when it was pressed.
+function Press-Install {
+  $pressed = [DateTimeOffset]::UtcNow
+  JS "[...document.querySelectorAll('.banner.update button')].find((b) => b.textContent.trim() === 'Install').click(); return true;" | Out-Null
+  $pressed
+}
+
+# ---- the checks after every step ---------------------------------------------
+function Check-Step($stage, [hashtable]$x) {
+  $r = [ordered]@{}
+  $copies = Wait-Until { $c = @(Tray-Copies); if ($c.Count -eq 1) { , $c } } 60 "exactly one n8tray.exe runs from $installDir"
+  $tray = $copies[0]
+  $r.tray = "pid $($tray.ProcessId): $($tray.CommandLine)"
+  $isNative = Installed-Is-Native
+  if (($x.Shell -eq "native") -ne $isNative) { Fail "$stage expected the $($x.Shell) shell in $installDir, found the $(if ($isNative) { 'native' } else { 'Tauri' }) one" }
+  $r.shell = $x.Shell
+  if ($x.Args) {
+    if ($tray.CommandLine -notmatch [regex]::Escape($x.Args)) { Fail "$stage the restarted copy lost its arguments ($($x.Args)): $($tray.CommandLine)" }
+    if ($tray.CommandLine -match "--install-update") { Fail "$stage the restarted copy got the test switch: $($tray.CommandLine)" }
+  }
+  Wait-Until { (Status).version -eq $x.StatusVersion } 90 "$stage the host reports $($x.StatusVersion) in the test home" | Out-Null
+  $r.hostVersion = $x.StatusVersion
+
+  $entries = @(Installed-Entries)
+  if ($entries.Count -ne 1) { Fail "$stage Installed apps has $($entries.Count) N8 Tray entries: $($entries -join '; ')" }
+  if ((Installed-Version) -ne $x.RegistryVersion) { Fail "$stage the Installed-apps entry says $(Installed-Version), not $($x.RegistryVersion)" }
+  $r.installedApps = $entries[0]
+  $snap = Install-Snapshot
+  Set-Content (Join-Path $out "install-$stage.json") $snap
+  if ($snap -cne $script:baselineInstall) {
+    Compare-Object ($script:baselineInstall -split "`r?`n") ($snap -split "`r?`n") | ForEach-Object { Note ("  {0} {1}" -f $_.SideIndicator, $_.InputObject) }
+    # A user who runs a setup by hand answers its finish page, which offers
+    # the desktop shortcut: that one is theirs to choose.
+    if (-not $x.DesktopMayChange -or (Install-Snapshot -NoDesktop) -cne $script:baselineInstallNoDesktop) {
+      Fail "$stage the install differs from 0.6.0's (<= 0.6.0, => now; install-$stage.json)"
+    }
+    $results.notes += "$stage the desktop shortcut differs from the /S install's (the finish page's choice); everything else is the same"
+  }
+  $linkId = [LinkAumid]::Read($startLink)
+  if ($linkId -ne $aumid) { Fail "$stage the Start menu shortcut's AppUserModelID is '$linkId', not $aumid" }
+  $r.shortcut = "Start menu shortcut kept, AppUserModelID $linkId"
+
+  $fakes = @(Fake-Processes)
+  if ($fakes.Count -ne 1 -or $fakes[0].ProcessId -ne $script:fakePid) { Fail "$stage the fake app's process is not pid $($script:fakePid) any more: $(@($fakes | ForEach-Object { $_.ProcessId }) -join ', ')" }
+  Wait-Until { App-Running "fake" } 60 "$stage the host sees the fake app running" | Out-Null
+  $lease = Wait-Until { $l = Lease; if ($l -and $l.hostPid -eq $tray.ProcessId -and ([DateTimeOffset]::UtcNow - $l.heartbeat).TotalSeconds -lt 15 -and ($l.hosting -contains "fake")) { $l } } 60 "$stage the lease is fresh again, from pid $($tray.ProcessId), hosting the fake app"
+  $r.fakeApp = "pid $($script:fakePid) kept running; hosted again ($($lease.hosting -join ', '))"
+  if ($x.Since) {
+    $gap = if ($x.FirstPid) { Lease-Gap $x.Since -FirstPid $x.FirstPid } else { Lease-Gap $x.Since }
+    $r.leaseGap = "$($gap.seconds) s ($($gap.between)); hosts $($gap.hosts -join ' then ')"
+    if ($x.AssertGap -and $gap.seconds -ge 15) { Fail "$stage the lease went $($gap.seconds) s without a heartbeat ($($gap.between))" }
+  }
+
+  $run = Run-Value
+  if ($run -ceq $script:runBaseline) { $r.signIn = "byte-identical: $run" }
+  elseif ($x.RunMayChange) { $r.signIn = "CHANGED (recorded, not asserted): now '$run', was '$($script:runBaseline)'"; $results.notes += "$stage sign-in entry: now '$run', was '$($script:runBaseline)'" }
+  else { Fail "$stage the sign-in entry changed: now '$run', was '$($script:runBaseline)'" }
+
+  $lost = @(Settings-Lost $script:settingsBaseline)
+  if ($lost.Count -gt 0) { Fail "$stage settings were lost or changed: $($lost -join '; ')" }
+  $r.settings = "all $($script:settingsBaseline.Count) keys kept with their values"
+
+  $r.webViewData = if (Test-Path $webViewData) { "present ($webViewData); the native shell deletes it from lane switch on" } else { "absent" }
+  $r.realHome = if ((Get-RealHome) -ceq $script:realHomeBaseline) { "untouched" } else { "CHANGED (see report notes)" }
+  if ($r.realHome -ne "untouched") { $results.notes += "$stage the real home %LOCALAPPDATA%\N8Tray changed: a copy ran outside the test home" }
+  Copy-Logs $stage
+  $results.steps[$stage] = $r
+  Note "ok   $stage"
+  foreach ($k in $r.Keys) { Note "     $($k): $($r[$k])" }
+}
+
+# The real home's files and times: no copy in this test may use it after the
+# first start of step 0.
+function Get-RealHome {
+  if (-not (Test-Path $realHome)) { return "(none)" }
+  (@(Get-ChildItem $realHome -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notmatch '\\logs\\' } | Sort-Object FullName | ForEach-Object { "$($_.FullName)|$($_.Length)|$($_.LastWriteTimeUtc.Ticks)" })) -join "`n"
+}
+
+# ---- the installer, run by hand ------------------------------------------------
+# Runs a setup with no flags, as a user double-clicks it, and answers every
+# page with its default: each page's text, radio buttons and check boxes are
+# recorded with a picture, then the first enabled button of OK, Yes, Next,
+# Install, Finish, Close is pressed. Returns the pages.
+function Run-By-Hand($setup, $stage) {
+  $UIA = [Windows.Automation.AutomationElement]
+  $all = [Windows.Automation.Condition]::TrueCondition
+  $desc = [Windows.Automation.TreeScope]::Descendants
+  $T = [Windows.Automation.ControlType]
+  $order = @("OK", "Yes", "Next >", "Install", "Finish", "Close")
+  $p = Start-Process -FilePath $setup -PassThru
+  $pages = @()
+  $end = (Get-Date).AddSeconds(300)
+  $presses = 0
+  $lastPage = ""
+  $lastPress = Get-Date
+  while (-not $p.HasExited) {
+    if ((Get-Date) -gt $end) { Fail "$stage the installer did not finish in 300 s; pages so far: $(To-Json $pages)" }
+    $handles = [BridgeWin]::Visible([uint32]$p.Id)
+    $acted = $false
+    foreach ($h in $handles) {
+      try {
+        $win = $UIA::FromHandle($h)
+        $texts = @(); $choices = @(); $buttons = @()
+        foreach ($e in $win.FindAll($desc, $all)) {
+          try {
+            $c = $e.Current
+            $name = ($c.Name -replace '&', '').Trim()
+            if (-not $name) { continue }
+            if ($c.ControlType -eq $T::Button) { if ($c.IsEnabled -and $c.IsOffscreen -eq $false) { $buttons += [pscustomobject]@{ name = $name; el = $e } } }
+            elseif ($c.ControlType -eq $T::RadioButton) {
+              $sel = $e.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected
+              $choices += "( $(if ($sel) { 'x' } else { ' ' }) ) $name"
+            } elseif ($c.ControlType -eq $T::CheckBox) {
+              $st = $e.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState
+              $choices += "[ $(if ("$st" -eq 'On') { 'x' } else { ' ' }) ] $name"
+            } elseif ($c.ControlType -eq $T::Text -or $c.ControlType -eq $T::Edit) { $texts += $name }
+          } catch { continue }
+        }
+        $press = $null
+        foreach ($want in $order) { $press = $buttons | Where-Object { $_.name -eq $want } | Select-Object -First 1; if ($press) { break } }
+        if (-not $press) { continue }
+        $title = [BridgeWin]::Title($h)
+        $page = "$title|$($texts -join '|')|$($choices -join '|')"
+        # The page just answered, not yet replaced: wait, and press again only
+        # when it stays for 15 s (a press that did not arrive).
+        if ($page -eq $lastPage -and ((Get-Date) - $lastPress).TotalSeconds -lt 15) { Start-Sleep -Milliseconds 500; $acted = $true; break }
+        $lastPress = Get-Date
+        $presses++
+        if ($presses -gt 25) { Fail "$stage more than 25 pages: the installer loops" }
+        $shot = "$stage-page-$presses"
+        try {
+          $r = New-Object BridgeWin+RECT
+          [void][BridgeWin]::GetWindowRect($h, [ref]$r)
+          $bmp = New-Object Drawing.Bitmap ($r.R - $r.L), ($r.B - $r.T)
+          $g = [Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($r.L, $r.T, 0, 0, (New-Object Drawing.Size ($r.R - $r.L), ($r.B - $r.T)))
+          $g.Dispose(); $bmp.Save((Join-Path $out "$shot.png"), [Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
+        } catch { Note "note: no picture of $shot ($($_.Exception.Message))" }
+        $rec = [ordered]@{ window = $title; text = $texts; choices = $choices; buttons = @($buttons | ForEach-Object { $_.name }); pressed = $press.name; picture = "$shot.png" }
+        $pages += $rec
+        Note "Page $($presses): '$title' pressing '$($press.name)'"
+        foreach ($t in $texts) { Note "     text: $t" }
+        foreach ($c in $choices) { Note "     $c" }
+        $lastPage = $page
+        $ip = $press.el.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
+        try { $ip.Invoke() } catch { Note "note: pressing '$($press.name)' reported $($_.Exception.Message)" }
+        $acted = $true
+        Start-Sleep -Milliseconds 700
+        break
+      } catch { continue }
+    }
+    Start-Sleep -Milliseconds 300
+  }
+  Note "The installer exited with $($p.ExitCode) after $presses page(s)"
+  [pscustomobject]@{ exitCode = $p.ExitCode; pages = $pages }
+}
+
+# ---- the run ----------------------------------------------------------------------
+try {
+  foreach ($f in $OldSetup, $NativeExe, $Native1, $Native2, $Tauri3, $Native4, $Fake, $NativeDriver) { if (-not (Test-Path -LiteralPath $f)) { Fail "missing: $f" } }
+  foreach ($f in $Native1, $Native2, $Tauri3, $Native4) { if (-not (Test-Path -LiteralPath "$f.sig")) { Fail "missing signature: $f.sig" } }
+  New-Item -ItemType Directory -Force $feedDir, (Join-Path $home8 "modules"), $fakeDir, $runDir | Out-Null
+  $server = Start-Process -FilePath python -ArgumentList "-m", "http.server", "$Port", "--bind", "127.0.0.1", "--directory", $feedDir -PassThru -WindowStyle Hidden
+  Wait-Until { try { (Invoke-WebRequest "http://127.0.0.1:$Port/" -UseBasicParsing -TimeoutSec 2).StatusCode -eq 200 } catch { $false } } 30 "the feed server answers" | Out-Null
+
+  # ---- 0. 0.6.0, as a user has it ----------------------------------------------
+  Remove-Item env:N8TRAY_HOME, env:N8TRAY_UPDATE_FEED -ErrorAction SilentlyContinue
+  $p = Start-Process -FilePath $OldSetup -ArgumentList "/S" -PassThru -Wait
+  if ($p.ExitCode -ne 0) { Fail "the 0.6.0 setup exited with $($p.ExitCode)" }
+  if ((Installed-Version) -ne $OldVersion) { Fail "after the 0.6.0 setup the entry says '$(Installed-Version)'" }
+  if (Installed-Is-Native) { Fail "the 0.6.0 setup installed the native exe" }
+  $script:baselineInstall = Install-Snapshot
+  $script:baselineInstallNoDesktop = Install-Snapshot -NoDesktop
+  Set-Content (Join-Path $out "install-0-baseline.json") $script:baselineInstall
+  if ([LinkAumid]::Read($startLink) -ne $aumid) { Fail "0.6.0's Start menu shortcut has AppUserModelID '$([LinkAumid]::Read($startLink))'" }
+  Note "Installed $product $OldVersion (Tauri) at $exe"
+
+  # Started once in its real folders with "Start at sign-in" on, it writes
+  # the sign-in entry exactly as on a user's PC. Every later copy runs in the
+  # test home, where none of them may touch it (an isolated home never does).
+  New-Item -ItemType Directory -Force $realHome | Out-Null
+  Write-Utf8 (Join-Path $realHome "settings.json") '{ "schemaVersion": 1, "startup": { "launchAtSignIn": true } }'
+  Start-Process -FilePath $exe | Out-Null
+  Wait-Until { Run-Value } 90 "0.6.0 writes its sign-in entry" | Out-Null
+  Start-Sleep -Seconds 3
+  Stop-Tray
+  $script:runBaseline = Run-Value
+  if ($script:runBaseline -notmatch [regex]::Escape("`"$exe`" --autostart")) { Fail "0.6.0's sign-in entry is unexpected: $($script:runBaseline)" }
+  Note "Sign-in entry: $($script:runBaseline)"
+  $script:realHomeBaseline = Get-RealHome
+
+  # From here on every copy runs in the test home and reads the test feed,
+  # whoever starts it: this process's children inherit the variables, and a
+  # copy an installer starts through the shell gets them from the user's
+  # environment (set and announced to Explorer; removed at the end).
+  $env:N8TRAY_HOME = $home8
+  $env:N8TRAY_UPDATE_FEED = $feedUrl
+  [Environment]::SetEnvironmentVariable("N8TRAY_HOME", $home8, "User")
+  [Environment]::SetEnvironmentVariable("N8TRAY_UPDATE_FEED", $feedUrl, "User")
+
+  # The test home: settings with keys of every kind (one no build knows) and
+  # one app, the conformance kit's fake module, that the host starts.
+  Write-Utf8 (Join-Path $home8 "settings.json") '{ "schemaVersion": 1, "startup": { "launchAtSignIn": true }, "history": { "keepDays": 9 }, "apps": { "fake": { "pinned": true } }, "bridgeProbe": { "kept": "by every build", "list": [1, 2, 3] } }'
+  Copy-Item -LiteralPath $Fake $fakePath -Force
+  $manifest = [ordered]@{
+    contract = 2; id = "fake"; name = "Bridge test app"; version = "1.0.0"; group = "Test"; installDir = $fakeDir
+    status = [ordered]@{ type = "file"; intervalSeconds = 1 }
+    run = [ordered]@{ program = "fakeapp.exe"; args = @("--id", "fake", "--status", "file", "--interval-seconds", "1", "--run-dir", $runDir, "--exit-after-seconds", "7200"); stop = [ordered]@{ type = "terminate"; graceSeconds = 5 } }
+    autoStartDefault = $true
+  }
+  Write-Utf8 (Join-Path $home8 "modules\fake.json") ($manifest | ConvertTo-Json -Depth 6)
+  $monitor = Start-LeaseMonitor
+
+  # ---- 1. old to new: 0.6.0's own updater installs the native shell ----------
+  Publish $Native1Version $Native1
+  $startsBefore = Native-Starts
+  Open-Window $Native1Version "1-old-to-new"
+  # Before the press the fake app runs, hosted by 0.6.0.
+  $fakes = Wait-Until { $f = @(Fake-Processes); if ($f.Count -eq 1) { , $f } } 60 "0.6.0 starts the fake app"
+  $script:fakePid = @($fakes)[0].ProcessId
+  Wait-Until { $l = Lease; $l -and ($l.hosting -contains "fake") } 30 "0.6.0's lease hosts the fake app" | Out-Null
+  Wait-Until { App-Running "fake" } 30 "0.6.0 sees the fake app running" | Out-Null
+  $script:settingsBaseline = Settings-Leaves
+  $pressed = Press-Install
+  Note "1. Install pressed in 0.6.0; fake app pid $($script:fakePid); $($script:settingsBaseline.Count) settings keys"
+  Wait-Until { (Installed-Version) -eq $Native1Version } 240 "the native setup installs $Native1Version" | Out-Null
+  Wait-Until { (Native-Starts) -gt $startsBefore } 120 "the native shell starts in the test home" | Out-Null
+  Stop-Window
+  Check-Step "1-old-to-new" @{ Shell = "native"; RegistryVersion = $Native1Version; StatusVersion = $NativeVersion; Args = "--show"; Since = $pressed; AssertGap = $true }
+
+  # ---- 2. safe mode: two failed starts, then the next native setup -----------
+  Stop-Tray
+  Set-Setting "updates.check" "false"
+  $script:settingsBaseline = Settings-Leaves
+  Publish $Native2Version $Native2
+  $env:N8TRAY_TEST_FAIL_STARTS = "2"
+  try {
+    foreach ($n in 1, 2) {
+      $c = Start-Process -FilePath $exe -PassThru
+      if (-not $c.WaitForExit(60000)) { Fail "failing start $n did not end" }
+      if ($c.ExitCode -ne 101) { Fail "failing start $n exited with $($c.ExitCode), not 101" }
+      $count = (Get-Content (Join-Path $home8 "start-count")).Trim()
+      if ($count -ne "$n") { Fail "after failing start $n the start counter is $count" }
+    }
+    if ((Installed-Version) -ne $Native1Version) { Fail "a failing start changed the installed version" }
+    $third = Start-Process -FilePath $exe -PassThru
+    $thirdPid = $third.Id
+    Wait-Until { $third.HasExited } 180 "the third start installs and exits" | Out-Null
+    if ($third.ExitCode -ne 0) { Fail "the third start exited with $($third.ExitCode)" }
+    Wait-Until { (Installed-Version) -eq $Native2Version } 120 "safe mode installs $Native2Version" | Out-Null
+    if ((Log-Text) -notmatch "Safe mode: 2 starts in a row failed") { Fail "the third start did not run safe mode" }
+    if ((Log-Text) -notmatch "Safe mode: installing the update") { Fail "safe mode did not install" }
+    Wait-Until { @(Tray-Copies | Where-Object { $_.ProcessId -ne $thirdPid }).Count -eq 1 } 60 "the setup starts the native shell again" | Out-Null
+    Wait-Until { (Log-Text) -match "Safe mode: $([regex]::Escape($Native2Version)) was already tried once" } 60 "the new copy does not install again" | Out-Null
+    Wait-Until { (Log-Text) -match "Started cleanly; the start counter is reset" } 90 "the new copy runs 30 s" | Out-Null
+  } finally {
+    Remove-Item env:N8TRAY_TEST_FAIL_STARTS -ErrorAction SilentlyContinue
+  }
+  # The host was stopped on purpose before the failing starts: no lease gap to hold here.
+  Check-Step "2-safe-mode" @{ Shell = "native"; RegistryVersion = $Native2Version; StatusVersion = $NativeVersion }
+  $results.steps["2-safe-mode"].safeMode = "two starts failed with 101; the third installed $Native2Version with update checks off; the new copy did not install again and reset the counter"
+
+  # ---- 3. new to old: the native shell installs the Tauri rollback ------------
+  Stop-Tray
+  Publish $Tauri3Version $Tauri3
+  $started = [DateTimeOffset]::UtcNow
+  $n = Start-Process -FilePath $exe -ArgumentList "--install-update", "--autostart" -PassThru
+  Wait-Until { $n.HasExited } 180 "the native shell exits for the Tauri setup" | Out-Null
+  if ($n.ExitCode -ne 0) { Fail "the native shell exited with $($n.ExitCode) for the update" }
+  Wait-Until { (Installed-Version) -eq $Tauri3Version } 240 "the Tauri setup installs $Tauri3Version" | Out-Null
+  $log = Log-Text
+  if ($log -notmatch "Starting the setup: `"[^`"]+`" /P /UPDATE /R /ARGS --autostart") { Fail "the native shell did not start the Tauri setup with /P /UPDATE /R /ARGS --autostart" }
+  Check-Step "3-new-to-old" @{ Shell = "tauri"; RegistryVersion = $Tauri3Version; StatusVersion = $Tauri3Version; Args = "--autostart"; Since = $started; FirstPid = $n.Id; AssertGap = $true }
+
+  # ---- 4. old to new again: the rollback's own updater takes the native shell -
+  Stop-Tray
+  Set-Setting "updates.check" "true"
+  $script:settingsBaseline = Settings-Leaves
+  Publish $Native4Version $Native4
+  $startsBefore = Native-Starts
+  Open-Window $Native4Version "4-rollback-to-new"
+  $pressed = Press-Install
+  Wait-Until { (Installed-Version) -eq $Native4Version } 240 "the native setup installs $Native4Version" | Out-Null
+  Wait-Until { (Native-Starts) -gt $startsBefore } 120 "the native shell starts in the test home" | Out-Null
+  Stop-Window
+  Check-Step "4-rollback-to-new" @{ Shell = "native"; RegistryVersion = $Native4Version; StatusVersion = $NativeVersion; Args = "--show"; Since = $pressed; AssertGap = $true }
+
+  # ---- 5. by hand: the 0.6.0 installer over the native install -----------------
+  # The native shell keeps running, as on a user's PC. What the installer
+  # shows and what it does is the record; the user's own time on its pages
+  # makes the lease gap a record too, and an uninstall-first run may take the
+  # sign-in entry along (0.6.0 writes it again at its next start in the real
+  # folders, which a test home cannot show).
+  $started = [DateTimeOffset]::UtcNow
+  $byHand = Run-By-Hand $OldSetup "5-by-hand"
+  $results.byHandPages = $byHand.pages
+  if ($byHand.exitCode -ne 0) { Fail "the 0.6.0 installer run by hand exited with $($byHand.exitCode)" }
+  $up = $true
+  try { Wait-Until { (Tray-Copies).Count -eq 1 -and -not (Installed-Is-Native) } 60 "the installer starts 0.6.0" | Out-Null } catch { $up = $false }
+  if (-not $up) {
+    $results.notes += "5-by-hand: the installer did not start N8 Tray when it finished; started from the Start menu shortcut"
+    Note "The installer started nothing; starting N8 Tray from its Start menu shortcut"
+    Start-Process -FilePath $startLink | Out-Null
+  }
+  Check-Step "5-by-hand" @{ Shell = "tauri"; RegistryVersion = $OldVersion; StatusVersion = $OldVersion; Since = $started; RunMayChange = $true; DesktopMayChange = $true }
+
+  $results.passed = $true
+} catch {
+  $results.passed = $false
+  $results.error = "$_"
+  Note "$_"
+  Note ($_.ScriptStackTrace)
+  Copy-Logs "at-failure"
+  try { Note "Installed apps: $((Installed-Entries) -join '; ')"; Note "Tray copies: $(@(Tray-Copies | ForEach-Object { "$($_.ProcessId) $($_.CommandLine)" }) -join '; ')"; Note "Status version: $((Status).version)" } catch {}
+} finally {
+  Stop-Window
+  if ($monitor) { New-Item -ItemType File -Force $leaseStop | Out-Null; Wait-Job $monitor -Timeout 10 | Out-Null; Remove-Job $monitor -Force -ErrorAction SilentlyContinue }
+  if (Test-Path $leaseLog) { Copy-Item $leaseLog (Join-Path $out "lease.log") }
+  foreach ($c in Tray-Copies) { Stop-Process -Id $c.ProcessId -Force -ErrorAction SilentlyContinue }
+  foreach ($c in Fake-Processes) { Stop-Process -Id $c.ProcessId -Force -ErrorAction SilentlyContinue }
+  if ($server) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
+  $uninstaller = Join-Path $installDir "uninstall.exe"
+  if (Test-Path $uninstaller) { Start-Process -FilePath $uninstaller -ArgumentList "/S" -Wait | Out-Null }
+  [Environment]::SetEnvironmentVariable("N8TRAY_HOME", $null, "User")
+  [Environment]::SetEnvironmentVariable("N8TRAY_UPDATE_FEED", $null, "User")
+  $results | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $out "report.json")
+}
+if (-not $results.passed) { exit 1 }
+Note "Every bridge check passed"
