@@ -785,10 +785,11 @@ jobs:
             echo "TAURI3=$(setup tauri3)"
           } | tee -a "$GITHUB_ENV"
           ls -laR "$RUNNER_TEMP/bridge"
-      - name: WebDriver tools
+      # msedgedriver only: bridge.ps1 starts the Tauri app itself and attaches
+      # to its WebView, so nothing the app starts lives in the driver's job.
+      - name: WebDriver for the Tauri window
         shell: pwsh
         run: |
-          cargo install tauri-driver --locked --version 2.1.0
           # msedgedriver must match the WebView2 runtime exactly.
           $key = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
           $version = (Get-ItemProperty $key).pv

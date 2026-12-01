@@ -86,6 +86,7 @@ $leaseStop = Join-Path $Work "lease.stop"
 $nativeHash = (Get-FileHash $NativeExe -Algorithm SHA256).Hash
 $repo = (Resolve-Path (Join-Path $PSScriptRoot "..\..\..")).Path
 $wdBase = "http://127.0.0.1:4444"
+$debugPort = 9333
 $results = [ordered]@{ passed = $false; steps = [ordered]@{}; notes = @() }
 $server = $null
 $monitor = $null
@@ -404,21 +405,28 @@ function WD($method, $path, $body) {
   if ($null -ne $body) { $params.Body = ($body | ConvertTo-Json -Depth 10 -Compress) }
   (Invoke-RestMethod @params).value
 }
+# The Tauri app is started here, as a user starts it, with its WebView's
+# debugging port open, and msedgedriver attaches to that port. (Launched by
+# msedgedriver, as tauri-driver does, the app and everything it starts (the
+# setup, the native shell the setup starts, the apps its host starts) would
+# sit in the driver's job and die with it.)
 function Start-Window {
   $script:driverRuns++
-  $logBase = Join-Path $out "tauri-driver-$($script:driverRuns)"
-  Start-Process -FilePath "tauri-driver" -ArgumentList @("--native-driver", "`"$NativeDriver`"") -NoNewWindow -PassThru `
+  $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$debugPort"
+  try { Start-Process -FilePath $exe -ArgumentList "--show" | Out-Null } finally { Remove-Item env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS -ErrorAction SilentlyContinue }
+  Wait-Until { try { Invoke-RestMethod "http://127.0.0.1:$debugPort/json/version" -TimeoutSec 2 | Out-Null; $true } catch { $false } } 60 "the Tauri app's WebView answers on its debugging port" | Out-Null
+  $logBase = Join-Path $out "msedgedriver-$($script:driverRuns)"
+  Start-Process -FilePath $NativeDriver -ArgumentList "--port=4444" -NoNewWindow -PassThru `
     -RedirectStandardOutput "$logBase.out.txt" -RedirectStandardError "$logBase.err.txt" | Out-Null
-  Wait-Until { try { Invoke-RestMethod "$wdBase/status" -TimeoutSec 2 | Out-Null; $true } catch { $false } } 30 "tauri-driver answers" | Out-Null
-  $caps = @{ capabilities = @{ alwaysMatch = @{ "tauri:options" = @{ application = $exe; args = @("--show") } } } }
+  Wait-Until { try { Invoke-RestMethod "$wdBase/status" -TimeoutSec 2 | Out-Null; $true } catch { $false } } 30 "msedgedriver answers" | Out-Null
+  $caps = @{ capabilities = @{ alwaysMatch = @{ browserName = "webview2"; "ms:edgeOptions" = @{ debuggerAddress = "127.0.0.1:$debugPort" } } } }
   $script:session = (WD POST "/session" $caps).sessionId
 }
+# Leaves the app running: the session is dropped with the driver, never
+# closed through it.
 function Stop-Window {
-  if ($script:session) {
-    try { WD DELETE "/session/$($script:session)" $null | Out-Null } catch {}
-    $script:session = $null
-  }
-  Get-Process tauri-driver, msedgedriver -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+  $script:session = $null
+  Get-Process msedgedriver -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 }
 function JS($code) { WD POST "/session/$($script:session)/execute/sync" @{ script = $code; args = @() } }
 function Window-Shot($name) {
@@ -432,7 +440,7 @@ function Window-Shot($name) {
 # naming $version.
 function Open-Window($version, $stage) {
   Start-Window
-  Wait-Until { @(Tray-Copies).Count -eq 1 } 60 "the Tauri app starts under WebDriver" | Out-Null
+  Wait-Until { @(Tray-Copies).Count -eq 1 } 60 "the Tauri app runs" | Out-Null
   # The first check runs a minute after start.
   $banner = "return [...document.querySelectorAll('.banner.update button')].some((b) => b.textContent.trim() === 'Install');"
   Wait-Until { try { JS $banner } catch { $false } } 180 "the update banner offers Install" | Out-Null
