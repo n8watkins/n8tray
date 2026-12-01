@@ -52,6 +52,12 @@ export function checkReleaseWorkflow(yaml) {
     [/\bcargo\s+(build|install|run|rustc)\b/, "runs cargo to build something other than the Tauri app"],
     [/\bnpm\s+(run\s+)?build\b(?!.*--prefix\s+(app\/)?ui)/, "runs a root npm build"],
     [/--manifest-path/, "points cargo at another manifest"],
+    // The test builds (CI's bundle jobs) trust a throwaway key, accept a plain-HTTP
+    // feed and carry the test-only --install-update: a release must have none of it.
+    [/--features\b.*\be2e\b|\bfeatures\s*=\s*\S*e2e/, "enables the test-only e2e feature"],
+    [/--all-features/, "enables every cargo feature, the test-only e2e one included"],
+    [/--config\b/, "overrides the Tauri config (the test builds' throwaway key)"],
+    [/dangerousInsecureTransportProtocol/, "allows plain-HTTP updates"],
   ];
   for (const line of lines) {
     for (const [pattern, why] of bad) {
@@ -77,6 +83,10 @@ function selfTest() {
     ["a workspace build", checkReleaseWorkflow(goodYaml + "  - run: cargo build --release --workspace\n"), 2],
     ["the native crate by name", checkReleaseWorkflow(goodYaml + "  - run: cargo build -p n8tray-native\n"), 2],
     ["the native manifest", checkReleaseWorkflow(goodYaml + "  - run: cargo build --manifest-path native/Cargo.toml\n"), 3],
+    ["the e2e feature", checkReleaseWorkflow(goodYaml + "  - run: tauri build --ci --features e2e\n"), 1],
+    ["every feature", checkReleaseWorkflow(goodYaml + "  - run: cargo build --all-features\n"), 2],
+    ["a config override", checkReleaseWorkflow(goodYaml + "  - run: tauri build --ci --config test-config.json\n"), 1],
+    ["plain-HTTP updates", checkReleaseWorkflow(goodYaml + "  - run: echo dangerousInsecureTransportProtocol\n"), 1],
     ["tauri build only in a comment", checkReleaseWorkflow("steps:\n  # tauri build used to run here\n  - run: echo nothing\n"), 1],
     ["a native name only in a comment", checkReleaseWorkflow(goodYaml + "  # n8tray-native is never built here\n"), 0],
   ];

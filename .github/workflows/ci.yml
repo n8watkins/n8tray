@@ -75,6 +75,9 @@ jobs:
       - run: rustup toolchain install # the version in rust-toolchain.toml
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: npm run lint
+      # The test-only e2e feature (--install-update) has code `npm run lint` never compiles.
+      - name: Clippy with the e2e feature
+        run: cargo clippy -p n8tray --features e2e --all-targets --locked -- -D warnings
 
   # Clippy on Windows too: the Job Object, process and GPU code compiles
   # only there.
@@ -618,6 +621,9 @@ jobs:
     env:
       APPIMAGE_EXTRACT_AND_RUN: "1" # runners have no FUSE
       NO_STRIP: "true"
+      # A runner has no accessibility bus: without this GTK waits out D-Bus
+      # timeouts (about 25 s) on start and again on exit.
+      NO_AT_BRIDGE: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -627,7 +633,7 @@ jobs:
         run: |
           for attempt in 1 2 3 4 5; do
             sudo apt-get -o Acquire::Retries=3 update --error-on=any \
-              && sudo apt-get -o Acquire::Retries=3 install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev patchelf file xvfb \
+              && sudo apt-get -o Acquire::Retries=3 install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev patchelf file xvfb dbus \
               && exit 0
             echo "::warning::apt failed (attempt $attempt of 5)"; sleep $((attempt * 15))
           done
@@ -672,12 +678,17 @@ jobs:
           sudo apt-get install -y "$deb"
           pkg="$(dpkg-deb -f "$deb" Package)"
           dpkg -L "$pkg" | head -20
-          xvfb-run -a node app/ui/tests/e2e/bundle-start.mjs --exe "$(command -v n8tray)" --fake target/release/n8tray-fake-module
+          # The tray icon needs libayatana-appindicator at run time: the deb must say so.
+          depends="$(dpkg-deb -f "$deb" Depends)"
+          echo "Depends: $depends"
+          case "$depends" in *libayatana-appindicator3-1*) ;; *) echo "::error::the deb's Depends has no libayatana-appindicator3-1"; exit 1 ;; esac
+          dpkg-deb -f "$deb" Maintainer Section
+          dbus-run-session -- xvfb-run -a node app/ui/tests/e2e/bundle-start.mjs --exe "$(command -v n8tray)" --fake target/release/n8tray-fake-module
           sudo apt-get remove -y "$pkg"
       - name: The AppImage installs and starts with the fake app hosted
         run: |
           mkdir -p "$RUNNER_TEMP/appimage" && cp "$RUNNER_TEMP"/old/*.AppImage "$RUNNER_TEMP/appimage/n8tray.AppImage" && chmod +x "$RUNNER_TEMP/appimage/n8tray.AppImage"
-          xvfb-run -a node app/ui/tests/e2e/bundle-start.mjs --exe "$RUNNER_TEMP/appimage/n8tray.AppImage" --fake target/release/n8tray-fake-module
+          dbus-run-session -- xvfb-run -a node app/ui/tests/e2e/bundle-start.mjs --exe "$RUNNER_TEMP/appimage/n8tray.AppImage" --fake target/release/n8tray-fake-module
       - name: The next patch's AppImage
         shell: bash
         run: |
@@ -706,19 +717,22 @@ jobs:
         run: |
           new="$(ls "$RUNNER_TEMP"/new/*.AppImage)"
           mkdir -p "$RUNNER_TEMP/installed" && cp "$RUNNER_TEMP"/old/*.AppImage "$RUNNER_TEMP/installed/n8tray.AppImage" && chmod +x "$RUNNER_TEMP/installed/n8tray.AppImage"
-          xvfb-run -a node app/ui/tests/e2e/update-unix.mjs --exe "$RUNNER_TEMP/installed/n8tray.AppImage" --installed "$RUNNER_TEMP/installed/n8tray.AppImage" \
-            --payload "$new" --sig "$new.sig" --platform linux-x86_64 --new-version "$NEXT" --fake target/release/n8tray-fake-module
+          dbus-run-session -- xvfb-run -a node app/ui/tests/e2e/update-unix.mjs --exe "$RUNNER_TEMP/installed/n8tray.AppImage" --installed "$RUNNER_TEMP/installed/n8tray.AppImage" \
+            --payload "$new" --sig "$new.sig" --platform linux-x86_64-appimage --new-version "$NEXT" --fake target/release/n8tray-fake-module
       - name: Bundle sizes
         if: always()
         run: |
           {
-            echo "### Linux bundles"
-            ls -l "$RUNNER_TEMP"/old/ | awk 'NR>1 {printf "- %s: %.1f MB\n", $NF, $5/1048576}'
+            echo "### Linux bundles (test builds)"
+            echo "Built with a throwaway updater key and the test-only e2e feature: they cannot update from, or to, a real release."
+            for f in "$RUNNER_TEMP"/old/*.AppImage "$RUNNER_TEMP"/old/*.deb; do
+              stat -c '%s %n' "$f" | awk '{size=$1; $1=""; sub(/^ /, ""); n=split($0, p, "/"); printf "- %s: %.1f MiB\n", p[n], size/1048576}'
+            done
           } >> "$GITHUB_STEP_SUMMARY"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: bundles-linux
+          name: bundles-linux-test-build
           path: |
             ${{ runner.temp }}/old/*.AppImage
             ${{ runner.temp }}/old/*.deb
@@ -765,7 +779,12 @@ jobs:
         run: |
           dmg="$(ls "$RUNNER_TEMP"/old/*.dmg)"
           mount="$RUNNER_TEMP/dmg-mount"; mkdir -p "$mount" "$RUNNER_TEMP/dmg-app"
-          hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$mount"
+          # hdiutil attach fails now and then on a busy runner ("resource busy"): try again.
+          for attempt in 1 2 3 4 5; do
+            hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$mount" && break
+            [ "$attempt" = 5 ] && { echo "::error::hdiutil could not attach $dmg"; exit 1; }
+            echo "::warning::hdiutil attach failed (attempt $attempt of 5)"; sleep $((attempt * 5))
+          done
           cp -R "$mount"/*.app "$RUNNER_TEMP/dmg-app/"
           hdiutil detach "$mount"
           app="$(ls -d "$RUNNER_TEMP"/dmg-app/*.app)"
@@ -808,13 +827,16 @@ jobs:
         if: always()
         run: |
           {
-            echo "### macOS bundles"
-            ls -l "$RUNNER_TEMP"/old/ | awk 'NR>1 {printf "- %s: %.1f MB\n", $NF, $5/1048576}'
+            echo "### macOS bundles (test builds)"
+            echo "Built with a throwaway updater key and the test-only e2e feature: they cannot update from, or to, a real release."
+            for f in "$RUNNER_TEMP"/old/*.dmg "$RUNNER_TEMP"/old/*.app.tar.gz; do
+              stat -f '%z %N' "$f" | awk '{size=$1; $1=""; sub(/^ /, ""); n=split($0, p, "/"); printf "- %s: %.1f MiB\n", p[n], size/1048576}'
+            done
           } >> "$GITHUB_STEP_SUMMARY"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: bundles-macos
+          name: bundles-macos-test-build
           path: |
             ${{ runner.temp }}/old/*.dmg
             ${{ runner.temp }}/old/*.app.tar.gz

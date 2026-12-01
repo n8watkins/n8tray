@@ -256,6 +256,7 @@ Stage 5 no longer deletes the Tauri app; it stops building it for Windows, after
 ### Formats
 
 - **macOS:** a `.dmg` with `Traybay.app`, one universal build (Apple Silicon and Intel, `--target universal-apple-darwin`), plus the updater's `Traybay.app.tar.gz` and its `.sig` (`createUpdaterArtifacts`).
+  The bundle declares `minimumSystemVersion` 11.0 (macOS Big Sur).
 - **Linux:** an AppImage (runs on most distributions, updates itself) and a `.deb` (Debian, Ubuntu and their family), both x86_64.
   An `.rpm` and arm64 are left out until someone asks (decision 6).
 - `tauri.conf.json` gets the per-system targets (`dmg`, `app`, `appimage`, `deb`), with `nsis` kept until stage 5, and `bundle.macOS` with ad-hoc signing (see "Signing").

@@ -20,20 +20,22 @@ const home = await makeHome(opts.fake);
 const env = { ...process.env, N8TRAY_HOME: home };
 let failed = false;
 
+const t0 = Date.now();
 const child = spawn(opts.exe, [], { env, stdio: ["ignore", "inherit", "inherit"] });
 let exited = null;
 child.on("exit", (code, signal) => (exited = { code, signal }));
 
 try {
   await until("the host's status file", () => (exited ? Promise.reject(new Error(`exited early: ${JSON.stringify(exited)}`)) : status(home)?.version), 60000);
-  console.log(`ok - ${opts.exe} started, N8 Tray ${status(home).version}`);
+  console.log(`ok - ${opts.exe} started, N8 Tray ${status(home).version} (${Date.now() - t0} ms after launch)`);
   await until("the fake app to run under N8 Tray", () => fakeIsHosted(home), 60000);
   console.log("ok - the fake app is hosted");
 
   // `--exit` is handed to the running copy by the single-instance plugin.
+  const tExit = Date.now();
   spawn(opts.exe, ["--exit"], { env, stdio: "ignore" });
-  await until("N8 Tray to exit", () => exited, 30000);
-  console.log(`ok - N8 Tray exited on --exit (${JSON.stringify(exited)})`);
+  await until("N8 Tray to exit", () => exited, 60000);
+  console.log(`ok - N8 Tray exited on --exit after ${Date.now() - tExit} ms (${JSON.stringify(exited)})`);
 } catch (e) {
   failed = true;
   console.log(`not ok - ${e.message}`);

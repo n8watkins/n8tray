@@ -1,6 +1,7 @@
 // Shared by the macOS and Linux bundle tests (bundle-start.mjs, update-unix.mjs):
 // a home of its own for N8 Tray with one fake app in it, and the checks that
 // read what N8 Tray writes there. No dependencies.
+import { spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -84,6 +85,31 @@ export const status = (home) => readJson(join(home, "status.json"));
 
 /** The fake app is running under N8 Tray, as the host's own snapshot says. */
 export const fakeIsHosted = (home) => status(home)?.apps?.some((a) => a.id === "fakeone" && a.running === true) ?? false;
+
+/** The pid of the running host, from its lease (run/host.json), or null. */
+export const hostPid = (home) => readJson(join(home, "run", "host.json"))?.pid ?? null;
+
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** Asks the running N8 Tray to exit and waits for its process to be gone; kills it after `ms`. */
+export async function stopHost(exe, env, home, ms = 60000) {
+  const pid = hostPid(home);
+  spawn(exe, ["--exit"], { env, stdio: "ignore" });
+  if (!pid) return;
+  const end = Date.now() + ms;
+  while (Date.now() < end && alive(pid)) await sleep(250);
+  if (alive(pid)) {
+    console.log(`N8 Tray (pid ${pid}) did not exit within ${ms} ms; killing it`);
+    process.kill(pid, "SIGKILL");
+  }
+}
 
 /** The tail of every log file in the home, for a failure's report. */
 export function logTails(home, lines = 60) {

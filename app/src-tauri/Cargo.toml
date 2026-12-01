@@ -2,6 +2,7 @@
 name = "n8tray"
 description = "N8 Tray: one tray for local apps that follow the N8 Tray contract."
 version.workspace = true
+authors.workspace = true
 edition.workspace = true
 rust-version = "1.90"
 license.workspace = true

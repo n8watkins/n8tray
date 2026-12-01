@@ -19,6 +19,9 @@
   "bundle": {
     "active": true,
     "publisher": "n8builds.dev",
+    "category": "Utility",
+    "shortDescription": "One tray for your local apps.",
+    "longDescription": "N8 Tray keeps local apps that follow the N8 Tray contract in one tray icon: it starts and stops them, shows their status and memory use, and warns when one needs attention.",
     "targets": ["nsis", "dmg", "app", "appimage", "deb"],
     "icon": [
       "icons/32x32.png",

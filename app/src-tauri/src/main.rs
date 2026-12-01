@@ -215,8 +215,8 @@ fn main() {
                     #[cfg(feature = "e2e")]
                     if args.install_update {
                         // The copy that restarts after the update gets the
-                        // same arguments and finds nothing newer: harmless.
-                        updater::install(&handle);
+                        // same arguments and finds nothing newer: a no-op.
+                        updater::install_if_newer(&handle);
                     }
                     info!(
                         "N8 Tray {} started{}",

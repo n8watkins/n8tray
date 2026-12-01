@@ -4,7 +4,8 @@
 // this computer, and the test build's `--install-update` (cargo feature e2e)
 // does what a click on Install does: download, verify the signature, replace
 // itself in place, restart. The check is that the restarted copy is the new
-// version and that the installed file is the new one.
+// version and that what is installed is the new one: on macOS the .app's own
+// CFBundleShortVersionString, on Linux the AppImage byte for byte.
 //
 //   node tests/e2e/update-unix.mjs --exe <installed older executable> --installed <AppImage or .app>
 //        --payload <new .AppImage or .app.tar.gz> --sig <its .sig> --platform linux-x86_64
@@ -13,12 +14,13 @@
 // Both builds are signed with one throwaway key whose public half both carry,
 // and built with dangerousInsecureTransportProtocol (the feed is plain HTTP).
 import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { fakeIsHosted, logTails, makeHome, parseOptions, sleep, status, until } from "./fake-home.mjs";
+import { fakeIsHosted, logTails, makeHome, parseOptions, status, stopHost, until } from "./fake-home.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, "../../../..");
@@ -53,7 +55,6 @@ execFileSync(
 
 const home = await makeHome(opts.fake);
 const env = { ...process.env, N8TRAY_HOME: home, N8TRAY_UPDATE_FEED: `${base}/latest.json` };
-const startedAt = Date.now();
 let failed = false;
 
 const child = spawn(opts.exe, ["--install-update"], { env, stdio: ["ignore", "inherit", "inherit"] });
@@ -68,18 +69,26 @@ try {
   console.log(`ok - N8 Tray restarted by itself on ${newVersion}`);
   await until("the fake app to run under the new N8 Tray", () => fakeIsHosted(home), 60000);
   console.log("ok - the new copy hosts the fake app");
-  if (statSync(opts.installed).isFile() && statSync(opts.installed).mtimeMs < startedAt) {
-    throw new Error("the installed AppImage was not rewritten by the update");
+  if (statSync(opts.installed).isDirectory()) {
+    // macOS: the .app's own Info.plist names its version.
+    const plist = join(opts.installed, "Contents", "Info.plist");
+    const version = execFileSync("/usr/libexec/PlistBuddy", ["-c", "Print :CFBundleShortVersionString", plist], { encoding: "utf8" }).trim();
+    if (version !== newVersion) throw new Error(`the installed .app's CFBundleShortVersionString is ${version}, not ${newVersion}`);
+    console.log(`ok - the installed .app's CFBundleShortVersionString is ${version}`);
+  } else {
+    // Linux: the AppImage on disk is now byte for byte the one the feed served.
+    const sha = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
+    if (sha(opts.installed) !== sha(opts.payload)) throw new Error("the installed AppImage is not byte for byte the AppImage the feed served");
+    console.log("ok - the installed AppImage is byte for byte the one the feed served");
   }
-  console.log("ok - the installed file was replaced");
 } catch (e) {
   failed = true;
   console.log(`not ok - ${e.message}`);
   console.log(logTails(home, 100));
 } finally {
-  // End whichever copy runs now (the restarted one is not our child).
-  spawn(opts.exe, ["--exit"], { env, stdio: "ignore" });
-  await sleep(3000);
+  // End whichever copy runs now (the restarted one is not our child): ask it
+  // to exit and wait for its process (the pid in its lease) to be gone.
+  await stopHost(opts.exe, env, home);
   child.kill("SIGKILL");
   server.close();
 }
