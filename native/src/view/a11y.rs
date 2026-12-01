@@ -211,6 +211,27 @@ fn the_copy_result_is_announced() {
     w.ui.hide().unwrap();
 }
 
+/// The panel's "Pinned" switch has a name and says whether it is on, in
+/// both states (D43).
+#[test]
+fn the_panels_pinned_switch_has_a_name_and_a_state() {
+    for (state, on) in [("whole", true), ("unpinned", false)] {
+        let shot = super::panel::SHOTS
+            .iter()
+            .find(|s| s.state == state)
+            .unwrap();
+        let w = drawn(crate::ui::View::Panel, shot, Look::Light);
+        let found: Vec<Node> = nodes(&w)
+            .into_iter()
+            .filter(|n| n.role == AccessibleRole::Switch && n.label.starts_with("Pinned"))
+            .collect();
+        w.ui.hide().unwrap();
+        assert_eq!(found.len(), 1, "{state}: {found:?}");
+        assert!(found[0].checkable && found[0].enabled, "{found:?}");
+        assert_eq!(found[0].checked, on, "{state}");
+    }
+}
+
 /// Prints the tree of every shot: `N8TRAY_A11Y_DUMP=1 cargo test a11y_dump -- --nocapture`.
 #[test]
 fn a11y_dump() {
@@ -319,6 +340,7 @@ mod uia {
             case("view-panel", "busy"),
             case("view-panel", "off"),
             case("view-panel", "memory-on"),
+            case("view-panel", "unpinned"),
             case("view-details", "healthy"),
             Case {
                 copied: "Copied",

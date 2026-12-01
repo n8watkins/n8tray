@@ -192,12 +192,6 @@ export function Panel({ app, go }: { app: AppView; go: Go }) {
       <section class="section" aria-labelledby="s-set">
         <h2 id="s-set">In N8 Tray</h2>
         <Toggle
-          label="Pinned"
-          hint="In the main view. Off: it leaves the main view; the app keeps running."
-          on={app.pinned}
-          onChange={(on) => setSetting("pinned", on, app.id)}
-        />
-        <Toggle
           label="Start with N8 Tray"
           hint="When N8 Tray starts, or when the app is installed"
           on={app.autoStart}
@@ -208,6 +202,12 @@ export function Panel({ app, go }: { app: AppView; go: Go }) {
           hint="Off: the app uses its own tray icon"
           on={app.hosted}
           onChange={(on) => setSetting("hosted", on, app.id)}
+        />
+        <Toggle
+          label="Pinned"
+          hint="In the main view. Off: it leaves the main view; the app keeps running."
+          on={app.pinned}
+          onChange={(on) => setSetting("pinned", on, app.id)}
         />
         <Toggle
           label="Turned on"

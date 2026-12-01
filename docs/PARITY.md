@@ -52,7 +52,7 @@ Where CHANGELOG names no release, the cell says "not dated".
 | Open items: settings, log, folder, readme, and the manifest's menu items | Yes | Yes | 0.2.0 |
 | In N8 Tray: Start with N8 Tray, Show in N8 Tray, Turned on | Yes | Yes | 0.2.0 |
 | Memory warning switch with presets (D38) | Yes | Yes | D38; Tauri: lane `tauri-catch-up` |
-| Pinned switch | Not yet | Yes | D42: both windows have it (the owner, 2026-11-30); the native one comes from its own lane |
+| Pinned switch | Yes | Yes | D42, D43: both windows have it (the owner, 2026-11-30) |
 | Version line | Yes | Yes | not dated |
 
 ## Status details
@@ -112,7 +112,6 @@ Where CHANGELOG names no release, the cell says "not dated".
 ## What the Tauri window lacks
 
 Nothing of the native window's features: every row above is Yes for both shells.
-The Pinned switch in each panel is in the Tauri window now and comes to the native one in its own lane (D42).
 
 ## Outside the window
 

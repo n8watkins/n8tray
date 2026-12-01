@@ -112,7 +112,7 @@ fn act_intent(app: &str, action: &str) -> Option<Intent> {
 }
 
 /// What Pin or Unpin asks for: the app's `pinned` setting.
-fn pin_intent(app: &str, on: bool) -> Option<Intent> {
+pub(super) fn pin_intent(app: &str, on: bool) -> Option<Intent> {
     (!app.is_empty()).then(|| Intent::Setting {
         key: "pinned".into(),
         on,
