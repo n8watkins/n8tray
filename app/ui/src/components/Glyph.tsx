@@ -12,6 +12,7 @@ const paths: Record<string, JSX.Element> = {
     </g>
   ),
   back: <path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />,
+  chevron: <path d="m6 3 5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />,
   close: <path d="m4 4 8 8m0-8-8 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />,
   gear: (
     <g fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round">

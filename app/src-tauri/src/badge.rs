@@ -80,7 +80,7 @@ fn draw(png: &[u8], level: LevelName) -> Image<'static> {
     // Healthy shows the logo alone: the dot appears only when something needs
     // a look (D30), so the mark is not half covered all day.
     if level == LevelName::Ok {
-        return Image::new_owned(rgba, w, h);
+        return finish(rgba, w, h);
     }
     // A dot in the bottom-right corner with a transparent ring around it,
     // so it reads on any taskbar color.
@@ -103,7 +103,25 @@ fn draw(png: &[u8], level: LevelName) -> Image<'static> {
             }
         }
     }
+    finish(rgba, w, h)
+}
+
+/// The finished icon. macOS draws a template image from its shape alone, in
+/// the menu bar's color, light or dark: every pixel keeps its transparency
+/// and loses its color (so the dot is a plain dot there; the level is in the
+/// menu's first line and the tooltip). Elsewhere the art is as drawn.
+fn finish(mut rgba: Vec<u8>, w: u32, h: u32) -> Image<'static> {
+    if cfg!(target_os = "macos") {
+        template(&mut rgba);
+    }
     Image::new_owned(rgba, w, h)
+}
+
+/// Every pixel black, with its own transparency.
+fn template(rgba: &mut [u8]) {
+    for pixel in rgba.chunks_exact_mut(4) {
+        pixel[..3].fill(0);
+    }
 }
 
 #[cfg(test)]
@@ -114,15 +132,35 @@ mod tests {
         image.rgba().to_vec()
     }
 
+    /// A template keeps each pixel's transparency and nothing of its color.
+    #[test]
+    fn a_template_keeps_the_shape_and_drops_the_color() {
+        let mut rgba = vec![255, 128, 0, 200, 10, 20, 30, 0, 1, 2, 3, 255];
+        template(&mut rgba);
+        assert_eq!(rgba, [0, 0, 0, 200, 0, 0, 0, 0, 0, 0, 0, 255]);
+    }
+
+    /// The transparency alone: what a macOS template keeps.
+    fn alpha(image: &Image<'_>) -> Vec<u8> {
+        image.rgba().chunks_exact(4).map(|p| p[3]).collect()
+    }
+
     #[test]
     fn healthy_is_the_logo_alone_and_trouble_has_a_dot() {
         for taskbar in TASKBARS {
             let plain = Image::from_bytes(base(taskbar)).unwrap();
             assert_eq!(
-                pixels(&icon(taskbar, LevelName::Ok)),
-                pixels(&plain),
+                alpha(&icon(taskbar, LevelName::Ok)),
+                alpha(&plain),
                 "{taskbar:?}"
             );
+            if cfg!(not(target_os = "macos")) {
+                assert_eq!(
+                    pixels(&icon(taskbar, LevelName::Ok)),
+                    pixels(&plain),
+                    "{taskbar:?}"
+                );
+            }
             for level in [
                 LevelName::Attention,
                 LevelName::Problem,
@@ -134,12 +172,14 @@ mod tests {
                     (drawn.width(), drawn.height()),
                     (plain.width(), plain.height())
                 );
-                assert_ne!(pixels(&drawn), pixels(&plain), "{taskbar:?} {level:?}");
+                assert_ne!(alpha(&drawn), alpha(&plain), "{taskbar:?} {level:?}");
             }
         }
     }
 
+    // A macOS template has the menu bar's color, not the taskbar's art.
     #[test]
+    #[cfg(not(target_os = "macos"))]
     fn each_taskbar_has_its_own_art() {
         assert_ne!(
             pixels(&icon(Taskbar::Dark, LevelName::Ok)),

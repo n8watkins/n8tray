@@ -5,6 +5,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preac
 import type { HostSnapshot } from "./bindings/HostSnapshot";
 import { fitWindow, getSnapshot, hideWindow, initialView, onFit, onNavigate, onSnapshot, type ViewName } from "./api";
 import { moveFocus } from "./keyboard";
+import { About } from "./views/About";
+import { Apps } from "./views/Apps";
 import { Details } from "./views/Details";
 import { History } from "./views/History";
 import { CloseButton, Hub, HubFoot, HubHead } from "./views/Hub";
@@ -13,10 +15,17 @@ import { Settings } from "./views/Settings";
 import { Glyph } from "./components/Glyph";
 import "./style.css";
 
-export type View = { name: ViewName } | { name: "panel"; id: string } | { name: "history"; id?: string };
+/** `from`: the view a panel was opened from, where Back and Escape return (All apps). */
+export type View = { name: ViewName } | { name: "panel"; id: string; from?: "apps" } | { name: "history"; id?: string };
 export type Go = (view: View) => void;
 
-const titles: Record<string, string> = { details: "Status details", settings: "Settings", history: "Resource history" };
+const titles: Record<string, string> = { details: "Status details", settings: "Settings", history: "Resource history", apps: "All apps", about: "About N8 Tray" };
+
+/** Where Back goes: All apps for a panel opened from it, Settings from About, else the hub. */
+function backTo(view: View): View {
+  if (view.name === "about") return { name: "settings" };
+  return view.name === "panel" && view.from === "apps" ? { name: "apps" } : { name: "hub" };
+}
 
 function App() {
   const [snapshot, setSnapshot] = useState<HostSnapshot | null>(null);
@@ -109,7 +118,7 @@ function App() {
       if (e.key !== "Escape" || e.defaultPrevented) return;
       e.preventDefault();
       if (current.current.name === "hub") hideWindow();
-      else go({ name: "hub" });
+      else go(backTo(current.current));
     };
     document.addEventListener("keydown", onEscape);
     return () => document.removeEventListener("keydown", onEscape);
@@ -132,7 +141,7 @@ function App() {
   }
 
   const app = view.name === "panel" ? snapshot.apps.find((a) => a.id === view.id) : undefined;
-  const back = () => go({ name: "hub" });
+  const back = () => go(backTo(view));
   let head;
   let body;
   if (view.name === "panel" && app) {
@@ -157,8 +166,12 @@ function App() {
     body =
       view.name === "details" ? (
         <Details snapshot={snapshot} />
+      ) : view.name === "about" ? (
+        <About snapshot={snapshot} />
+      ) : view.name === "apps" ? (
+        <Apps snapshot={snapshot} go={go} />
       ) : view.name === "settings" ? (
-        <Settings snapshot={snapshot} />
+        <Settings snapshot={snapshot} go={go} />
       ) : (
         <History snapshot={snapshot} only={"id" in view ? view.id : undefined} />
       );

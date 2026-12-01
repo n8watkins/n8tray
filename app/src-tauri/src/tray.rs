@@ -90,12 +90,13 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let menu = Menu::with_items(
         app,
         &[
+            &MenuItem::with_id(app, "open", "Open N8 Tray", true, None::<&str>)?,
             &MenuItem::with_id(app, "status", "N8 Tray: starting", false, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "exit", "Exit", true, None::<&str>)?,
         ],
     )?;
-    TrayIconBuilder::with_id(TRAY_ID)
+    let builder = TrayIconBuilder::with_id(TRAY_ID)
         .icon(crate::badge::icon(taskbar, LevelName::Off))
         .tooltip("N8 Tray")
         .menu(&menu)
@@ -111,8 +112,12 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
             {
                 crate::hub::toggle(tray.app_handle(), Some(rect));
             }
-        })
-        .build(app)?;
+        });
+    // macOS draws a template image in the menu bar's own color, light or
+    // dark (`badge` makes the art for it).
+    #[cfg(target_os = "macos")]
+    let builder = builder.icon_as_template(true);
+    builder.build(app)?;
     let handle = app.clone();
     let watch = theme::watch_taskbar(move |report| match report {
         Ok(taskbar) => set_taskbar(&handle, taskbar),
@@ -139,7 +144,14 @@ fn set_taskbar(app: &AppHandle, taskbar: Taskbar) {
     info!("The taskbar is now {taskbar:?}");
     ours.taskbar = taskbar;
     let level = ours.level.unwrap_or(LevelName::Off);
+    set_icon(&tray, taskbar, level);
+}
+
+/// Sets the icon for a taskbar and a level; on macOS it stays a template.
+fn set_icon(tray: &tauri::tray::TrayIcon, taskbar: Taskbar, level: LevelName) {
     let _ = tray.set_icon(Some(crate::badge::icon(taskbar, level)));
+    #[cfg(target_os = "macos")]
+    let _ = tray.set_icon_as_template(true);
 }
 
 fn memory_text(mb: Option<f64>) -> String {
@@ -212,6 +224,9 @@ fn app_lines(app: &AppView) -> Line {
 
 fn model(snapshot: &HostSnapshot) -> Vec<Line> {
     let mut lines = vec![
+        // Linux's indicators deliver no clicks, only the menu: the first
+        // line opens the window there, and everywhere else too.
+        Line::item("open", "Open N8 Tray", true),
         Line::item(
             "status",
             status_line(&snapshot.headline, snapshot.memory.n8_mb),
@@ -278,7 +293,7 @@ pub fn update(app: &AppHandle, snapshot: &HostSnapshot) {
     let state = app.state::<AppState>();
     let mut ours = state.tray.lock().unwrap();
     if ours.level != Some(snapshot.level) {
-        let _ = tray.set_icon(Some(crate::badge::icon(ours.taskbar, snapshot.level)));
+        set_icon(&tray, ours.taskbar, snapshot.level);
         ours.level = Some(snapshot.level);
     }
     if ours.tooltip != snapshot.tooltip {
@@ -408,6 +423,7 @@ fn on_menu(app: &AppHandle, event: MenuEvent) {
     let snapshot = state.latest();
     let folders = n8tray_core::folders::Folders::from_env();
     match id.as_str() {
+        "open" => crate::hub::show(app, None, None),
         "status" => crate::hub::show(app, None, Some("details")),
         "signin" => {
             let on = snapshot
@@ -498,7 +514,18 @@ fn restart(app: &AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::status_line;
+    use super::*;
+    use n8tray_core::model::HostSnapshot;
+
+    /// The menu's first line opens the window, before the status line.
+    #[test]
+    fn the_menu_starts_with_open() {
+        let json = include_str!("../../../native/fixtures/busy.json");
+        let snapshot: HostSnapshot = serde_json::from_str(json).expect("the fixture reads");
+        let lines = model(&snapshot);
+        assert_eq!(lines[0], Line::item("open", "Open N8 Tray", true));
+        assert!(matches!(&lines[1], Line::Item { id, .. } if id == "status"));
+    }
 
     /// N8's own memory, said once: the line already starts with "N8 Tray"
     /// (D34). The native shell's test checks the same words.
