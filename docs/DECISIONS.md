@@ -635,7 +635,7 @@ The Tauri app stays the macOS and Linux build (D40), so its window now shows wha
 - **The height limit** is applied by Rust when it sizes the window (`hub::limited`), for every view as in the native window, and an open window is sized again when the setting changes.
 - **Pinned has a switch in each panel, in both windows** (the owner, 2026-11-30).
   The "N more" line, the only way into All apps, exists only while an app is unpinned, so with every app pinned there would be no other way to unpin one.
-  Label "Pinned", hint "In the main view. Off: it leaves the main view; the app keeps running."; the native panel gets the same words from its own lane.
+  Label "Pinned", hint "In the main view. Off: it leaves the main view; the app keeps running."; the native panel has the same words (D43), and both put the switch after "Show in N8 Tray".
 - **All apps keeps the sparkline** (D32's 2026-11-29 decision): Pin or Unpin is drawn over its slot only while the row is hovered or has the focus, stays in the page for the keyboard and screen readers, and is always drawn in Compact rows.
   A pin made with the keyboard keeps the focus on that app's button when its row moves to the other group.
 - **Linux placement.** An AppIndicator reports no rectangle, so the window opens at the top right of the work area under the panel, or the bottom right when the work area shows a bottom panel.
@@ -650,7 +650,8 @@ The Tauri app stays the macOS and Linux build (D40), so its window now shows wha
 ## D43. The native panel has the "Pinned" switch D42 asks for (2026-11-30)
 
 D42 gave both windows a "Pinned" switch in each panel, with the label "Pinned" and the hint "In the main view. Off: it leaves the main view; the app keeps running."
-The native panel has it in its "In N8 Tray" section, after "Show in N8 Tray".
+The native panel has it in its "In N8 Tray" section, after "Show in N8 Tray"; the Tauri panel was moved to the same place.
+An unpinned app in trouble still returns to the main view until the trouble clears (D32), whatever the switch says.
 
 - Turning it on or off sends the same intent as All apps' Pin and Unpin (the app's `pinned` setting, D32), a test checks the two are equal; the hub and All apps follow the next snapshot.
 - It is an ordinary switch of the kit: a screen reader gets its name and whether it is on (`a11y.rs` tests both states), the keyboard reaches it in the section's Tab order, and it has light, dark and High Contrast pictures (`view-panel/unpinned-*`, and `whole-*` with it on).
