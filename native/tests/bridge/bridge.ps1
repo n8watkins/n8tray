@@ -791,7 +791,7 @@ function Run-By-Hand($setup, $stage) {
           $g.CopyFromScreen($r.L, $r.T, 0, 0, (New-Object Drawing.Size ($r.R - $r.L), ($r.B - $r.T)))
           $g.Dispose(); $bmp.Save((Join-Path $out "$shot.png"), [Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
         } catch { Note "note: no picture of $shot ($($_.Exception.Message))" }
-        $rec = [ordered]@{ window = $title; text = $texts; choices = $choices; buttons = @($buttons | ForEach-Object { $_.name }); pressed = $press.name; picture = "$shot.png" }
+        $rec = [ordered]@{ window = $title; text = $texts; choices = $choices; buttons = @($buttons | ForEach-Object { $_.name }); pressed = $press.name; picture = "$shot.png"; at = Get-Date }
         $pages += $rec
         Note "Page $($presses): '$title' pressing '$($press.name)'"
         foreach ($t in $texts) { Note "     text: $t" }
@@ -959,24 +959,41 @@ try {
 
   # ---- 5. by hand: the 0.6.0 installer over the native install -----------------
   # The native shell keeps running, as on a user's PC. What the installer
-  # shows and what it does is the record; the user's own time on its pages
-  # makes the lease gap a record too, and an uninstall-first run may take the
-  # sign-in entry along (0.6.0 writes it again at its next start in the real
-  # folders, which a test home cannot show).
+  # shows is recorded page by page; the native shell must leave promptly
+  # when the uninstaller asks, and the lease gap is held to 15 s as in an
+  # update. An uninstall-first run takes the sign-in entry along (0.6.0
+  # writes it again at its next start in the real folders, which a test home
+  # cannot show): recorded, not asserted.
   Toggle-Through-Native
   Set-SettingsBaseline
   $started = [DateTimeOffset]::UtcNow
   $byHand = Run-By-Hand $OldSetup "5-by-hand"
   $results.byHandPages = $byHand.pages
   if ($byHand.exitCode -ne 0) { Fail "the 0.6.0 installer run by hand exited with $($byHand.exitCode)" }
-  $up = $true
-  try { Wait-Until { @(Tray-Copies).Count -eq 1 -and -not (Installed-Is-Native) } 60 "the installer starts 0.6.0" | Out-Null } catch { $up = $false }
-  if (-not $up) {
-    $results.notes += "5-by-hand: the installer did not start N8 Tray when it finished; started from the Start menu shortcut"
-    Note "The installer started nothing; starting N8 Tray from its Start menu shortcut"
-    Start-Process -FilePath $startLink | Out-Null
-  }
-  Check-Step "5-by-hand" @{ Shell = "tauri"; RegistryVersion = $OldVersion; StatusVersion = $OldVersion; Since = $started; RunMayChange = $true; DesktopMayChange = $true }
+  # Finish with "Run N8 Tray" checked starts it.
+  Wait-Until { @(Tray-Copies).Count -eq 1 -and -not (Installed-Is-Native) } 60 "the installer starts 0.6.0 from its Finish page" | Out-Null
+  # The uninstaller's close request: the native shell stops as on Exit and
+  # its process is gone within about 5 s, so the uninstall page is short.
+  $log = Log-Text
+  # The last request: the by-hand run's own.
+  $asked = @([regex]::Matches($log, '(?m)^(\S+)\s+INFO\s+(An installer asks to close the app|The Windows session ends)[^\r\n]*stops as on Exit')) | Select-Object -Last 1
+  if (-not $asked) { $asked = [regex]::Match("", "x") }
+  if (-not $asked.Success) { Fail "5-by-hand the native log has no close request from the uninstaller" }
+  $exited = [regex]::Match($log.Substring($asked.Index), '(?m)^(\S+)\s+INFO\s+N8 Tray exited \(')
+  if (-not $exited.Success) { Fail "5-by-hand the native shell logged no exit after the close request" }
+  if ($log.Substring($asked.Index) -match 'did not stop within') { Fail "5-by-hand the native shell did not stop by itself after the close request" }
+  $t1 = [DateTimeOffset]::Parse($asked.Groups[1].Value, [Globalization.CultureInfo]::InvariantCulture)
+  $t2 = [DateTimeOffset]::Parse($exited.Groups[1].Value, [Globalization.CultureInfo]::InvariantCulture)
+  $exitSeconds = [math]::Round(($t2 - $t1).TotalSeconds, 2)
+  if ($exitSeconds -gt 5) { Fail "5-by-hand the native shell took $exitSeconds s to exit after the close request (over 5 s)" }
+  $u0 = @($byHand.pages | Where-Object { $_.pressed -eq "Uninstall" }) | Select-Object -First 1
+  $u1 = @($byHand.pages | Where-Object { $_.pressed -eq "Close" -and $_.window -match "Uninstall" }) | Select-Object -First 1
+  if (-not $u0 -or -not $u1) { Fail "5-by-hand the uninstaller's pages were not both seen (Uninstall, then Close)" }
+  $uninstallSeconds = [math]::Round(($u1.at - $u0.at).TotalSeconds, 2)
+  if ($uninstallSeconds -ge 15) { Fail "5-by-hand the uninstall took $uninstallSeconds s (15 s or more)" }
+  Note "5. The native shell exited $exitSeconds s after the close request; the uninstall took $uninstallSeconds s"
+  Check-Step "5-by-hand" @{ Shell = "tauri"; RegistryVersion = $OldVersion; StatusVersion = $OldVersion; Since = $started; AssertGap = $true; RunMayChange = $true; DesktopMayChange = $true }
+  $results.steps["5-by-hand"].closeRequest = "native exited $exitSeconds s after the uninstaller's close request; uninstall page to completion $uninstallSeconds s"
 
   $results.passed = $true
 } catch {
