@@ -548,13 +548,14 @@ function Toggle-Through-Native {
   $tray = @(Tray-Copies)[0]
   if (-not (Installed-Is-Native)) { Fail "Toggle-Through-Native with the Tauri app installed" }
   $want = -not (Notifications-Now)
-  Start-Process -FilePath $exe -ArgumentList "--show" | Out-Null
-  $h = Wait-Until { @([BridgeWin]::Visible([uint32]$tray.ProcessId) | Where-Object { [BridgeWin]::Title($_) -eq "N8 Tray" }) | Select-Object -First 1 } 20 "the native window opens"
   $UIA = [Windows.Automation.AutomationElement]
-  $win = $UIA::FromHandle($h)
+  # The window's buttons by name, read again each time (a view change
+  # rebuilds them; the window may have hidden on a focus change).
   $find = {
     param($pattern)
-    foreach ($e in $win.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)) {
+    $h = @([BridgeWin]::Visible([uint32]$tray.ProcessId) | Where-Object { [BridgeWin]::Title($_) -eq "N8 Tray" }) | Select-Object -First 1
+    if (-not $h) { return }
+    foreach ($e in $UIA::FromHandle($h).FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)) {
       try { if ($e.Current.Name -match $pattern -and $e.Current.ControlType -eq [Windows.Automation.ControlType]::Button) { return $e } } catch {}
     }
   }
@@ -563,11 +564,30 @@ function Toggle-Through-Native {
     $p = $null
     if ($e.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref]$p)) { $p.Toggle(); return }
     if ($e.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$p)) { try { $p.Invoke() } catch {}; return }
-    Fail "'$($e.Current.Name)' cannot be pressed"
   }
-  & $press (Wait-Until { & $find '^Settings$' } 15 "the native window's Settings button")
-  & $press (Wait-Until { & $find '^Notifications$' } 15 "the Notifications switch in Settings")
-  Wait-Notifications $want "the native shell"
+  # Up to three tries of: show the window, go to Settings from wherever it
+  # is (Back until the hub's Settings button shows), press the switch.
+  for ($try = 1; $try -le 3; $try++) {
+    # A press of an earlier try that landed late.
+    if ($try -gt 1 -and (Notifications-Now) -eq $want) { Note "Settings: the native shell turned Notifications $(if ($want) { 'on' } else { 'off' }) (late)"; return }
+    Start-Process -FilePath $exe -ArgumentList "--show" | Out-Null
+    try {
+      $switch = Wait-Until {
+        $n = & $find '^Notifications$'
+        if ($n) { return $n }
+        $s = & $find '^Settings$'
+        if ($s) { & $press $s } else { $b = & $find '^Back$'; if ($b) { & $press $b } }
+        Start-Sleep -Milliseconds 400
+      } 20 "the Notifications switch in the native window's Settings"
+      & $press $switch
+      Wait-Notifications $want "the native shell"
+      return
+    } catch {
+      Note "note: try $try of turning Notifications over in the native window: $($_.Exception.Message)"
+      Screen-Shot "native-settings-try-$try"
+      if ($try -eq 3) { throw }
+    }
+  }
 }
 
 # ---- the checks after every step ---------------------------------------------
