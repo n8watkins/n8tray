@@ -493,7 +493,9 @@ jobs:
   # feature) is installed under a test name with the native installer, then a
   # bad signature is refused, an update installs through the setup with
   # /P /UPDATE /R /ARGS after the host stopped, and safe mode installs after
-  # two failed starts with checks off (native/tests/update/native-update.ps1).
+  # two failed starts with checks off, and a setup run over a running copy
+  # closes it cleanly through the Restart Manager
+  # (native/tests/update/native-update.ps1).
   # The setups are signed with `tauri signer sign --app-version`, the
   # signature App release publishes; the real key never reaches a pull
   # request.
@@ -521,6 +523,8 @@ jobs:
           workspaces: native
       - name: Resolve the native lock for N8 Tray's own crates
         run: cargo fetch --manifest-path native/Cargo.toml
+      - name: The fake app a copy hosts while a setup closes it
+        run: cargo build --release --locked -p n8tray-conformance --bin n8tray-fake-module
       - name: Two throwaway updater keys
         shell: bash
         run: |
@@ -588,13 +592,14 @@ jobs:
             echo "BAD_SIG=$(ls "$RUNNER_TEMP/bad/"*-setup.exe.sig)"
           } >> "$GITHUB_ENV"
           ls -laR "$RUNNER_TEMP/setups" "$RUNNER_TEMP/bad"
-      - name: Install, refuse, update and safe mode, end to end
+      - name: Install, refuse, update, safe mode and close for a setup, end to end
         shell: pwsh
+        timeout-minutes: 20
         run: |
           native\tests\update\native-update.ps1 -Old $env:OLD -OldVersion $env:OLD_VERSION `
             -Update $env:UPDATE -UpdateSig "$($env:UPDATE).sig" -UpdateVersion $env:UPDATE_VERSION `
             -BadSig $env:BAD_SIG -Rescue $env:RESCUE -RescueSig "$($env:RESCUE).sig" -RescueVersion $env:RESCUE_VERSION `
-            -Product "N8 Tray Update CI" -Out native-update
+            -Fake target\release\n8tray-fake-module.exe -Product "N8 Tray Update CI" -Out native-update
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

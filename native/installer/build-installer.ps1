@@ -8,7 +8,8 @@
 
 .EXAMPLE
   # A test installer that uses another name everywhere (folder, shortcut, Installed-apps key,
-  # AppUserModelID), so it never touches a real N8 Tray install:
+  # AppUserModelID), so it never touches a real N8 Tray install, and has the test switches
+  # (N8TRAY_TEST_SETUP_KEEPS_APP):
   ... -TestName "N8 Tray CI" -Version 9.9.9 -Exe <any exe>
 
   -Makensis  path to makensis.exe (default: one on PATH, NSIS's own folder, or the one Tauri downloaded)
@@ -81,6 +82,8 @@ $nsisArgs = @(
     "/DOUT_FILE=$outFile",
     (Join-Path $PSScriptRoot "n8tray.nsi")
 )
+# Test installers only: the switches CI uses to reach failure paths (n8tray.nsi, TEST_HOOKS).
+if ($TestName) { $nsisArgs = @("/DTEST_HOOKS") + $nsisArgs }
 & $Makensis @nsisArgs
 if ($LASTEXITCODE -ne 0) { throw "makensis failed with exit code $LASTEXITCODE" }
 

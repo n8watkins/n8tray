@@ -51,6 +51,18 @@ pub fn defer(f: impl FnOnce(&mut Shell) + Send + 'static) {
     }
 }
 
+/// The end of the Windows session or an installer's close request, from any
+/// thread: on the event loop's next turn the host stops and the loop ends,
+/// as on Exit, then `main` takes the shell apart and exits. The loop ends
+/// even when no shell is installed yet.
+pub fn end_session() {
+    // An error means the event loop is gone: N8 Tray is exiting already.
+    let _ = slint::invoke_from_event_loop(|| {
+        with(|s| s.shutdown());
+        let _ = slint::quit_event_loop();
+    });
+}
+
 pub struct Shell {
     folders: Folders,
     host: Option<HostHandle>,
