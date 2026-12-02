@@ -96,6 +96,8 @@ $results = [ordered]@{ passed = $false; steps = [ordered]@{}; notes = @() }
 $server = $null
 $monitor = $null
 $script:ownsInstall = $false
+$script:setUserEnv = $false
+$script:driverProcs = @()
 $script:session = $null
 $script:driverRuns = 0
 
@@ -481,8 +483,8 @@ function Start-Window {
   try { Start-Process -FilePath $exe -ArgumentList "--show" | Out-Null } finally { Remove-Item env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS -ErrorAction SilentlyContinue }
   Wait-Until { try { Invoke-RestMethod "http://127.0.0.1:$debugPort/json/version" -TimeoutSec 2 | Out-Null; $true } catch { $false } } 60 "the Tauri app's WebView answers on its debugging port" | Out-Null
   $logBase = Join-Path $out "msedgedriver-$($script:driverRuns)"
-  Start-Process -FilePath $NativeDriver -ArgumentList "--port=4444" -NoNewWindow -PassThru `
-    -RedirectStandardOutput "$logBase.out.txt" -RedirectStandardError "$logBase.err.txt" | Out-Null
+  $script:driverProcs += Start-Process -FilePath $NativeDriver -ArgumentList "--port=4444" -NoNewWindow -PassThru `
+    -RedirectStandardOutput "$logBase.out.txt" -RedirectStandardError "$logBase.err.txt"
   Wait-Until { try { Invoke-RestMethod "$wdBase/status" -TimeoutSec 2 | Out-Null; $true } catch { $false } } 30 "msedgedriver answers" | Out-Null
   $caps = @{ capabilities = @{ alwaysMatch = @{ browserName = "webview2"; "ms:edgeOptions" = @{ debuggerAddress = "127.0.0.1:$debugPort" } } } }
   $script:session = (WD POST "/session" $caps).sessionId
@@ -491,7 +493,9 @@ function Start-Window {
 # closed through it.
 function Stop-Window {
   $script:session = $null
-  Get-Process msedgedriver -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+  # Only the drivers this run started.
+  foreach ($d in $script:driverProcs) { if (-not $d.HasExited) { Stop-Process -Id $d.Id -Force -ErrorAction SilentlyContinue } }
+  $script:driverProcs = @()
 }
 function JS($code) { WD POST "/session/$($script:session)/execute/sync" @{ script = $code; args = @() } }
 function Window-Shot($name) {
@@ -537,9 +541,18 @@ function Wait-Notifications($want, $who) {
 # The Tauri app: its window's own command for a Settings switch, which is
 # what the switch calls (app/ui/src/api.ts, setSetting).
 function Toggle-Through-Window {
+  $before = Settings-Leaves
   $want = -not (Notifications-Now)
   JS "window.__TAURI_INTERNALS__.invoke('set_setting', { key: 'notifications', on: $(if ($want) { 'true' } else { 'false' }), app: null }); return true;" | Out-Null
   Wait-Notifications $want "the Tauri app"
+  Assert-Only-Notifications-Changed $before "the Tauri app"
+}
+# A shell's own save must keep every key that was there (the earlier shells'
+# included) and change only the one switched: otherwise the next baseline
+# would hide what it dropped.
+function Assert-Only-Notifications-Changed([hashtable]$before, $who) {
+  $lost = @(Settings-Lost $before | Where-Object { $_ -notmatch '^/notifications ' })
+  if ($lost.Count -gt 0) { Fail "$who's save of Notifications lost or changed other settings: $($lost -join '; ')" }
 }
 # The native shell: its window, opened as a second start does (--show), then
 # Settings and the Notifications switch through UI Automation (Slint's own
@@ -547,6 +560,7 @@ function Toggle-Through-Window {
 function Toggle-Through-Native {
   $tray = @(Tray-Copies)[0]
   if (-not (Installed-Is-Native)) { Fail "Toggle-Through-Native with the Tauri app installed" }
+  $before = Settings-Leaves
   $want = -not (Notifications-Now)
   $UIA = [Windows.Automation.AutomationElement]
   # The window's buttons by name, read again each time (a view change
@@ -569,7 +583,7 @@ function Toggle-Through-Native {
   # is (Back until the hub's Settings button shows), press the switch.
   for ($try = 1; $try -le 3; $try++) {
     # A press of an earlier try that landed late.
-    if ($try -gt 1 -and (Notifications-Now) -eq $want) { Note "Settings: the native shell turned Notifications $(if ($want) { 'on' } else { 'off' }) (late)"; return }
+    if ($try -gt 1 -and (Notifications-Now) -eq $want) { Note "Settings: the native shell turned Notifications $(if ($want) { 'on' } else { 'off' }) (late)"; Assert-Only-Notifications-Changed $before "the native shell"; return }
     Start-Process -FilePath $exe -ArgumentList "--show" | Out-Null
     try {
       $switch = Wait-Until {
@@ -581,6 +595,7 @@ function Toggle-Through-Native {
       } 20 "the Notifications switch in the native window's Settings"
       & $press $switch
       Wait-Notifications $want "the native shell"
+      Assert-Only-Notifications-Changed $before "the native shell"
       return
     } catch {
       Note "note: try $try of turning Notifications over in the native window: $($_.Exception.Message)"
@@ -840,6 +855,7 @@ try {
   # environment (set and announced to Explorer; removed at the end).
   $env:N8TRAY_HOME = $home8
   $env:N8TRAY_UPDATE_FEED = $feedUrl
+  $script:setUserEnv = $true
   [Environment]::SetEnvironmentVariable("N8TRAY_HOME", $home8, "User")
   [Environment]::SetEnvironmentVariable("N8TRAY_UPDATE_FEED", $feedUrl, "User")
 
@@ -978,8 +994,10 @@ try {
     $u = Start-Process -FilePath $uninstaller -ArgumentList "/S" -PassThru
     if (-not $u.WaitForExit(120000)) { Note "the final uninstall did not end in 120 s"; Stop-Process -Id $u.Id -Force -ErrorAction SilentlyContinue }
   }
-  [Environment]::SetEnvironmentVariable("N8TRAY_HOME", $null, "User")
-  [Environment]::SetEnvironmentVariable("N8TRAY_UPDATE_FEED", $null, "User")
+  if ($script:setUserEnv) {
+    [Environment]::SetEnvironmentVariable("N8TRAY_HOME", $null, "User")
+    [Environment]::SetEnvironmentVariable("N8TRAY_UPDATE_FEED", $null, "User")
+  }
   Remove-Item env:N8TRAY_HOME, env:N8TRAY_UPDATE_FEED, env:N8TRAY_TEST_FAIL_STARTS -ErrorAction SilentlyContinue
   $results | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $out "report.json")
 }
