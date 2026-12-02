@@ -678,6 +678,11 @@ Lane `updater` of `docs/NATIVE-SWITCH.md` (sections 1 and 2): the native shell i
   It runs before anything is shown, so it has tight limits (10 s to connect, 20 s without data, 2 min in all for the feed and the download together) and logs how long it took; showing the tray while it checks was left out, since the tray is built from the host's snapshot, which comes after.
   A failure before the single-instance name is taken (the window system not starting) is not counted.
   CI tests it with a test build that fails its first two starts on purpose (`N8TRAY_TEST_FAIL_STARTS`, test builds only).
+- **The end of the session, and a setup closing N8 Tray, stop it as Exit does** (fixed 2026-12-01; at first the shell only took back the start count, so a setup's Restart Manager waited about 30 s for a copy whose host kept running).
+  Both arrive as `WM_ENDSESSION` (a setup's with `ENDSESSION_CLOSEAPP`, after which Windows does not end the process by itself).
+  The session thread answers `WM_QUERYENDSESSION` at once; on `WM_ENDSESSION` it posts the stop to the UI thread, which stops the host (lock released, apps keep running) and ends the event loop, and `main` removes the tray icon, logs "exited (0)", takes back the start count, writes out the log and exits.
+  The session thread does not return meanwhile, since at a real sign-out Windows may end the process as soon as it does; if the UI thread has not finished within 4 s (stuck, or still in safe mode's check), the session thread exits the process itself, the end still counted as on purpose.
+  CI's Native update job runs a setup over a running copy that hosts a fake app and checks all of this.
 
 ## D45. Release candidates go out through the beta feed, signed in a job of their own, from main only (2026-12-01)
 

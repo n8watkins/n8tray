@@ -172,15 +172,11 @@ fn main() {
         .and_then(|g| update::run_safe_mode(&folders, g));
     let failed_before = guard.as_ref().map_or(0, |g| g.failed_before());
     *lock(&START) = guard;
-    // A sign-out, restart or shut down ends this process on purpose, however
-    // soon after the start (Windows sends WM_ENDSESSION first).
-    if !n8tray_platform::session::watch_end(|| {
-        info!("The Windows session ends; {PRODUCT_NAME} is ended on purpose");
-        ended_on_purpose();
-        // Windows ends the process right after this: write the log out now
-        // (later lines are dropped, which is fine at the end).
-        drop(lock(&LOG).take());
-    }) {
+    // A sign-out, restart or shut down, or an installer closing N8 Tray
+    // through the Restart Manager, ends this process on purpose, however soon
+    // after the start: it stops as Exit does (Windows sends WM_ENDSESSION
+    // first).
+    if !n8tray_platform::session::watch_end(on_session_end) {
         warn!("The end of the Windows session cannot be watched");
     }
     if let Some(installer) = rescue {
@@ -300,6 +296,27 @@ fn ended_on_purpose() {
     {
         warn!("The start counter could not be reset: {e}");
     }
+}
+
+/// How long the end of the session waits for the UI thread to stop the host
+/// and exit. Windows waits about 5 s at a sign-out before it offers to end
+/// the apps that hold it up; a stop takes a few milliseconds.
+const SESSION_END_LIMIT: Duration = Duration::from_secs(4);
+
+/// The end of the Windows session, or an installer closing N8 Tray (on the
+/// session thread, while Windows waits). The UI thread stops as on Exit: the
+/// host stops (its lock and lease released, apps keep running), the tray
+/// icon goes, the log is written out and the process exits, which also ends
+/// this thread. It must not return before that: at the end of a session
+/// Windows may end the process as soon as it does. If the UI thread cannot
+/// (it is stuck, or still in safe mode's check before the event loop), the
+/// process exits from here after [`SESSION_END_LIMIT`].
+fn on_session_end(end: n8tray_platform::session::End) {
+    info!("{end}; {PRODUCT_NAME} stops as on Exit");
+    shell::end_session();
+    std::thread::sleep(SESSION_END_LIMIT);
+    warn!("{PRODUCT_NAME} did not stop within {SESSION_END_LIMIT:?}; exiting now");
+    exit_now(0);
 }
 
 /// Ends the process now with `code` (0 is an end on purpose), after the log
