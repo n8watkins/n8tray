@@ -966,7 +966,7 @@ function Run-RealHome {
   Note "ok   R2 $($deleted.Value)"
 
   # ---- R3. Notifications as the installer's AppUserModelID -----------------------------
-  $sender = "Notification (shown \(sender |not shown \(.* for |handed over, but the sender )$([regex]::Escape($aumid))[) ]"
+  $sender = "Notification (shown \(sender |not shown \(.* for |handed over \(sender )$([regex]::Escape($aumid))[);]"
   $toast = Wait-Until { $m = [regex]::Match((Log-Text), "(?m)^.*$sender.*$"); if ($m.Success) { $m } } 120 "the native shell notifies the fake app's problem as $aumid"
   if ((Log-Text) -match [regex]::Escape("$aumid.test")) { Fail "R3 the native shell used the test sender $aumid.test in the real home" }
   $results.steps["R3-notification"] = $toast.Value.Trim()
