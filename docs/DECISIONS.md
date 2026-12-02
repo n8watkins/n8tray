@@ -728,6 +728,7 @@ Lane `switch` of `docs/NATIVE-SWITCH.md` (section 7, release R0, 0.7.0): from th
 It is still named N8 Tray and still speaks contract 2; the rename is R1 (D40).
 The order (corrected after review): the lane merges after review and green CI, which releases nothing; release candidate rc.1 is built from main with `rc.yml`; the owner runs it over his own copy through the beta channel (owner step 2); his go word (owner step 3) sets the repository variable `NATIVE_STABLE_GO` to `true`; then the stable release.
 App release refuses every real publish while that variable is not `true` (below), so a release tag from main before the go word cannot hand the native shell to every 0.6.x install.
+Do not tag a stable release before the go word; if one is tagged anyway, set `NATIVE_STABLE_GO` and run App release again with that tag, and until then 0.6.x copies find no feed on that release (404) and simply do not update.
 
 - **The real home.** `native/src/home.rs`, which refused to start without a home of its own (D33), is gone: the shell reads its folders as the Tauri app does (`Folders::from_env`), so `N8TRAY_HOME`, `N8TRAY_RUN_DIR` and `N8TRAY_MODULES_DIR` are test overrides again, and without them it is the user's N8 Tray.
   Everything below that touches the user's system happens only in the real home; a home of its own (tests, measuring on the owner's PC) still never touches the sign-in entry, the WebView data or another copy.

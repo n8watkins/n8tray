@@ -601,6 +601,7 @@ Then reply "desktop ok", or what looked wrong.
 
 "Ship it" releases the switch to the stable channel: the repository variable `NATIVE_STABLE_GO` is set to `true` (Settings, Secrets and variables, Actions, Variables; or `gh variable set NATIVE_STABLE_GO --body true`), then `npm run release`, then App release publishes the native installer.
 Until the variable is `true`, App release refuses every real publish and says why, so an unrelated release tag from main cannot hand the native shell to every 0.6.x install before this word.
+Do not tag a stable release before the go word; if one is tagged anyway, set `NATIVE_STABLE_GO` and run App release again with that tag, and until then 0.6.x copies find no feed on that release (404) and simply do not update.
 
 ### Owner step 4 (stage 4b): the rename's go word
 
