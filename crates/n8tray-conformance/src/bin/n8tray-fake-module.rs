@@ -73,6 +73,9 @@ struct Args {
     /// Exit after this many seconds.
     #[arg(long)]
     exit_after_seconds: Option<u64>,
+    /// Report this summary line instead of the default one (for screenshots).
+    #[arg(long)]
+    summary: Option<String>,
     /// Internal: run as a child that exits when its parent is gone.
     #[arg(long, hide = true)]
     child_of: Option<u32>,
@@ -296,7 +299,7 @@ fn status_document(
         "pidStartedAt": timestamp(started_at),
         "features": features,
         "state": args.state,
-        "summary": format!("Fake module, {} transport, pressure {pressure}", if args.status == Transport::Http { "HTTP" } else { "file" }),
+        "summary": args.summary.clone().unwrap_or_else(|| format!("Fake module, {} transport, pressure {pressure}", if args.status == Transport::Http { "HTTP" } else { "file" })),
         "components": [{ "id": "engine", "name": "Engine", "state": "ready" }],
         "resources": {
             "sampledAt": timestamp(Utc::now()),
