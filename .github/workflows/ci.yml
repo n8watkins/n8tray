@@ -608,6 +608,256 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  # Whether the bridge below runs: on every pull request except one that
+  # changes only docs, Markdown, icon sources, golden images or window
+  # pictures; always on main, the merge queue and manual runs.
+  bridge-scope:
+    name: Bridge scope
+    needs: changes
+    if: needs.changes.outputs.checks == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.scope.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT" != pull_request ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          # --no-renames: a file moved out of native/ counts by both its names.
+          changed="$(git diff --name-only --no-renames "$BASE...$HEAD")"
+          echo "$changed"
+          # Runs unless every changed file is one no build or install reads.
+          if [ -n "$changed" ] && ! echo "$changed" | grep -qvE '^(docs/|tools/icons/|native/tests/goldens/|app/ui/tests/screens/)|\.md$'; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  # The update bridge (docs/NATIVE-SWITCH.md, "The update bridge";
+  # native/tests/bridge/bridge.ps1): N8 Tray 0.6.0 built from its tag updates
+  # through its own Tauri updater to the native shell from this commit; safe
+  # mode installs the next native setup after two failed starts; the native
+  # shell rolls back to the Tauri app from this commit, whose updater takes
+  # the native shell again; and the 0.6.0 setup run by hand over the native
+  # install is recorded page by page. Each step checks the install against
+  # 0.6.0's (one Installed-apps entry, the shortcut's AppUserModelID), the
+  # hosted fake app's pid, the lease gap, the sign-in entry and the settings.
+  # Every build trusts one throwaway key (--config for the Tauri builds, the
+  # test-updates feature for the native one); the real key never reaches a
+  # pull request.
+  bridge:
+    name: Bridge (Windows)
+    needs: bridge-scope
+    if: needs.bridge-scope.outputs.run == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 120
+    env:
+      BRIDGE_FROM: v0.6.0 # the last Tauri release; its old-to-new run stays for as long as 0.6.x installs may exist
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.BRIDGE_FROM }}
+          path: bridge-old
+          persist-credentials: false
+      # Before the builds, so a mistake in the script fails in seconds.
+      - name: The bridge script parses
+        shell: powershell
+        run: |
+          $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD\native\tests\bridge\bridge.ps1", [ref]$null, [ref]$errors)
+          if ($errors) { $errors | ForEach-Object { Write-Host "$($_.Extent.StartLineNumber): $($_.Message)" }; exit 1 }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            app/ui/package-lock.json
+            bridge-old/app/ui/package-lock.json
+      - run: npm ci --prefix app/ui
+      - run: npm ci --prefix bridge-old/app/ui
+      - run: rustup toolchain install # the version in rust-toolchain.toml
+      - name: The old release's toolchain
+        working-directory: bridge-old
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: bridge
+          cache-on-failure: true
+          workspaces: |
+            .
+            native
+            bridge-old
+      - name: A throwaway updater key, trusted by every build here
+        shell: bash
+        run: |
+          app/ui/node_modules/.bin/tauri signer generate --ci -w "$RUNNER_TEMP/throwaway.key"
+          node -e '
+            const fs = require("fs");
+            const pubkey = fs.readFileSync(process.argv[1], "utf8").trim();
+            fs.writeFileSync(process.argv[2], JSON.stringify({ plugins: { updater: { pubkey, dangerousInsecureTransportProtocol: true } } }));
+          ' "$RUNNER_TEMP/throwaway.key.pub" "$RUNNER_TEMP/test-config.json"
+      # 0.6.x installs trust only the key built into them: the release they
+      # update to must be signed by the same one, so the key this commit
+      # ships must be the old release's (the throwaway key stands in for it
+      # in every build below).
+      - name: The old release and this commit trust the same updater key
+        shell: bash
+        run: |
+          key() { node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).plugins?.updater?.pubkey ?? "")' "$1"; }
+          old="$(key bridge-old/app/src-tauri/tauri.conf.json)"; now="$(key app/src-tauri/tauri.conf.json)"
+          if [ -z "$old" ] || [ "$old" != "$now" ]; then echo "::error::$BRIDGE_FROM's updater key is not this commit's"; exit 1; fi
+          echo "Both trust the same key"
+      - name: The versions of this run
+        shell: bash
+        run: |
+          v="$(node -e 'const t=require("fs").readFileSync("Cargo.toml","utf8"); console.log(t.match(/^version = "(\d+\.\d+\.\d+)"$/m)[1])')"
+          IFS=. read -r major minor _ <<< "$v"
+          next="$major.$((minor + 1))"
+          {
+            echo "OLD_VERSION=${BRIDGE_FROM#v}"
+            echo "NATIVE1_VERSION=$next.0"
+            echo "NATIVE2_VERSION=$next.1"
+            echo "TAURI3_VERSION=$next.2"
+            echo "NATIVE4_VERSION=$next.3"
+          } | tee -a "$GITHUB_ENV"
+      # Before any version change, while Cargo.lock still matches.
+      - run: cargo build --release --locked -p n8tray-conformance --bin n8tray-fake-module
+      # Tauri downloads NSIS and its plugin from GitHub releases, which now and
+      # then answers with something else: a failed download is tried again,
+      # any other failure stops at once (as in job Update).
+      - name: The old release's installer, from its tag
+        working-directory: bridge-old/app/src-tauri
+        shell: bash
+        run: |
+          export TAURI_SIGNING_PRIVATE_KEY="$(cat "$RUNNER_TEMP/throwaway.key")" TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
+          set +e
+          for attempt in 1 2 3; do
+            ../ui/node_modules/.bin/tauri build --ci --bundles nsis --config "$RUNNER_TEMP/test-config.json" 2>&1 | tee "$RUNNER_TEMP/tauri-build.log"
+            [ "${PIPESTATUS[0]}" = 0 ] && break
+            if [ "$attempt" = 3 ] || ! grep -qiE 'hash mismatch|failed to download|error sending request|timed out|connection (reset|closed)' "$RUNNER_TEMP/tauri-build.log"; then exit 1; fi
+            echo "::warning::tauri build failed on a download (attempt $attempt of 3)"; rm -rf "${LOCALAPPDATA:?}/tauri"; sleep 20
+          done
+          set -e
+          mkdir -p "$RUNNER_TEMP/bridge/old" && cp ../../target/release/bundle/nsis/*-setup.exe "$RUNNER_TEMP/bridge/old/" && ls -la "$RUNNER_TEMP/bridge/old"
+      # One test build per native setup, each reporting its own version.
+      - name: The native shell at the next minor, trusting the throwaway key
+        shell: bash
+        run: |
+          export N8TRAY_TEST_UPDATE_PUBKEY="$(cat "$RUNNER_TEMP/throwaway.key.pub")"
+          for version in "$NATIVE1_VERSION" "$NATIVE2_VERSION" "$NATIVE4_VERSION"; do
+            node native/tests/bridge/set-version.mjs "$version"
+            # The new version changes only N8 Tray's own crates' entries in
+            # native/Cargo.lock: a plain resolve writes those (as job Native
+            # does), and --locked then still refuses any other change.
+            cargo fetch --manifest-path native/Cargo.toml
+            cargo build --manifest-path native/Cargo.toml --release --locked --features test-updates
+            mkdir -p "$RUNNER_TEMP/exe/$version" && cp native/target/release/n8tray-native.exe "$RUNNER_TEMP/exe/$version/"
+          done
+      - name: The Tauri app from this commit, as the rollback release
+        working-directory: app/src-tauri
+        shell: bash
+        run: |
+          node ../../native/tests/bridge/set-version.mjs "$TAURI3_VERSION"
+          export TAURI_SIGNING_PRIVATE_KEY="$(cat "$RUNNER_TEMP/throwaway.key")" TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
+          set +e
+          for attempt in 1 2 3; do
+            ../ui/node_modules/.bin/tauri build --ci --bundles nsis --config "$RUNNER_TEMP/test-config.json" 2>&1 | tee "$RUNNER_TEMP/tauri-build.log"
+            [ "${PIPESTATUS[0]}" = 0 ] && break
+            if [ "$attempt" = 3 ] || ! grep -qiE 'hash mismatch|failed to download|error sending request|timed out|connection (reset|closed)' "$RUNNER_TEMP/tauri-build.log"; then exit 1; fi
+            echo "::warning::tauri build failed on a download (attempt $attempt of 3)"; rm -rf "${LOCALAPPDATA:?}/tauri"; sleep 20
+          done
+          set -e
+          mkdir -p "$RUNNER_TEMP/bridge/tauri3" && cp ../../target/release/bundle/nsis/*"$TAURI3_VERSION"*-setup.exe* "$RUNNER_TEMP/bridge/tauri3/" && ls -la "$RUNNER_TEMP/bridge/tauri3"
+      - name: NSIS 3.11
+        shell: pwsh
+        run: |
+          $nsis = (Get-Command makensis.exe -ErrorAction SilentlyContinue).Source
+          if (-not $nsis) { $nsis = 'C:\Program Files (x86)\NSIS\makensis.exe' }
+          if (-not (Test-Path $nsis) -or ((& $nsis /VERSION) -ne 'v3.11')) {
+            # The package feed fails now and then: three tries.
+            foreach ($attempt in 1..3) {
+              choco install nsis --version 3.11 --allow-downgrade --force --no-progress -y
+              if ($LASTEXITCODE -eq 0) { break }
+              if ($attempt -eq 3) { throw "choco could not install NSIS 3.11" }
+              Write-Host "::warning::choco failed (attempt $attempt of 3)"; Start-Sleep -Seconds (20 * $attempt)
+            }
+            $nsis = 'C:\Program Files (x86)\NSIS\makensis.exe'
+          }
+          if ((& $nsis /VERSION) -ne 'v3.11') { throw "NSIS is not v3.11" }
+          "MAKENSIS=$nsis" | Out-File -Append $env:GITHUB_ENV
+      - name: Three native setups under N8 Tray's own name, signed as App release signs
+        shell: bash
+        run: |
+          for version in "$NATIVE1_VERSION" "$NATIVE2_VERSION" "$NATIVE4_VERSION"; do
+            pwsh -NoProfile -File native/installer/build-installer.ps1 -Exe "$RUNNER_TEMP/exe/$version/n8tray-native.exe" \
+              -Out "$RUNNER_TEMP/bridge/native-$version" -Version "$version" -Makensis "$MAKENSIS"
+            app/ui/node_modules/.bin/tauri signer sign -f "$RUNNER_TEMP/throwaway.key" -p "" --app-version "$version" \
+              "$(ls "$RUNNER_TEMP/bridge/native-$version/"*-setup.exe)"
+          done
+          setup() { ls "$RUNNER_TEMP/bridge/$1/"*-setup.exe | head -1; }
+          {
+            echo "OLD_SETUP=$(setup old)"
+            echo "NATIVE1=$(setup "native-$NATIVE1_VERSION")"
+            echo "NATIVE2=$(setup "native-$NATIVE2_VERSION")"
+            echo "NATIVE4=$(setup "native-$NATIVE4_VERSION")"
+            echo "TAURI3=$(setup tauri3)"
+          } | tee -a "$GITHUB_ENV"
+          ls -laR "$RUNNER_TEMP/bridge"
+      # msedgedriver only: bridge.ps1 starts the Tauri app itself and attaches
+      # to its WebView, so nothing the app starts lives in the driver's job.
+      - name: WebDriver for the Tauri window
+        shell: pwsh
+        run: |
+          # msedgedriver must match the WebView2 runtime exactly.
+          $key = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          $version = (Get-ItemProperty $key).pv
+          Write-Host "WebView2 $version"
+          foreach ($attempt in 1..3) {
+            try { Invoke-WebRequest "https://msedgedriver.microsoft.com/$version/edgedriver_win64.zip" -OutFile edgedriver.zip; break }
+            catch { if ($attempt -eq 3) { throw }; Write-Host "::warning::msedgedriver download failed (attempt $attempt of 3): $_"; Start-Sleep -Seconds (20 * $attempt) }
+          }
+          Expand-Archive edgedriver.zip -DestinationPath edgedriver
+          "NATIVE_DRIVER=$PWD\edgedriver\msedgedriver.exe" | Out-File -Append $env:GITHUB_ENV
+      - name: Old to new, safe mode, new to old and by hand, end to end
+        shell: powershell
+        timeout-minutes: 40 # a hang still leaves the artifact below
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File native\tests\bridge\bridge.ps1 `
+            -OldSetup $env:OLD_SETUP -OldVersion $env:OLD_VERSION `
+            -Native1 $env:NATIVE1 -Native1Version $env:NATIVE1_VERSION `
+            -Native2 $env:NATIVE2 -Native2Version $env:NATIVE2_VERSION `
+            -Tauri3 $env:TAURI3 -Tauri3Version $env:TAURI3_VERSION `
+            -Native4 $env:NATIVE4 -Native4Version $env:NATIVE4_VERSION `
+            -Fake target\release\n8tray-fake-module.exe -NativeDriver $env:NATIVE_DRIVER -Out bridge
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # However the run ended (a time-out included): the test home's logs
+      # (the lease log is written into bridge/ as it goes).
+      - name: The run's logs into the artifact
+        if: always()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force bridge | Out-Null
+          $logs = Join-Path $env:RUNNER_TEMP 'bridge-run\home\logs'
+          if (Test-Path $logs) { Copy-Item -Recurse -Force $logs bridge\home-logs }
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bridge-windows
+          path: bridge/
+          retention-days: 7
+          if-no-files-found: ignore
+
   # npm run release:check exactly as release-kit's Release workflow runs it:
   # on a bare Ubuntu runner, without the GTK and WebKit packages the app
   # needs (D28). A tag is only published when this passes, so a pull request
@@ -981,7 +1231,7 @@ jobs:
   result:
     name: CI result
     if: always()
-    needs: [changes, kit, lint, lint-windows, test, ui, app, native, native-e2e, native-update, update, bundles-linux, bundles-macos, release-check]
+    needs: [changes, kit, lint, lint-windows, test, ui, app, native, native-e2e, native-update, bridge-scope, bridge, update, bundles-linux, bundles-macos, release-check]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
