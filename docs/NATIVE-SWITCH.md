@@ -32,6 +32,8 @@ If main has moved when you start a lane, check the references you rely on first.
   It is built and tested on Windows, macOS and Linux in CI (the Test and App jobs, `.github/workflows/ci.yml`), but App release builds only the Windows installer, and no macOS or Linux build has ever been released (D27).
 - Until the switch the native shell runs only in a home of its own, never writes the sign-in entry and opens the release page instead of installing updates (D33).
 - The native shell shows the host's notifications as Windows toasts (lane `notify`; amendment to D33).
+- 2026-12-02: lane `switch` is built (D47): the native shell runs in the real home as `n8tray.exe`, App release builds its installer, and the Bridge job has its real-home run; it is merged only after owner steps 2 and 3.
+  The points above that say "until the switch" describe the state before it.
 
 The stages, from the owner's plan (stage 4c, the macOS and Linux releases, is cut):
 

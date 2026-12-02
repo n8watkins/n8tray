@@ -16,9 +16,10 @@ N8 Tray is being renamed Traybay.
 Released builds and this repository still say N8 Tray for now.
 
 Traybay is a Windows app.
-The native build is made with Slint and has no web view, so it uses much less memory.
-For example, N8 Tray's window measured 66 MB in the current app and about 5 MB native.
-It ships with the switch to the native build; until then, the released Windows app (0.6.x) is still the Tauri one, and the Tauri app is deleted after the switch is confirmed.
+From 0.7.0 it is the native build: made with Slint, with no web view, so it uses much less memory.
+For example, N8 Tray's window measured 66 MB in the 0.6.x app and about 5 MB native.
+An installed 0.6.x updates to it like any other update: same install folder, same Start menu shortcut and Installed-apps entry, same settings, history and sign-in entry, and hosted apps keep running.
+The Tauri app (`app/`) stays in this repository as the rollback build until the switch is confirmed, then it is deleted; it is no longer released.
 
 There is no macOS or Linux version.
 To ask for one, open a GitHub issue on [n8watkins/n8tray](https://github.com/n8watkins/n8tray/issues).
@@ -36,7 +37,7 @@ This repository is new and is being built in phases.
 | 5 | Checks and opt-in setup, self-update | Self-update done; checks and setup next |
 | 11, 12 | macOS and Linux | Not planned; open a GitHub issue to ask for one |
 
-The PowerShell N8 Tray that runs on the owner's PC today lives in a private repo until the Tauri app replaces it.
+The PowerShell N8 Tray of the owner's earlier setup lives in an archived private repo.
 
 ## Layout
 
@@ -54,11 +55,13 @@ crates/
                          start at sign-in
   n8tray-core/           the host without a window: discovery, intent, supervision, status,
                          ownership, the lease, settings; tested against the fake module
-app/
-  src-tauri/             the tray app (Tauri 2): icon with a level badge, native menu, window,
-                         single instance, start at sign-in
-  ui/                    the window (Preact and TypeScript): a view of the host's snapshot;
-                         preview/ runs it against recorded snapshots for screenshots
+native/                  the app Windows users get (n8tray.exe): tray icon, menu and a Slint
+                         window around the host, its updater, and its NSIS installer
+app/                     the Tauri app, the 0.6.x shell: kept as the rollback build until
+                         the switch is confirmed, then deleted; no longer released
+  src-tauri/             the tray app (Tauri 2)
+  ui/                    its window (Preact and TypeScript); preview/ runs it against
+                         recorded snapshots for screenshots
 docs/
   DECISIONS.md       why things are the way they are
 tools/
@@ -73,21 +76,31 @@ To make an app follow the contract, use the [conformance kit](crates/n8tray-conf
 Needs Rust (the version in `rust-toolchain.toml`, installed by rustup on first use) and Node 22 or later.
 
 ```bash
-npm install        # release-kit and the git hooks
-npm run lint       # cargo fmt --check, clippy with warnings as errors, the text check
-npm test           # every test in the workspace
+npm install          # release-kit and the git hooks
+npm run lint         # cargo fmt --check, clippy with warnings as errors, the text check
+npm test             # every test in the workspace
+npm run check:native # the native app's format, lint and tests (a Cargo workspace of its own)
 ```
 
-The tray app embeds its window, so build the window before Cargo builds the app:
+The native app, on Windows:
+
+```bash
+cargo build --manifest-path native/Cargo.toml --release
+N8TRAY_HOME=C:\tmp\n8 native\target\release\n8tray.exe   # in folders of its own
+```
+
+Without `N8TRAY_HOME` it uses your real N8 Tray folders, owns the sign-in entry and installs updates, as the installed app does.
+`n8tray --exit` ends a running N8 Tray (apps keep running), `n8tray --hide` closes its window, and starting it again (or with `--show`) opens the window.
+`native/installer/build-installer.ps1` makes the installer; after each release, the App release workflow (`.github/workflows/app-release.yml`) builds, signs and publishes it with the update feed.
+
+The Tauri app (the rollback build) embeds its window, so build the window before Cargo builds the app:
 
 ```bash
 npm ci --prefix app/ui && npm run build --prefix app/ui
-cargo run -p n8tray            # the tray; N8TRAY_HOME=/tmp/n8 keeps it in its own folders
+cargo run -p n8tray            # N8TRAY_HOME=/tmp/n8 keeps it in its own folders
 ```
 
-`n8tray --exit` ends a running N8 Tray (apps keep running), `n8tray --hide` closes its window, and starting it again (or with `--show`) opens the window.
-
-The window's own checks:
+Its window's own checks:
 
 ```bash
 cd app/ui

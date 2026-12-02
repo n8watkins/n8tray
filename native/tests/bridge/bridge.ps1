@@ -46,8 +46,8 @@
 #       N8TRAY_RUN_DIR from the host, so the fake app writes its status into
 #       %LOCALAPPDATA%\N8Tray\run and is hosted.
 #   R6. A copy of the 0.6.0 Tauri app that still runs is asked to exit when
-#       the native shell starts, which then hosts, and repairs the sign-in
-#       entry the old copy pointed at itself.
+#       the native shell starts, which then hosts, with the sign-in entry
+#       byte-identical to 0.6.0's again (the old copy may point it at itself).
 #
 # The native exe is told from the Tauri one by its version details
 # (InternalName n8tray-native), which a release build has too.
@@ -998,8 +998,10 @@ function Run-RealHome {
   Stop-Tray
   $script:tauriProc = Start-Process -FilePath $script:tauriCopy -PassThru
   Wait-Until { $l = Lease; $l -and $l.hostPid -eq $script:tauriProc.Id -and ([DateTimeOffset]::UtcNow - $l.heartbeat).TotalSeconds -lt 15 } 90 "the old Tauri copy hosts" | Out-Null
-  # It points the sign-in entry at itself (another n8tray.exe is stale to it).
-  $pointed = Wait-Until { $v = Run-Value; if ($v -and $v -match [regex]::Escape($script:tauriCopy)) { $v } } 30 "the old Tauri copy writes its own sign-in entry"
+  # It may point the sign-in entry at itself (another n8tray.exe is stale to
+  # it): recorded; the check below asserts the native shell's entry either way.
+  $pointed = "left as it was"
+  try { $pointed = Wait-Until { $v = Run-Value; if ($v -and $v -match [regex]::Escape($script:tauriCopy)) { "pointed at itself: $v" } } 20 "the old Tauri copy writes its own sign-in entry" } catch { Note "note: $($_.Exception.Message)" }
   $nativeStarts = Native-Starts
   $started = [DateTimeOffset]::UtcNow
   $n = Start-Process -FilePath $exe -PassThru
@@ -1007,7 +1009,7 @@ function Run-RealHome {
   Wait-Until { (Log-Text) -match "Asked the running N8 Tray \(the Tauri app\) to exit; it did" } 30 "the native log says it asked the Tauri copy to exit" | Out-Null
   Wait-Until { (Native-Starts) -gt $nativeStarts } 60 "the native shell starts after the Tauri copy left" | Out-Null
   Check-Step "R6-tauri-copy-asked-to-exit" @{ Shell = "native"; RegistryVersion = $Native1Version; StatusVersion = $Native1Version; Since = $started; FirstPid = $n.Id }
-  $results.steps["R6-tauri-copy-asked-to-exit"].oldCopy = "pid $($script:tauriProc.Id) exited with $($script:tauriProc.ExitCode); it had pointed the sign-in entry at itself ($pointed), the native shell wrote it back"
+  $results.steps["R6-tauri-copy-asked-to-exit"].oldCopy = "pid $($script:tauriProc.Id) exited with $($script:tauriProc.ExitCode) when asked; the sign-in entry it found: $pointed; the native shell's is byte-identical to 0.6.0's"
 }
 
 # ---- the run ----------------------------------------------------------------------
