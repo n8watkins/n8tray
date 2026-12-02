@@ -602,7 +602,9 @@ function Read-Dialog($h) {
 }
 
 function Run-By-Hand($setup, $stage) {
-  $order = @("OK", "Yes", "Next >", "Install", "Finish", "Close")
+  # "Uninstall": a setup that removes the version installed first runs its
+  # uninstaller with that one's own pages, which the user answers too.
+  $order = @("OK", "Yes", "Uninstall", "Next >", "Install", "Finish", "Close")
   $p = Start-Process -FilePath $setup -PassThru
   $pages = @()
   $end = (Get-Date).AddSeconds(300)
@@ -615,13 +617,19 @@ function Run-By-Hand($setup, $stage) {
       Screen-Shot "$stage-timeout"
       Fail "$stage the installer did not finish in 300 s; pages so far: $(To-Json $pages)"
     }
-    $handles = [BridgeWin]::Visible([uint32]$p.Id)
+    # The setup's windows and those of every process it started (the
+    # uninstaller it runs first, a message box of either).
+    $pids = @([uint32]$p.Id)
+    for ($i = 0; $i -lt $pids.Count; $i++) {
+      $pids += @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($pids[$i])" | ForEach-Object { [uint32]$_.ProcessId })
+    }
+    $handles = @($pids | ForEach-Object { [BridgeWin]::Visible($_) })
     # What is on screen, now and then, so a page this loop cannot answer is
     # in the log: the setup's windows and their buttons, and every other
     # window with a title.
     if ((Get-Date) -gt $nextLook) {
       $nextLook = (Get-Date).AddSeconds(15)
-      Note "Looking at the setup (pid $($p.Id)): $($handles.Count) visible window(s)"
+      Note "Looking at the setup (pids $($pids -join ', ')): $($handles.Count) visible window(s)"
       foreach ($h in $handles) {
         try {
           $d = Read-Dialog $h
