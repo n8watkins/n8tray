@@ -266,6 +266,21 @@ pub fn set_rect(handle: isize, x: i32, y: i32, width: i32, height: i32) -> bool 
     }
 }
 
+pub fn warn_box(title: &str, text: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MessageBoxW,
+    };
+    let (title, text) = (super::wide(title), super::wide(text));
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            text.as_ptr(),
+            title.as_ptr(),
+            MB_OK | MB_ICONWARNING | MB_SETFOREGROUND,
+        )
+    };
+}
+
 pub fn create_owner() -> Option<isize> {
     // "STATIC" is a window class every process has; the title is empty.
     let class = super::wide("STATIC");

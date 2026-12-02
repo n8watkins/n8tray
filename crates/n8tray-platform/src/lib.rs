@@ -29,6 +29,7 @@ pub mod container;
 pub mod contrast;
 pub mod folders;
 pub mod gpu;
+pub mod install;
 pub mod legacy;
 pub mod locale;
 pub mod memory;

@@ -89,7 +89,8 @@ cargo build --manifest-path native/Cargo.toml --release
 N8TRAY_HOME=C:\tmp\n8 native\target\release\n8tray.exe   # in folders of its own
 ```
 
-Without `N8TRAY_HOME` it uses your real N8 Tray folders, owns the sign-in entry and installs updates, as the installed app does.
+With `N8TRAY_HOME` it never touches the installed N8 Tray: its folders, its sign-in entry, its apps, and it installs no update unless a test names its own feed (`N8TRAY_UPDATE_FEED`).
+Without it, a build that is not the installed `n8tray.exe` refuses to start and says to set `N8TRAY_HOME`; `--real-home` makes it use your real folders anyway, own the sign-in entry and install updates, as the installed app does.
 `n8tray --exit` ends a running N8 Tray (apps keep running), `n8tray --hide` closes its window, and starting it again (or with `--show`) opens the window.
 `native/installer/build-installer.ps1` makes the installer; after each release, the App release workflow (`.github/workflows/app-release.yml`) builds, signs and publishes it with the update feed.
 

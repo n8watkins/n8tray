@@ -27,6 +27,7 @@ mod life;
 mod logs;
 mod notify;
 mod open;
+mod real_home;
 mod recent;
 mod report;
 mod shell;
@@ -53,6 +54,8 @@ use tracing::{error, info, warn};
 const DEFAULT_RENDERER: &str = "software";
 /// The exit code after a panic on the UI thread.
 const EXIT_PANIC: i32 = 101;
+/// The exit code of a copy that is not the installed one, in the real home.
+const EXIT_NOT_INSTALLED: i32 = 3;
 /// How long a running copy of the Tauri app (0.6.x) gets to exit.
 const TAURI_EXIT_WAIT: Duration = Duration::from_secs(15);
 
@@ -87,6 +90,26 @@ fn main() {
         eprintln!("{PRODUCT_NAME}: no home folder; set USERPROFILE or LOCALAPPDATA");
         std::process::exit(2);
     };
+    // The real home is the installed exe's alone (`real_home`): a copy from
+    // anywhere else would take over the user's apps, sign-in entry and
+    // folders. Checked before anything is written, the log included.
+    if !folders.isolated && !args.real_home {
+        let exe = std::env::current_exe().unwrap_or_default();
+        let recorded = n8tray_platform::install::installed_location(PRODUCT_NAME);
+        let local = std::env::var_os("LOCALAPPDATA")
+            .filter(|v| !v.is_empty())
+            .map(std::path::PathBuf::from);
+        if !real_home::exe_may_use_real_home(&exe, recorded.as_deref(), local.as_deref()) {
+            let text = real_home::refusal(&exe);
+            eprintln!("{PRODUCT_NAME}: {text}");
+            // `--exit` and `--hide` from such a copy are a script's, not a
+            // person's: no message box for them.
+            if !(args.exit || args.hide) {
+                n8tray_platform::window::warn_box(PRODUCT_NAME, &text);
+            }
+            std::process::exit(EXIT_NOT_INSTALLED);
+        }
+    }
     let log_guard = logs::init(&folders.logs);
     // A panic on any thread goes to the log with where it happened (the app
     // has no console); the host thread then shows it and starts again.
@@ -439,6 +462,13 @@ fn ask_tauri_copy_to_exit() -> bool {
                 } else {
                     " and could not be asked to exit"
                 }
+            );
+            // There is no tray icon yet to say it with.
+            n8tray_platform::window::warn_box(
+                PRODUCT_NAME,
+                &format!(
+                    "An earlier {PRODUCT_NAME} is still running and did not close when asked, so this one cannot start.\n\nClose the earlier {PRODUCT_NAME} (right-click its tray icon, Exit, or end n8tray.exe in Task Manager; it may be running as administrator), then start {PRODUCT_NAME} again."
+                ),
             );
             false
         }
