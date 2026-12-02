@@ -147,7 +147,16 @@ public static class BridgeWin {
     }
   }
   public static bool Checked(IntPtr h) { return SendMessage(h, 0x00F0 /* BM_GETCHECK */, IntPtr.Zero, IntPtr.Zero) == (IntPtr)1; }
-  public static void Click(IntPtr h) { PostMessage(h, 0x00F5 /* BM_CLICK */, IntPtr.Zero, IntPtr.Zero); }
+  [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr h);
+  [DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr h);
+  /// What a click on the button tells its dialog: WM_COMMAND with BN_CLICKED.
+  /// (BM_CLICK may do nothing while the dialog is not the active window,
+  /// which on a runner it rarely is.) Posted, so a page that runs something
+  /// long when it is left never blocks the caller.
+  public static void Click(IntPtr h) {
+    int id = GetDlgCtrlID(h);
+    PostMessage(GetParent(h), 0x0111 /* WM_COMMAND */, (IntPtr)(id & 0xFFFF) /* BN_CLICKED << 16 is 0 */, h);
+  }
 }
 
 public static class LinkAumid {
