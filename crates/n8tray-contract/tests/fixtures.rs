@@ -19,7 +19,7 @@ use n8tray_contract::{
 use serde_json::Value;
 
 fn spec_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../spec")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../spec/v2")
 }
 
 fn json_files(dir: &Path) -> Vec<PathBuf> {
@@ -177,7 +177,7 @@ fn examples_are_valid_manifests_named_after_their_id() {
 
 /// The codes in the table of spec section 11.
 fn spec_codes() -> BTreeSet<String> {
-    let spec = fs::read_to_string(spec_dir().join("contract-v2.md")).unwrap();
+    let spec = fs::read_to_string(spec_dir().join("../contract-v2.md")).unwrap();
     let section = spec
         .split("## 11. ")
         .nth(1)

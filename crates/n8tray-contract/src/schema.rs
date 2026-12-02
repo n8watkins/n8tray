@@ -1,20 +1,20 @@
-//! The contract's JSON Schemas, embedded from `spec/schema/` and compiled once.
+//! The contract's JSON Schemas, embedded from `spec/v2/schema/` and compiled once.
 
 use std::sync::LazyLock;
 
 use jsonschema::Validator;
 use serde_json::Value;
 
-/// `spec/schema/manifest.schema.json`.
-pub const MANIFEST: &str = include_str!("../../../spec/schema/manifest.schema.json");
-/// `spec/schema/status.schema.json`.
-pub const STATUS: &str = include_str!("../../../spec/schema/status.schema.json");
-/// `spec/schema/lease.schema.json`.
-pub const LEASE: &str = include_str!("../../../spec/schema/lease.schema.json");
-/// `spec/schema/action-result.schema.json`.
-pub const ACTION_RESULT: &str = include_str!("../../../spec/schema/action-result.schema.json");
-/// `spec/schema/modular-v1.schema.json`.
-pub const MODULAR_V1: &str = include_str!("../../../spec/schema/modular-v1.schema.json");
+/// `spec/v2/schema/manifest.schema.json`.
+pub const MANIFEST: &str = include_str!("../../../spec/v2/schema/manifest.schema.json");
+/// `spec/v2/schema/status.schema.json`.
+pub const STATUS: &str = include_str!("../../../spec/v2/schema/status.schema.json");
+/// `spec/v2/schema/lease.schema.json`.
+pub const LEASE: &str = include_str!("../../../spec/v2/schema/lease.schema.json");
+/// `spec/v2/schema/action-result.schema.json`.
+pub const ACTION_RESULT: &str = include_str!("../../../spec/v2/schema/action-result.schema.json");
+/// `spec/v2/schema/modular-v1.schema.json`.
+pub const MODULAR_V1: &str = include_str!("../../../spec/v2/schema/modular-v1.schema.json");
 
 fn compile(text: &str) -> Validator {
     let schema: Value = serde_json::from_str(text).expect("an embedded schema is valid JSON");

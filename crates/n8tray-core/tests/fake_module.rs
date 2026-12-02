@@ -28,7 +28,7 @@ fn fake_module() -> &'static Path {
                 "build",
                 "--locked",
                 "-p",
-                "n8tray-conformance",
+                "n8tray-fake-module",
                 "--bin",
                 "n8tray-fake-module",
                 "--message-format=json",

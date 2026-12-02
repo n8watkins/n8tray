@@ -1,6 +1,6 @@
 [package]
 name = "n8tray-contract"
-description = "The N8 Tray contract: types, JSON Schema validation and the conformance CLI."
+description = "The N8 Tray contract 2 types and validation, frozen for the host until the rename lane (lane 4b-2) replaces them."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
