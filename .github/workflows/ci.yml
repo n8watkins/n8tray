@@ -594,6 +594,7 @@ jobs:
           ls -laR "$RUNNER_TEMP/setups" "$RUNNER_TEMP/bad"
       - name: Install, refuse, update, safe mode and close for a setup, end to end
         shell: pwsh
+        timeout-minutes: 20
         run: |
           native\tests\update\native-update.ps1 -Old $env:OLD -OldVersion $env:OLD_VERSION `
             -Update $env:UPDATE -UpdateSig "$($env:UPDATE).sig" -UpdateVersion $env:UPDATE_VERSION `

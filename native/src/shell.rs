@@ -56,13 +56,11 @@ pub fn defer(f: impl FnOnce(&mut Shell) + Send + 'static) {
 /// as on Exit, then `main` takes the shell apart and exits. The loop ends
 /// even when no shell is installed yet.
 pub fn end_session() {
-    let posted = slint::invoke_from_event_loop(|| {
+    // An error means the event loop is gone: N8 Tray is exiting already.
+    let _ = slint::invoke_from_event_loop(|| {
         with(|s| s.shutdown());
         let _ = slint::quit_event_loop();
     });
-    if posted.is_err() {
-        // The event loop is gone: N8 Tray is exiting.
-    }
 }
 
 pub struct Shell {

@@ -40,6 +40,7 @@ mod ui {
 }
 
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use n8tray_core::PRODUCT_NAME;
@@ -165,20 +166,23 @@ fn main() {
     // failed until its event loop has run for update::HEALTHY_AFTER.
     keep_log(log_guard);
     let guard = update::begin_start(&folders);
-    // Safe mode, before anything else that could fail: after two failed
-    // starts, a newer signed version is installed even with checks off.
-    let rescue = guard
-        .as_ref()
-        .and_then(|g| update::run_safe_mode(&folders, g));
+    let counted = guard.is_some();
     let failed_before = guard.as_ref().map_or(0, |g| g.failed_before());
     *lock(&START) = guard;
     // A sign-out, restart or shut down, or an installer closing N8 Tray
     // through the Restart Manager, ends this process on purpose, however soon
-    // after the start: it stops as Exit does (Windows sends WM_ENDSESSION
-    // first).
+    // after the start, safe mode's check included: it stops as Exit does
+    // (Windows sends WM_ENDSESSION first).
     if !n8tray_platform::session::watch_end(on_session_end) {
         warn!("The end of the Windows session cannot be watched");
     }
+    // Safe mode, before anything else that could fail: after two failed
+    // starts, a newer signed version is installed even with checks off.
+    let rescue = if counted {
+        update::run_safe_mode(&folders, failed_before)
+    } else {
+        None
+    };
     if let Some(installer) = rescue {
         // No host has started, so nothing holds host.lock or the lease.
         match update::start_safe_mode_setup(&folders, installer) {
@@ -195,6 +199,9 @@ fn main() {
     update::cleanup_in_background();
 
     shell::install(folders.clone());
+    // From here `main` runs the event loop (or exits on an error first), so
+    // a stop posted to it is carried out.
+    LOOP_WILL_RUN.store(true, Ordering::SeqCst);
     match shell::start_host(&folders) {
         Ok(host) => shell::with(|s| s.set_host(host)),
         Err(e) => {
@@ -247,6 +254,7 @@ fn main() {
             EXIT_PANIC
         }
     };
+    EXITING.store(true, Ordering::SeqCst);
     // Take things apart here, while the other threads are alive: the host is
     // stopped and joined, the tray icon leaves the notification area, then
     // the single-instance name is released. Then leave without running the
@@ -303,19 +311,38 @@ fn ended_on_purpose() {
 /// the apps that hold it up; a stop takes a few milliseconds.
 const SESSION_END_LIMIT: Duration = Duration::from_secs(4);
 
+/// Whether `main` will run the event loop, so a stop posted to it is carried
+/// out: set once the shell is installed. Before that (safe mode's check, the
+/// start of its setup) no host or tray icon exists yet.
+static LOOP_WILL_RUN: AtomicBool = AtomicBool::new(false);
+/// Whether `main` has begun to exit (the event loop ended, or [`exit_now`]).
+static EXITING: AtomicBool = AtomicBool::new(false);
+
 /// The end of the Windows session, or an installer closing N8 Tray (on the
-/// session thread, while Windows waits). The UI thread stops as on Exit: the
-/// host stops (its lock and lease released, apps keep running), the tray
+/// session thread, while Windows waits).
+///
+/// Once the event loop runs (or is about to), the UI thread stops as on
+/// Exit: the host stops (its lock released, apps keep running), the tray
 /// icon goes, the log is written out and the process exits, which also ends
 /// this thread. It must not return before that: at the end of a session
-/// Windows may end the process as soon as it does. If the UI thread cannot
-/// (it is stuck, or still in safe mode's check before the event loop), the
-/// process exits from here after [`SESSION_END_LIMIT`].
+/// Windows may end the process as soon as it does. If the UI thread has not
+/// exited within [`SESSION_END_LIMIT`] (it is stuck), this thread exits the
+/// process, after a second wait if `main` is already taking things apart.
+///
+/// Before the event loop (safe mode's check, up to 2 min) nothing would
+/// carry out a posted stop and there is no host yet: the process exits from
+/// here at once. Either way the start is taken back, as an end on purpose.
 fn on_session_end(end: n8tray_platform::session::End) {
     info!("{end}; {PRODUCT_NAME} stops as on Exit");
-    shell::end_session();
-    std::thread::sleep(SESSION_END_LIMIT);
-    warn!("{PRODUCT_NAME} did not stop within {SESSION_END_LIMIT:?}; exiting now");
+    if LOOP_WILL_RUN.load(Ordering::SeqCst) {
+        shell::end_session();
+        std::thread::sleep(SESSION_END_LIMIT);
+        if EXITING.load(Ordering::SeqCst) {
+            // `main` is closing the shell and exits by itself.
+            std::thread::sleep(SESSION_END_LIMIT);
+        }
+        warn!("{PRODUCT_NAME} did not stop within {SESSION_END_LIMIT:?}; exiting now");
+    }
     exit_now(0);
 }
 
@@ -323,6 +350,7 @@ fn on_session_end(end: n8tray_platform::session::End) {
 /// is written out. Nothing else is taken apart: the caller has done what it
 /// needs (the update's hand-off removes the tray icon first).
 pub fn exit_now(code: i32) -> ! {
+    EXITING.store(true, Ordering::SeqCst);
     if code == 0 {
         ended_on_purpose();
     }

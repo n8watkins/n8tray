@@ -680,9 +680,15 @@ Lane `updater` of `docs/NATIVE-SWITCH.md` (sections 1 and 2): the native shell i
   CI tests it with a test build that fails its first two starts on purpose (`N8TRAY_TEST_FAIL_STARTS`, test builds only).
 - **The end of the session, and a setup closing N8 Tray, stop it as Exit does** (fixed 2026-12-01; at first the shell only took back the start count, so a setup's Restart Manager waited about 30 s for a copy whose host kept running).
   Both arrive as `WM_ENDSESSION` (a setup's with `ENDSESSION_CLOSEAPP`, after which Windows does not end the process by itself).
-  The session thread answers `WM_QUERYENDSESSION` at once; on `WM_ENDSESSION` it posts the stop to the UI thread, which stops the host (lock released, apps keep running) and ends the event loop, and `main` removes the tray icon, logs "exited (0)", takes back the start count, writes out the log and exits.
-  The session thread does not return meanwhile, since at a real sign-out Windows may end the process as soon as it does; if the UI thread has not finished within 4 s (stuck, or still in safe mode's check), the session thread exits the process itself, the end still counted as on purpose.
+  The watch starts right after the start is counted, before safe mode's check, so a sign-out or a setup during that check (up to 2 min) is answered too.
+  The session thread answers `WM_QUERYENDSESSION` at once.
+  On `WM_ENDSESSION`, once the shell is installed (so the event loop will run), it posts the stop to the UI thread, which stops the host (lock released, apps keep running) and ends the event loop, and `main` removes the tray icon, logs "exited (0)", takes back the start count, writes out the log and exits.
+  Before that (safe mode's check, or starting safe mode's setup) there is no host and no tray icon, and nothing would carry out a posted stop: the session thread takes back the start count, writes out the log and exits at once.
+  The session thread does not return meanwhile, since at a real sign-out Windows may end the process as soon as it does; if the UI thread has not exited within 4 s (another 4 s if `main` is already taking the shell apart), the session thread exits the process itself, the end still counted as on purpose.
   CI's Native update job runs a setup over a running copy that hosts a fake app and checks all of this.
+- **The setup closes only N8 Tray's own copies.** Tauri's template asked the Restart Manager to shut down every process that held `n8tray.exe` (`RmShutdown` with `RmForceShutdown`, and no `RmRestart`), which on a user's PC can end Explorer (reading the exe's icon) or a virus scanner and leave it down.
+  The native installer lists the holders (`RmGetList`), writes each one (name, Restart Manager type, pid) to `%TEMP%\<product> setup.log`, and shuts down, in a second session that names only those processes, the ones whose image is `$INSTDIR\n8tray.exe`; every other holder is left alone and does not count as a failure.
+  CI's Native update job checks that a PowerShell holding the exe open survives a setup, which still installs.
 
 ## D45. Release candidates go out through the beta feed, signed in a job of their own, from main only (2026-12-01)
 
