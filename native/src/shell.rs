@@ -80,9 +80,15 @@ pub struct Shell {
 pub fn start_host(folders: &Folders) -> Result<HostHandle, String> {
     let mut options = n8tray_core::host::Options::new(folders.clone());
     options.check_updates = true;
-    // The native shell never touches the sign-in entry: the installed app
-    // owns it until the switch (D33). `None` leaves it alone.
-    options.autostart_command = None;
+    // The sign-in entry follows the setting, as the Tauri app's does: the
+    // same value, `"<this exe>" --autostart`, so the entry 0.6.x wrote for
+    // the same install folder is already ours (D47). A home of its own
+    // (`N8TRAY_HOME`, tests) never touches the real entry.
+    if !folders.isolated {
+        options.autostart_command = std::env::current_exe()
+            .ok()
+            .map(|exe| n8tray_platform::autostart::command_for(&exe, &["--autostart"]));
+    }
     n8tray_core::host::start(options, |event| defer(move |s| s.on_event(event)))
         .map_err(|e| e.to_string())
 }
@@ -325,10 +331,11 @@ impl Shell {
         match crate::tray::clicked(id) {
             // As today: the window opens on the status details.
             Clicked::Status => self.show_view(View::Details, "", None),
-            Clicked::SignIn => match crate::tray::sign_in_command(snapshot.as_deref()) {
-                Some(command) => self.send(command),
-                None => info!("Start at sign-in stays with the installed N8 Tray (D33)"),
-            },
+            Clicked::SignIn => {
+                if let Some(command) = crate::tray::sign_in_command(snapshot.as_deref()) {
+                    self.send(command);
+                }
+            }
             Clicked::Settings => self.open_host("settings"),
             Clicked::Folder => self.open_host("folder"),
             Clicked::Log => self.open_host("log"),
@@ -353,18 +360,9 @@ impl Shell {
     }
 
     /// Install update, from the window or the tray menu: downloads, verifies
-    /// and installs the available update (`crate::update`). Until lane
-    /// `switch` that needs `N8TRAY_UPDATE_FEED`; without it the release page
-    /// opens, as before.
+    /// and installs the available update (`crate::update`) from the channel's
+    /// feeds.
     pub fn install_update(&mut self) {
-        if !crate::update::installs_enabled() {
-            info!("Installing in place waits for the switch (D33); opening the release page");
-            match commands::open_update(self.latest.as_deref()) {
-                Ok(url) => crate::open::open(&url),
-                Err(e) => warn!("Install update: {e}"),
-            }
-            return;
-        }
         let Some(host) = &self.host else {
             warn!("Install update: the host is not running");
             return;

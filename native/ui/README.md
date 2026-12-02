@@ -88,15 +88,15 @@ A reply comes back on the UI thread to a closure that gets the window's models (
 
 | Kind | Call | Example |
 |---|---|---|
-| A setting, N8 Tray's or an app's | `send(Intent::Setting { key, on, app })` | `Intent::Setting { key: "pinned".into(), on: false, app: Some(id) }`; keys: `notifications`, `checkUpdates`, `betaUpdates`, `compact` (no app), and `launchAtSignIn`, refused while the installed N8 Tray owns the sign-in entry (D33); `enabled`, `autoStart`, `hosted`, `pinned` (an app) |
+| A setting, N8 Tray's or an app's | `send(Intent::Setting { key, on, app })` | `Intent::Setting { key: "pinned".into(), on: false, app: Some(id) }`; keys: `notifications`, `checkUpdates`, `betaUpdates`, `compact` (no app), and `launchAtSignIn` (the host writes the sign-in entry from it, D47); `enabled`, `autoStart`, `hosted`, `pinned` (an app) |
 | The window height | `send(Intent::WindowHeight(name))` | `Intent::WindowHeight("medium".into())`; `short`, `medium` or `tall` |
 | An app's memory warning | `send(Intent::MemoryWarning { app, mb })` | `Intent::MemoryWarning { app: id, mb: Some(1024) }`, in MiB, or `mb: None` to turn it off (D38); refused for an app the snapshot does not have and outside 16 MB to 1 TB (`settings::MEMORY_WARNING_MB`) |
 | A host command | `send(Intent::HostCommand(name))` | `Intent::HostCommand("checkUpdates".into())`; or `reloadSettings` |
-| The footer's sign-in switch | `send(Intent::ToggleSignIn)` | turns Start at sign-in the other way, while the native shell may (D33) |
+| The footer's sign-in switch | `send(Intent::ToggleSignIn)` | turns Start at sign-in the other way; the host writes the sign-in entry from the setting, except in a home of its own (D47) |
 | An app's action | `send(Intent::Action { app, action, component })` | `Intent::Action { app: id, action: "stop".into(), component: None }`; armed by the first press when it asks to confirm, shown armed on the next fill (`ctx.confirms`). A row's button carries both ids: `RowData.action-id` (set by `rows::row_data`) comes back in `RowList.act(id, action)`, so a view keeps no map of its own |
 | One of N8 Tray's targets | `send(Intent::OpenHost(target))` | `Intent::OpenHost(HostTarget::Log)`; `Log`, `Folder`, `SettingsFile`, `ReleasePage` (`HostTarget::from_name("log")`) |
 | An app's item | `send(Intent::OpenItem { app, kind, key })` | `Intent::OpenItem { app: id, kind: "open".into(), key: "logs".into() }`; `kind` `open` (by key) or `menu` (by index) |
-| Install an update, or try again | `send(Intent::InstallUpdate)` | opens the release page until the native shell installs in place (D27) |
+| Install an update, or try again | `send(Intent::InstallUpdate)` | downloads, verifies and installs it in place (`Shell::install_update`, D44, D47) |
 | A history | `history(of, range, done)` | `history(HistoryOf::App(id), Range::Day, \|ui, reply\| fill_chart(ui, reply))`; `HistoryOf::All` is every app shown in N8 Tray, then N8 Tray; read on a worker thread; compare `reply.of` and `reply.range` with what shows now |
 | Recent warnings | `ctx.warnings` | `for w in ctx.warnings { .. }` in `fill`, newest first (`intent::warnings()` in the window; a shot's `stage` sets them in a picture) |
 | The status text | `status_text(snapshot)` | what Copy status copies, today's `report.rs` |
@@ -123,7 +123,7 @@ Their app icons are relative to the spec's examples (`icons/voicedock.svg`, as t
 - The "more" line (`MoreLine`), words only, with `more.text`, only when `more` is present; it opens All apps (`Nav.go(View.all-apps, "")`).
 - The divider, then N8 Tray's own row: an `AppRow` with the id `n8tray`, so it stays in the arrow-key order, line "This app", its private memory and window memory as today; it opens the status details.
 - An empty hub says today's "No apps yet." line.
-- Bottom bar: the sign-in box (`Intent::ToggleSignIn`, a box in both states, disabled with today's tooltip when `signInForeign` or a settings error, and refused by the shell while `tray::SIGN_IN_EDITABLE` is false, D33), History, Log.
+- Bottom bar: the sign-in box (`Intent::ToggleSignIn`, a box in both states, disabled with today's tooltip when `signInForeign` or a settings error), History, Log.
 - Approved differences: the more line and the main-view filter (D32); Compact rows (D35); the status card is gone, its words are in the title bar.
 
 ### Pinned apps: All apps (no counterpart today; approved 2026-11-25, D32)
@@ -155,7 +155,7 @@ Their app icons are relative to the spec's examples (`icons/voicedock.svg`, as t
 ### Settings and About (copies `Settings.tsx`)
 
 - Settings: Back, "Settings", Close; the N8 Tray group (`ToggleRow`s for `notifications`, `checkUpdates`, `betaUpdates`, and Check now with `Intent::HostCommand("checkUpdates")`), "Shown in N8 Tray" (`hosted` per app), and the files links (settings file, Reload, folder, log).
-  Start at sign-in shows its state from `settings.launchAtSignIn` and is disabled, with today's tooltip wording for a locked entry, while `tray::SIGN_IN_EDITABLE` is false: `Intent::ToggleSignIn` and `Intent::Setting { key: "launchAtSignIn", .. }` are both refused then, so the native build never rewrites the installed N8 Tray's sign-in entry (D33).
+  Start at sign-in shows its state from `settings.launchAtSignIn` and is disabled, with today's hint for a locked entry, only when another program made the entry (`signInForeign`); since the switch the native shell owns the entry (D47).
 - New, approved (D35): Compact, a switch (`Intent::Setting { key: "compact", .. }`, Normal by default), and Window height, a three-way choice Short (400, the default), Medium (500) and Tall (600) (`Intent::WindowHeight`).
   The shell applies both from the snapshot on every fill and reveal (`Theme.compact`, `Theme.height-limit`) and fits the window; the view only draws them from `settings.compact` and `settings.windowHeight`.
 - About: Back, "About N8 Tray", Close; today's version line (`N8 Tray <version>`, the end of `Settings.tsx`) on a view of its own, with the release page (`Intent::OpenHost(HostTarget::ReleasePage)`) when an update names one.

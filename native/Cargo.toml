@@ -1,12 +1,13 @@
-# The native shell is a workspace of its own, with its own Cargo.lock, until
-# it replaces the Tauri app: its dependencies (Slint, a newer tray-icon) never
-# change the lockfile or the features of the app that ships (D33). Its path
-# dependencies stay members of the root workspace.
+# The native shell is a workspace of its own, with its own Cargo.lock: its
+# dependencies (Slint, a newer tray-icon) never change the lockfile or the
+# features of the Tauri app, which stays in the repo as the rollback build
+# until it is deleted (D33, D46, D47). Its path dependencies stay members of
+# the root workspace.
 [workspace]
 
 [package]
 name = "n8tray-native"
-description = "N8 Tray's native shell: the tray icon, its menu and a Slint window around n8tray-core's host, with no WebView."
+description = "N8 Tray for Windows: the tray icon, its menu and a Slint window around n8tray-core's host, with no WebView."
 # Not released on its own: the exe's version resource takes the root
 # workspace's version, which release-kit keeps (build.rs).
 version = "0.0.0"
@@ -27,8 +28,12 @@ unsafe_code = "deny"
 [lints.clippy]
 all = { level = "warn", priority = -1 }
 
+# The exe users get since the switch: `n8tray.exe`, the name 0.6.x's sign-in
+# entry, Start menu shortcut and update restart all use (docs/DECISIONS.md,
+# D47). The package keeps its name, so the crate stays apart from the Tauri
+# app's (`n8tray`, in the root workspace).
 [[bin]]
-name = "n8tray-native"
+name = "n8tray"
 path = "src/main.rs"
 
 # The shipped build links the software renderer only (docs/DECISIONS.md, D41).

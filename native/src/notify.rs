@@ -76,7 +76,7 @@ pub fn show(folders: &Folders, title: &str, body: &str) {
     let spawned = std::thread::Builder::new().name("toast".into()).spawn(move || {
         prepare(isolated);
         match toast::show(aumid, &title, &body) {
-            Ok(Shown::Shown) => info!("Notification shown: {title}: {body}"),
+            Ok(Shown::Shown) => info!("Notification shown (sender {aumid}): {title}: {body}"),
             Ok(Shown::Blocked(why)) => {
                 info!("Notification not shown ({why} for {aumid}): {title}: {body}")
             }

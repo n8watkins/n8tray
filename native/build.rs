@@ -70,6 +70,10 @@ fn embed_windows_resources() {
     let icon = path(manifest_dir.join("../app/src-tauri/icons/icon.ico"));
     let manifest = path(manifest_dir.join("assets/n8tray-native.manifest"));
     println!("cargo:rerun-if-changed=../app/src-tauri/icons/icon.ico");
+    // The exe is `n8tray.exe`, the name the sign-in entry, the shortcut and
+    // an update's restart use (D47). InternalName stays `n8tray-native`:
+    // it is how a test tells a release build of this shell from the Tauri
+    // app's exe of the same name (native/tests/bridge/bridge.ps1).
 
     let rc = format!(
         r#"#include <winver.h>
@@ -93,7 +97,7 @@ BEGIN
       VALUE "FileVersion", "{version}"
       VALUE "InternalName", "n8tray-native"
       VALUE "LegalCopyright", "Copyright (c) 2026 n8builds.dev"
-      VALUE "OriginalFilename", "n8tray-native.exe"
+      VALUE "OriginalFilename", "n8tray.exe"
       VALUE "ProductName", "{product}"
       VALUE "ProductVersion", "{version}"
     END

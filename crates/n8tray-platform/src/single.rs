@@ -55,6 +55,28 @@ pub fn is_running(name: &str) -> bool {
     imp::is_running(name)
 }
 
+/// What [`tauri_copy_exit`] found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TauriCopy {
+    /// No copy of the Tauri app runs in this session.
+    None,
+    /// One ran, was asked to exit, and has.
+    Exited,
+    /// One still runs after the wait; `asked` is false when its message
+    /// window was not found, so it was never asked.
+    StillRunning { asked: bool },
+}
+
+/// Asks a running copy of a Tauri app built with
+/// tauri-plugin-single-instance 2.4 and `identifier` to exit, as a later
+/// copy started with `--exit` would, and waits up to `wait` for it to go.
+/// Its names come from the identifier: the mutex `<identifier>-sim`, the
+/// window class `-sic` and the window `-siw`. Elsewhere than Windows there
+/// is nothing to find.
+pub fn tauri_copy_exit(identifier: &str, wait: Duration) -> TauriCopy {
+    imp::tauri_copy_exit(identifier, wait)
+}
+
 /// Passes a request to the running copy. Returns whether one runs; for
 /// [`Request::Exit`] it then waits up to `wait` for that copy to end, and
 /// returns false if it is still there.
@@ -92,11 +114,15 @@ mod imp {
     pub fn send(_name: &str, _request: Request, _wait: Duration) -> bool {
         false
     }
+
+    pub fn tauri_copy_exit(_identifier: &str, _wait: Duration) -> super::TauriCopy {
+        super::TauriCopy::None
+    }
 }
 
 #[cfg(windows)]
 mod imp {
-    pub use crate::win::single::{Acquired, Inner, acquire, is_running, send};
+    pub use crate::win::single::{Acquired, Inner, acquire, is_running, send, tauri_copy_exit};
 }
 
 #[cfg(test)]

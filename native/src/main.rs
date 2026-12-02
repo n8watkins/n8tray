@@ -1,8 +1,9 @@
-//! N8 Tray's native shell (lane N0): the same host as the Tauri app, the
-//! same tray icon and menu, and a Slint window with no WebView. It runs
-//! next to the installed app as `n8tray-native.exe` until the switch, only
-//! in a home of its own, with a single-instance name of its own
-//! (docs/DECISIONS.md, D33).
+//! N8 Tray for Windows, the native shell: the same host as the Tauri app,
+//! the same tray icon and menu, and a Slint window with no WebView
+//! (docs/DECISIONS.md, D33). Since the switch (D47) it is what users get, as
+//! `n8tray.exe` in the install folder 0.6.x used: it runs in the user's real
+//! folders, owns the sign-in entry and installs its own updates. A home of
+//! its own (`N8TRAY_HOME`) is still there for tests.
 //!
 //! The crate denies unsafe code and each of its own modules forbids it;
 //! only Slint's generated code (`ui`) may allow it.
@@ -21,7 +22,7 @@ compile_error!(
 mod args;
 mod badge;
 mod commands;
-mod home;
+mod leftovers;
 mod life;
 mod logs;
 mod notify;
@@ -50,15 +51,15 @@ use tracing::{error, info, warn};
 
 /// The renderer when `N8TRAY_RENDERER` names none (D33).
 const DEFAULT_RENDERER: &str = "software";
-/// The exit code when the home is not one of the native shell's own.
-const EXIT_NOT_ISOLATED: i32 = 3;
 /// The exit code after a panic on the UI thread.
 const EXIT_PANIC: i32 = 101;
+/// How long a running copy of the Tauri app (0.6.x) gets to exit.
+const TAURI_EXIT_WAIT: Duration = Duration::from_secs(15);
 
 #[cfg(not(windows))]
 fn main() {
     gallery();
-    eprintln!("n8tray-native runs on Windows only for now; use the Tauri app (n8tray) here.");
+    eprintln!("{PRODUCT_NAME} runs on Windows only (docs/DECISIONS.md, D46).");
     std::process::exit(2);
 }
 
@@ -79,26 +80,14 @@ fn gallery() {
 fn main() {
     gallery();
     let args = args::parse(std::env::args().skip(1));
-    // Before anything is written, the log and `--import-settings` included.
-    let home = match home::isolated_home(
-        std::env::var_os("N8TRAY_HOME").as_deref(),
-        home::real_base().as_deref(),
-    ) {
-        Ok(home) => home,
-        Err(refusal) => {
-            eprintln!("{PRODUCT_NAME}: {refusal}");
-            std::process::exit(EXIT_NOT_ISOLATED);
-        }
+    // The user's folders, as the Tauri app reads them: `N8TRAY_HOME` puts
+    // everything under one folder (tests), and `N8TRAY_RUN_DIR` and
+    // `N8TRAY_MODULES_DIR` override the two folders apps share (spec 2).
+    let Some(folders) = Folders::from_env() else {
+        eprintln!("{PRODUCT_NAME}: no home folder; set USERPROFILE or LOCALAPPDATA");
+        std::process::exit(2);
     };
-    // Everything under that home, whatever N8TRAY_RUN_DIR and
-    // N8TRAY_MODULES_DIR say: they could name the real folders.
-    let folders = Folders::under(&home);
     let log_guard = logs::init(&folders.logs);
-    for name in ["N8TRAY_RUN_DIR", "N8TRAY_MODULES_DIR"] {
-        if std::env::var_os(name).is_some_and(|v| !v.is_empty()) {
-            warn!("{name} is ignored: the native shell keeps everything under N8TRAY_HOME");
-        }
-    }
     // A panic on any thread goes to the log with where it happened (the app
     // has no console); the host thread then shows it and starts again.
     let default_hook = std::panic::take_hook();
@@ -160,6 +149,13 @@ fn main() {
     if !instance.checked() {
         warn!("Could not tell whether another copy runs; starting as the first one");
     }
+    // A copy of the Tauri app (0.6.x) that still runs in this session (a
+    // failed exit, a copy started by hand) holds the host lock and its own
+    // tray icon: it is asked to exit, as a later copy of it started with
+    // `--exit` would, before this copy is counted or hosts anything.
+    if !folders.isolated && !ask_tauri_copy_to_exit() {
+        exit_now(1);
+    }
 
     // Counted only by the copy that holds the single-instance name: a launch
     // that forwards to the running copy never counts. A start counts as
@@ -209,6 +205,8 @@ fn main() {
             exit_now(1);
         }
     }
+    // The Tauri window's WebView data, which this shell never uses.
+    leftovers::remove_webview_data_in_background(&folders);
     // The tray icon needs the event loop; it is created on its first turn.
     shell::defer(|s| s.create_tray());
     if args.show {
@@ -230,10 +228,15 @@ fn main() {
         }
     });
     info!(
-        "{PRODUCT_NAME} {} started (native shell, {} renderer, home {}){}",
+        "{PRODUCT_NAME} {} started (native shell, {} renderer, {} {}){}",
         n8tray_core::VERSION,
         renderer(),
-        home.display(),
+        if folders.isolated {
+            "home of its own"
+        } else {
+            "home"
+        },
+        folders.base().display(),
         if args.autostart { " at sign-in" } else { "" }
     );
 
@@ -416,8 +419,35 @@ fn select_backend() -> Result<(), slint::PlatformError> {
         .select()
 }
 
-/// The single-instance name: one per N8 Tray home, and never the installed
-/// Tauri app's, so both run side by side and two test homes never meet.
+/// Asks a copy of the Tauri app (0.6.x) still running in this session to
+/// exit (`n8tray_platform::single::tauri_copy_exit`). False when one still
+/// runs after [`TAURI_EXIT_WAIT`]: it holds the host lock, so this copy
+/// cannot host and ends without counting as a failed start.
+fn ask_tauri_copy_to_exit() -> bool {
+    use n8tray_platform::single::TauriCopy;
+    match single::tauri_copy_exit(leftovers::TAURI_IDENTIFIER, TAURI_EXIT_WAIT) {
+        TauriCopy::None => true,
+        TauriCopy::Exited => {
+            info!("Asked the running {PRODUCT_NAME} (the Tauri app) to exit; it did");
+            true
+        }
+        TauriCopy::StillRunning { asked } => {
+            error!(
+                "The {PRODUCT_NAME} Tauri app still runs{}; this copy ends",
+                if asked {
+                    " after it was asked to exit"
+                } else {
+                    " and could not be asked to exit"
+                }
+            );
+            false
+        }
+    }
+}
+
+/// The single-instance name: one per N8 Tray home, and never the Tauri
+/// app's (0.6.x), so two test homes never meet; the Tauri app's own names
+/// are checked once at start ([`ask_tauri_copy_to_exit`]).
 pub fn instance_name(folders: &Folders) -> String {
     let key = folders
         .run
