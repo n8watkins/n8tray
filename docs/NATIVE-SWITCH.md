@@ -1,12 +1,21 @@
 # The native switch and the Traybay rename
 
-This is the plan for four things: N8 Tray's native Slint window replacing the Tauri app on Windows, the first macOS and Linux releases of the Tauri app, the rename of both to Traybay, and the release machinery that makes all of it safe.
+> **2026-12-01: Traybay is Windows-only (D46).**
+> The owner dropped the Tauri app for macOS and Linux: "can't we just drop the tauri element of traybay and just make this a windows only thing and speedline this".
+> This supersedes the 2026-11-29 plan below to ship the Tauri app on macOS and Linux.
+> Section 3's macOS and Linux shell work, section 4 "First macOS and Linux releases", lane M1 `tauri-catch-up` (not started), lane M2 `bundles` (already merged in #79; its jobs are deleted by lane 5), M3 `parity-list` upkeep, 5a `shell-common`, 5b `feeds-per-system`, 4c `first-mac-linux` and the macOS and Linux parts of `site-copy` are **cut**.
+> The text of those parts stays below, marked "Cut", so a later Mac or Linux version can start from it.
+> The update bridge (3d), `rc-channel`, `switch`, `contract-v3`, `rename` and the app lanes A1 to A4 stay.
+> Lane 5 `retire-tauri-windows` now deletes the whole Tauri app (`app/`) and its CI jobs.
+> A Mac or Linux version can be requested by opening a GitHub issue on n8watkins/n8tray.
+
+This is the plan for three things: N8 Tray's native Slint window replacing the Tauri app on Windows, the rename to Traybay, and the release machinery that makes all of it safe.
 It is a plan, not the build: nothing here is done yet unless it says so.
 It follows the owner's approved plan (stages 2 to 5) and the defaults he has already taken; his choices on the points that were open, all taken on 2026-11-30, are in "Decisions for the owner" at the end.
+Where this document still mentions macOS or Linux, it is describing the earlier plan and the part is marked "Cut".
 
-The owner's decision of 2026-11-29 sets the shape: Windows gets the native Slint app, and macOS and Linux keep the Tauri app for good, as Traybay.
-He does not want native Mac and Linux versions built, and he wants all three systems offered and said so clearly in the repo and on the website.
-So the Tauri app is never deleted; only its Windows build retires, after the native one has had its stable stretch.
+The owner's decision of 2026-11-29 set the shape: Windows gets the native Slint app, and macOS and Linux keep the Tauri app, as Traybay.
+Superseded on 2026-12-01: Traybay is Windows-only, and the Tauri app is deleted after the switch is confirmed (owner step 6).
 
 His second decision of that day sets the rename: "Everything should be renamed. Nothing should be n8tray. n8 tray is dead."
 So the rename covers the data folders, the contract (which becomes contract 3), its crates and tools, and the owner's four apps that use the contract, on all three systems, with the old name left only in migration code that is later removed, and in history.
@@ -24,7 +33,7 @@ If main has moved when you start a lane, check the references you rely on first.
 - Until the switch the native shell runs only in a home of its own, never writes the sign-in entry and opens the release page instead of installing updates (D33).
 - The native shell shows the host's notifications as Windows toasts (lane `notify`; amendment to D33).
 
-The stages, from the owner's plan, with the macOS and Linux work added:
+The stages, from the owner's plan (stage 4c, the macOS and Linux releases, is cut):
 
 | Stage | What | Whose word ends it |
 |---|---|---|
@@ -32,8 +41,8 @@ The stages, from the owner's plan, with the macOS and Linux work added:
 | 3 | Release machinery and the update bridge test: old app to new, new back to old | CI |
 | 4 | The switch on Windows: the owner installs a release candidate over his own copy first | The owner's go word |
 | 4b | The rename to Traybay, on every system, with contract 3 (R1, this plan recommends its own release right after the switch; decision 1), then the owner's apps on contract 3, then the end of the contract 2 bridge (R2) and of the migration code (R3) | The owner's go word for each release |
-| 4c | The first macOS and Linux releases of the Tauri app, as Traybay (prepared in parallel from stage 2 on; released after 4b, decision 5) | The owner's go word |
-| 5 | Retire the Tauri app's Windows build after the native one's stable stretch; the Tauri app stays for macOS and Linux | The owner's word |
+| 4c | Cut (D46): the first macOS and Linux releases of the Tauri app | - |
+| 5 | Delete the Tauri app (`app/`) and its CI jobs once the switch is confirmed | The owner's word (owner step 6) |
 
 ## 1. What exists and what is missing
 
@@ -129,7 +138,7 @@ Other places that carry the name, none of them a contract user:
 - the owner's ops notes (`~/ops/STATUS.md`, `HANDOFF.md`; older handoffs are history), a test string in `~/dotfiles/home/.claude/hooks/confirm-destructive-git.test.sh`, a vocabulary sample in Scribe (`app/src/lib/promptBudget.test.ts:19`), a reference page in Pulse (`docs/reference/panel-preview.html`), and the agents' memory files;
 - the password store entries under `n8tray/` (names only; the owner's to move).
 
-### macOS and Linux
+### macOS and Linux (cut, D46: not needed any more)
 
 - The Tauri app compiles and passes its tests on macOS and Linux, and its real window is driven by WebDriver on Linux (`tauri-driver`, `ci.yml:252`); WKWebView has no WebDriver, so on macOS only the build and the unit tests run.
 - `tauri.conf.json` bundles only `nsis`: there is no dmg, AppImage or deb, and no macOS signing setting.
@@ -213,17 +222,20 @@ A new CI job, Bridge (Windows), next to today's Update job and built the same wa
 The job runs on pull requests that touch `native/`, the installer, `app-release.yml` or the update code, and on the release candidate's commit.
 Its old-to-new run stays after stage 5 too, building from the `v0.6.0` tag, for as long as any 0.6.x install may still be out there: it is the only proof that those installs can still reach the current release.
 
-## 3. Two shells: native on Windows, Tauri on macOS and Linux
+## 3. One shell: native on Windows (the two-shell plan is cut)
 
-From the switch on, Traybay has two shells around one host:
+Cut (D46, 2026-12-01): the macOS and Linux shell work in this section.
+From the switch on, Traybay has one shell, `native/` (Slint, no WebView, window in `native/ui`), on Windows only.
+The Tauri app is deleted by lane `retire-tauri-windows` after the switch is confirmed.
+The rest of this section is the earlier two-shell plan, kept for history and for a Mac or Linux version that may come back on request.
 
 | System | Shell | Window | Ships from |
 |---|---|---|---|
 | Windows | `native/` (Slint, no WebView) | `native/ui` | the switch (stage 4) |
-| macOS | `app/src-tauri` (Tauri 2, WKWebView) | `app/ui` | its first release (stage 4c) |
-| Linux | `app/src-tauri` (Tauri 2, WebKitGTK) | `app/ui` | its first release (stage 4c) |
+| macOS | Cut | Cut | Cut |
+| Linux | Cut | Cut | Cut |
 
-### What is shared, and what keeps them in step
+### What is shared, and what keeps them in step (cut)
 
 - **One host.** Both shells run `n8tray-core`'s host with the same settings file, snapshot, commands, history, lease and contract; neither shell decides anything the host decides (D25).
   A fix in the core reaches every system in the next release that builds it.
@@ -233,25 +245,30 @@ From the switch on, Traybay has two shells around one host:
 - **One list of settings and commands.** Each shell has a test of the setting keys it accepts (D35, D38 started this for `compact` and `pinned`); after `shell-common` it is one list with each shell's declared exceptions, so a setting the Windows window has and the Tauri window lacks is a visible, deliberate line.
 - **Two workspaces, for good.** The native crate keeps its own `Cargo.lock` (D33): Slint's and Tauri's dependency trees conflict, and with the Tauri app staying there is no point where one lock could hold both.
 
-### Which features land where first
+### Which features land where first (cut)
 
 - **New features land on Windows first**, in the native window, as the owner said.
 - **macOS and Linux get fixes and a slower pace:** a core fix reaches them at once, and a window feature reaches the Tauri window in a port lane later, in batches.
 - `docs/PARITY.md` (added by lane `parity-list`) lists every window feature with the shell that has it and the release it came in, so the repo and the website can say exactly what each system has.
 - What the Tauri window lacks today and needs before its first macOS and Linux release is in "First macOS and Linux releases", lane `tauri-catch-up`.
 
-### What retiring the Windows Tauri build means (stage 5)
+### What retiring the Tauri app means (stage 5, changed by D46)
 
-Stage 5 no longer deletes the Tauri app; it stops building it for Windows, after the native shell's stable stretch and the owner's word.
+Stage 5 deletes the Tauri app (`app/`), after the switch is confirmed (owner step 6).
 
-- **App release** stops building the Tauri Windows installer; the Windows job builds only the native one.
-- **CI:** the Tauri jobs (Lint, Test, Window, App) drop `windows-latest` from their matrix and keep `ubuntu-latest` and `macos-latest`; the Update (Windows) job, which updates Tauri to Tauri on Windows, goes; the Bridge job drops its new-to-old (rollback to Tauri) run and keeps old-to-new from `v0.6.0`.
-  `Lint (Windows)` stays, with the Tauri crate excluded (`--exclude`, as `check:no-app` does), for the shared crates' Windows code, which the native shell uses.
-- **Code:** the Tauri app's Windows-only parts go (`webviewInstallMode`, the NSIS settings in `tauri.conf.json`, the WebView2 arguments of D19, the DWM frame correction of D25, the Windows budget enforcement in `scripts/tray-budget.mjs`); the shared crates keep their Windows code for the native shell.
+- **App release** builds only the native Windows installer.
+- **CI:** the Tauri jobs (Lint, Test, Window, App, Update (Windows)) and the Bundles (Linux) and Bundles (macOS) jobs merged in #79 are deleted, with `app/` itself; the Bridge job drops its new-to-old (rollback to Tauri) run and keeps old-to-new from `v0.6.0`.
+  `Lint (Windows)` stays, with the Tauri crate gone from the workspace, for the shared crates' Windows code, which the native shell uses.
+- **Code:** `app/src-tauri`, `app/ui` and everything that only they use go (the WebView2 arguments of D19, the DWM frame correction of D25, the Tauri-only parts of `scripts/tray-budget.mjs`); the shared crates keep their Windows code for the native shell.
+  The macOS and Linux branches of the shared crates (`autostart.rs`, process snapshots, containers) can go in the same lane or a later one.
 - **Rollback:** from then on a Windows rollback is a native fix release, never the Tauri app.
-- `native/scripts/check-release.mjs` checks that the Windows installer carries no Tauri or WebView code, and that the macOS and Linux bundles carry no native file.
+- `native/scripts/check-release.mjs` checks that the Windows installer carries no Tauri or WebView code.
+- `docs/PARITY.md` is frozen from D46 on and can be deleted with the Tauri app.
 
-## 4. First macOS and Linux releases
+## 4. First macOS and Linux releases (cut, D46)
+
+Cut on 2026-12-01: Traybay is Windows-only, so none of this section is built.
+It is kept as the starting point if a Mac or Linux version is requested later through a GitHub issue.
 
 ### Formats
 
@@ -306,7 +323,7 @@ The owner has no Apple Developer membership, so the Mac app cannot carry a Devel
 
 - The preparation runs in parallel with stages 2 and 3, because it touches only `app/`, the core's feed choice and new CI jobs: lanes `tauri-catch-up`, `bundles`, `parity-list`.
 - The feed split (`feeds-per-system`) lands after the switch, because the switch rewrites `app-release.yml` first.
-- The first macOS and Linux release comes after the rename (decision 5), so those systems start as Traybay with nothing to migrate: no `N8 Tray.app` to rename in place, no LaunchAgent or `.desktop` file to move, no bundle id to change.
+- Cut (D46): the first macOS and Linux release comes after the rename (decision 5), so those systems start as Traybay with nothing to migrate: no `N8 Tray.app` to rename in place, no LaunchAgent or `.desktop` file to move, no bundle id to change.
 - They go to the beta channel first (`traybay-beta-macos.json`, `traybay-beta-linux.json`), then stable on the owner's word.
 - They speak contract 3 from the start and have no migration code: nothing named N8 Tray ever existed on those systems.
 
@@ -318,7 +335,8 @@ So the rename covers every name on every system: both shells, the installers and
 The old name may remain in exactly two places: the migration code that finds old installs, and history ("Where the old name may remain").
 
 Renaming the contract's folders, environment variables and placeholders changes what every app must do, so it is a new contract major (spec 10): **contract 3**, which is contract 2 with the names changed and nothing else.
-Only Windows has installs to migrate, because macOS and Linux start after the rename (decision 5).
+Only Windows has installs to migrate, and from D46 only Windows exists.
+Every macOS and Linux row in the tables below is not needed (cut).
 
 ### What changes
 
@@ -326,13 +344,13 @@ Only Windows has installs to migrate, because macOS and Linux start after the re
 |---|---|---|
 | Product name (window, tray menu, tooltip, Copy status, notifications, logs) | N8 Tray | Traybay (`view::PRODUCT` and one constant in the core for its texts) |
 | Repo | `n8watkins/n8tray` | `n8watkins/traybay` (GitHub rename, which redirects) |
-| Host crates | `n8tray-core`, `n8tray-platform`, `n8tray` (Tauri), `n8tray-native`, and `n8tray-shell` once lane `shell-common` adds it | `traybay-core`, `traybay-platform`, `traybay-tauri`, `traybay-native`, `traybay-shell` |
-| Binary | `n8tray.exe` (Windows); `n8tray` in the Tauri builds | `traybay.exe` (native); `traybay` (Tauri, macOS and Linux) |
-| Tauri `productName` and `identifier` | `N8 Tray`, `com.n8watkins.n8tray` | `Traybay`, `dev.n8builds.traybay` (the macOS bundle id and the notification id on every system) |
-| macOS app and its files | (never released) | `Traybay.app` in Applications, `Traybay_<v>_universal.dmg`, `Traybay.app.tar.gz` |
-| macOS sign-in entry | `~/Library/LaunchAgents/com.n8watkins.n8tray.plist`, label `com.n8watkins.n8tray` (`autostart.rs`, never released) | `dev.n8builds.traybay.plist`, label `dev.n8builds.traybay` |
-| Linux packages | (never released) | `Traybay_<v>_amd64.AppImage`, a deb package named `traybay` |
-| Linux sign-in entry and menu entry | `$XDG_CONFIG_HOME/autostart/n8tray.desktop`, `Name=N8 Tray` (never released) | `traybay.desktop`, `Name=Traybay` |
+| Host crates | `n8tray-core`, `n8tray-platform`, `n8tray` (Tauri), and `n8tray-native` (`n8tray-shell` is not added: lane `shell-common` is cut) | `traybay-core`, `traybay-platform`, `traybay-native`; `n8tray` (Tauri) goes with the Tauri app |
+| Binary | `n8tray.exe` (Windows); `n8tray` in the Tauri builds | `traybay.exe` (native); the Tauri app is deleted (D46) |
+| Tauri `productName` and `identifier` | `N8 Tray`, `com.n8watkins.n8tray` | Not needed after the Tauri app is deleted; `dev.n8builds.traybay` stays the notification id |
+| macOS app and its files | Not needed (cut, D46) | Not needed (cut, D46) |
+| macOS sign-in entry | Not needed (cut, D46) | Not needed (cut, D46) |
+| Linux packages | Not needed (cut, D46) | Not needed (cut, D46) |
+| Linux sign-in entry and menu entry | Not needed (cut, D46) | Not needed (cut, D46) |
 | Install folder | `%LOCALAPPDATA%\N8 Tray` | `%LOCALAPPDATA%\Programs\Traybay` (the data folder is `%LOCALAPPDATA%\Traybay`, below) |
 | Installer and update files | `N8Tray_<v>_x64-setup.exe`, `.sig`, `N8Tray_<v>_SHA256SUMS.txt` | `Traybay_<v>_x64-setup.exe` and so on |
 | Installed-apps entry | N8 Tray, publisher n8builds.dev | Traybay, publisher n8builds.dev |
@@ -340,11 +358,11 @@ Only Windows has installs to migrate, because macOS and Linux start after the re
 | Sign-in entry | value `N8 Tray` under `Run` | value `Traybay` |
 | Single-instance names | `N8TrayNative-<hash>`; Tauri's `com.n8watkins.n8tray-sim` | `Traybay-<hash>`; `dev.n8builds.traybay-sim` |
 | Thread names, log file names | `n8tray-*` | `traybay-*` |
-| Feeds | `latest.json`, `beta.json` at `github.com/n8watkins/n8tray/...` | `traybay-windows.json`, `traybay-macos.json`, `traybay-linux.json` and their beta feeds at `github.com/n8watkins/traybay/...`; the old two frozen as the stepping stone |
+| Feeds | `latest.json`, `beta.json` at `github.com/n8watkins/n8tray/...` | `traybay-windows.json` and its beta feed (the macOS and Linux feeds are not needed) at `github.com/n8watkins/traybay/...`; the old two frozen as the stepping stone |
 | `RELEASES_PAGE`, `repository` in Cargo, `package.json`, `.release.json`, `releases.json` | `n8watkins/n8tray` | `n8watkins/traybay` |
 | `app-release.yml`'s guard | `github.repository == 'n8watkins/n8tray'` | `'n8watkins/traybay'` (otherwise the first release after the rename publishes no installer, silently) |
 | Host-only environment variables (`N8TRAY_HOME`, `N8TRAY_UPDATE_FEED`, `N8TRAY_RENDERER`, `N8TRAY_THEME`, `N8TRAY_WINDOW`, `N8TRAY_ANCHOR` and the other test switches) | `N8TRAY_*` | `TRAYBAY_*`, no fallback |
-| The Tauri window's WebView data | `%LOCALAPPDATA%\com.n8watkins.n8tray` | gone on Windows (deleted at the switch); `dev.n8builds.traybay` on macOS and Linux |
+| The Tauri window's WebView data | `%LOCALAPPDATA%\com.n8watkins.n8tray` | gone on Windows (deleted at the switch); not needed on macOS and Linux |
 | PowerShell tray support | `Local\N8Tray_SingleInstance` detection (D13), the contract 1 `modular.json` adapter, `--import-settings` | deleted |
 
 The contract, contract 3:
@@ -354,9 +372,9 @@ The contract, contract 3:
 | Name and spec | "N8 Tray contract, version 2", `spec/contract-v2.md` | "Traybay contract, version 3", `spec/contract-v3.md` |
 | `contract` in manifests, status documents and the lease | `2` | `3` |
 | Windows folders | `%LOCALAPPDATA%\N8Tray\modules`, `run`, `apps`, `tools` | `%LOCALAPPDATA%\Traybay\modules`, `run`, `apps`, `tools` |
-| macOS folders | `~/Library/Application Support/N8Tray/...` | `~/Library/Application Support/Traybay/...` |
-| Linux folders | `$XDG_DATA_HOME/n8tray/modules`, `apps`, `tools`; `$XDG_RUNTIME_DIR/n8tray` | `$XDG_DATA_HOME/traybay/...`; `$XDG_RUNTIME_DIR/traybay` |
-| The host's own folders | inside the Windows and macOS folders above; `$XDG_CONFIG_HOME/n8tray`, `$XDG_STATE_HOME/n8tray` on Linux | the same places under `Traybay` and `traybay` |
+| macOS folders | Not needed (cut, D46) | Not needed (cut, D46) |
+| Linux folders | Not needed (cut, D46) | Not needed (cut, D46) |
+| The host's own folders | inside the Windows folder above | the same places under `Traybay` |
 | Environment variables | `N8TRAY_RUN_DIR`, `N8TRAY_MODULES_DIR` | `TRAYBAY_RUN_DIR`, `TRAYBAY_MODULES_DIR` |
 | Placeholders | `%N8TRAY_APPS%`, `%N8TRAY_TOOLS%` | `%TRAYBAY_APPS%`, `%TRAYBAY_TOOLS%` |
 | The lease | `run/host.json`, `"host": "n8tray"` | `run/host.json`, `"host": "traybay"` |
@@ -382,7 +400,7 @@ The contract, contract 3:
 | R2 | The bridge ends; the old data folder is removed | The install migration only; R2 is the **stepping stone** the frozen `latest.json` and `beta.json` name from then on |
 | R3 | The install migration code is removed | None |
 
-The first macOS and Linux releases come after R1 and speak contract 3 only.
+Cut (D46): the first macOS and Linux releases, which would have come after R1 and spoken contract 3 only.
 
 ### The data folder, on Windows
 
@@ -425,7 +443,7 @@ So R1 moves what Traybay owns, and leaves `modules` and `run` to the contract 2 
 - if anything else is left (a manifest of an app still on contract 2, a file it does not know), it leaves the folder, logs what is there, and shows one line in Details naming the app or file to deal with;
 - an install that skipped R1 and arrives straight at R2 through the stepping stone runs steps 1 to 5 first, without the bridge: its contract 2 apps run standalone with their own icons until they are updated.
 
-**macOS and Linux** have nothing to migrate: their first release creates `Traybay` and `traybay` folders directly.
+**macOS and Linux** (cut, D46): not needed; there is no such release.
 
 ### The install itself, on Windows
 
@@ -584,16 +602,19 @@ Then reply "desktop ok", or what looked wrong.
 - R1's release candidate goes to his PC through the beta channel, as in steps 2 and 3: his four apps stay hosted (through the bridge), his settings and history are there, `%LOCALAPPDATA%\Traybay` exists, Installed apps shows one Traybay entry, and the tray icon is back on the taskbar (dragged out of the overflow once if Windows hid it).
 - Then his go word for R1 to stable.
 
-### Owner step 5 (stage 4c): the first macOS and Linux releases
+### Owner step 5 (stage 4c): cut (D46)
+
+The first macOS and Linux releases are not built, so this step no longer exists.
+The text below is the earlier plan.
 
 - His word to put the first macOS and Linux builds on the beta channel, then his word to move them to stable.
 - He is not asked to try them himself: CI's install, start and update tests are the evidence, and what CI cannot show (a real Mac's first-open prompt, a real GNOME or KDE tray) is listed in the release notes as not yet tried on real hardware, until someone has (decision 8).
 - His word on the website copy that says Traybay runs on Windows, macOS and Linux, with the Mac first-open steps (lane `site-copy`, in the website's own repo).
 
-### Owner step 6 (stage 5): retire the Windows Tauri build
+### Owner step 6 (stage 5): delete the Tauri app
 
-His word after the native shell's stable stretch on Windows.
-The Tauri app itself stays, for macOS and Linux.
+His word once the switch is confirmed on his PC and after the native shell's stable stretch on Windows.
+Then the Tauri app (`app/`) and its CI jobs are deleted (D46).
 
 ### Owner step 7 (after R1): his apps on contract 3, then the end of the bridge
 
@@ -628,23 +649,22 @@ Each lane follows the agent-brief playbook's rules, keeps the native shell out o
 | 3e | `rc-channel` | `.github/workflows/rc.yml` (new), `scripts/updater-feed.mjs` (a `--feed-name` option) | after 3c; with 3d | "Run workflow" with a commit and a version such as `0.7.0-rc.1` builds the native installer, signs it with the real key in a read-only job, and publishes it to the `beta` release as `beta.json` plus uniquely named files (replacing only `beta.json`); a dry run leaves nothing published |
 | 4 | `switch` | `native/src/home.rs` (guard removed), `native/src/main.rs`, the exe name, `native/scripts/check-release.mjs` (inverted), `.github/workflows/app-release.yml` (builds the native installer), `crates/n8tray-core/src/update.rs` (reads `traybay-windows.json` at `n8watkins/traybay` first, then `latest.json`), `README.md`, a D entry | after all of stage 3 and owner step 1 | the bridge job passes on this commit; `rc-channel` has given the owner this commit (owner step 2); App release on a test tag in a fork or a dry run produces the same file names and `latest.json`; the PR is merged only after owner step 3 |
 | 4b-1 | `contract-v3` | `spec/**` (contract 3, its schemas, fixtures and examples), `crates/n8tray-contract` and `crates/n8tray-conformance` renamed to `traybay-contract` and `traybay-conformance` with the new commands, the kit's README | built during owner step 2; merged after owner step 4, just before 4b-2, with no release between | the kit checks and probes contract 3 only; every fixture is contract 3; the fake module and the test tray speak contract 3; `cargo install` from a branch build works on all three runners |
-| 4b-2 | `rename` | everything else in "What changes", in both shells and the installer; `crates/traybay-core/src/migrate/` (the data folder and install migration); `crates/traybay-core/src/legacy/` (the contract 2 bridge); the name check in `scripts/check-text.mjs` with its allowlist; README and a D39 entry | after 4b-1 | the bridge job's rename runs pass (R0 to R1 with a contract 2 fake module hosted through the bridge and a contract 3 one natively; a crash injected after each migration step, then a clean finish; an old copy started after the move is asked to exit); the macOS and Linux bundles carry only Traybay names; the name check passes with only the allowlisted places |
+| 4b-2 | `rename` | everything else in "What changes", in the native shell and the installer; `crates/traybay-core/src/migrate/` (the data folder and install migration); `crates/traybay-core/src/legacy/` (the contract 2 bridge); the name check in `scripts/check-text.mjs` with its allowlist; README and a D39 entry | after 4b-1 | the bridge job's rename runs pass (R0 to R1 with a contract 2 fake module hosted through the bridge and a contract 3 one natively; a crash injected after each migration step, then a clean finish; an old copy started after the move is asked to exit); (the macOS and Linux bundle check is not needed, D46); the name check passes with only the allowlisted places |
 | A1 to A4 | `voicedock`, `n8hotkeys`, `n8commentary`, `leadscraper` (each in its own repo) | as "The owner's apps: what each must change" | with each other; released only after R1 is on the owner's PC | each app's CI runs the contract 3 kit; installed on the owner's PC, the app is hosted on contract 3 and its old manifest is gone; its repo's name check passes |
 | R2 | `end-bridge` | `crates/traybay-core/src/legacy/` (deleted), its call sites, `spec/contract-v2.md` and the contract 1 and 2 schemas and fixtures (deleted), the old-folder removal in `migrate/`, the allowlist | after A1 to A4 and owner step 7 | no contract 2 code; on the bridge job an R1 install with the old folder holding only known files updates and the folder is gone; one holding an unknown file keeps it and shows the Details line |
 | R3 | `end-migration` | `crates/traybay-core/src/migrate/` and the installer's migration section (deleted), the allowlist (history only), App release freezing `latest.json` and `beta.json` at R2 | after owner step 8 | the name check's allowlist holds only history; the Bridge job's 0.6.0 run reaches the current release through R2 |
 | X | `name-sweep` (other repos) | the owner's ops notes (`STATUS.md`, `HANDOFF.md`), the dotfiles hook test string, Scribe's vocabulary sample, Pulse's reference page, the agents' memory files | after R1 | no live mention of the old name outside history in those repos |
-| M1 | `tauri-catch-up` | `app/ui/**`, `app/src-tauri/src/tray.rs`, `hub.rs`, `main.rs` (macOS and Linux parts) | 0 to 3e; not with `shell-common` | the Tauri window shows pins, compact rows, the height limit and the per-app memory warning (D32, D35, D38); the tray menu has an "Open" item at the top; on macOS the app is an accessory (no Dock icon) with a template tray icon; on Wayland the window opens at the top right of the work area; the WebDriver tests on Linux cover the new views |
-| M2 | `bundles` | `tauri.conf.json` bundle targets and `bundle.macOS`, new macOS and Linux jobs in `ci.yml`, `app/ui/tests/e2e/` install and update scripts for both, a test-only `--install-update` | 0 to 3e, M1 | on every pull request touching `app/`: a universal dmg and `.tar.gz`, an AppImage and a deb are built; each installs and starts with the fake module hosted; old-to-new updates pass on both systems with a throwaway key |
-| M3 | `parity-list` | `docs/PARITY.md` (new), `README.md` (the systems it runs on and what each has) | anything | every window feature is listed with the shells that have it; the README says plainly: Windows (native), macOS and Linux (the same app in a web view), with the Mac first-open steps |
-| 5a | `shell-common` | `crates/n8tray-shell` (new), the copied files in `native/src` and `app/src-tauri/src` (`logs.rs`, `recent.rs`, `open.rs`, `report.rs`, the menu model, the badge, the command checks) | after 4 and M1 | each copied file exists once; both shells' tests pass unchanged; one settings-and-commands list with each shell's exceptions |
-| 5b | `feeds-per-system` | `scripts/updater-feed.mjs`, `.github/workflows/app-release.yml` (macOS and Linux jobs, the carry-forward, the `traybay-*.json` feeds next to `latest.json`), `rc.yml` | after 4 and M2 | a release builds only the systems whose files changed and carries the other feeds forward; `latest.json` names only Windows; a dry run shows every feed and the files it names exist |
-| 4c | `first-mac-linux` | the release itself: `npm run release`, App release, the beta feeds; the release notes' first-open steps | after 4b, 5b and owner step 5 | the beta feeds for macOS and Linux name the new builds; installed from the release page on runners, each starts and updates to the next beta; then stable on the owner's word |
-| 5 | `retire-tauri-windows` | the Windows parts of the Tauri app and of its CI jobs and App release, the Bridge job's rollback run, `native/scripts/check-release.mjs` | after owner step 6 | as "What retiring the Windows Tauri build means": no Windows Tauri build in CI or App release, the Tauri app green on macOS and Linux, the native shell green on Windows |
-| S | `site-copy` (the website's repo, not this one) | the Traybay page | after M3 | the page says Windows, macOS and Linux, links each download, and has the Mac first-open steps, approved by the owner |
+| M1 | `tauri-catch-up` (cut, D46; never started) | `app/ui/**`, `app/src-tauri/src/tray.rs`, `hub.rs`, `main.rs` (macOS and Linux parts) | 0 to 3e; not with `shell-common` | the Tauri window shows pins, compact rows, the height limit and the per-app memory warning (D32, D35, D38); the tray menu has an "Open" item at the top; on macOS the app is an accessory (no Dock icon) with a template tray icon; on Wayland the window opens at the top right of the work area; the WebDriver tests on Linux cover the new views |
+| M2 | `bundles` (cut, D46; merged in #79 before the decision, its Bundles (Linux) and Bundles (macOS) jobs are deleted by lane 5) | `tauri.conf.json` bundle targets and `bundle.macOS`, new macOS and Linux jobs in `ci.yml`, `app/ui/tests/e2e/` install and update scripts for both, a test-only `--install-update` | 0 to 3e, M1 | on every pull request touching `app/`: a universal dmg and `.tar.gz`, an AppImage and a deb are built; each installs and starts with the fake module hosted; old-to-new updates pass on both systems with a throwaway key |
+| M3 | `parity-list` (the upkeep is cut, D46: `docs/PARITY.md` is frozen) | `docs/PARITY.md` (new), `README.md` (the systems it runs on and what each has) | anything | every window feature is listed with the shells that have it; the README says plainly: Windows (native), macOS and Linux (the same app in a web view), with the Mac first-open steps |
+| 5a | `shell-common` (cut, D46: with one shell there is nothing to share) | `crates/n8tray-shell` (new), the copied files in `native/src` and `app/src-tauri/src` (`logs.rs`, `recent.rs`, `open.rs`, `report.rs`, the menu model, the badge, the command checks) | after 4 and M1 | each copied file exists once; both shells' tests pass unchanged; one settings-and-commands list with each shell's exceptions |
+| 5b | `feeds-per-system` (cut, D46: Windows has the one feed) | `scripts/updater-feed.mjs`, `.github/workflows/app-release.yml` (macOS and Linux jobs, the carry-forward, the `traybay-*.json` feeds next to `latest.json`), `rc.yml` | after 4 and M2 | a release builds only the systems whose files changed and carries the other feeds forward; `latest.json` names only Windows; a dry run shows every feed and the files it names exist |
+| 4c | `first-mac-linux` (cut, D46) | the release itself: `npm run release`, App release, the beta feeds; the release notes' first-open steps | after 4b, 5b and owner step 5 | the beta feeds for macOS and Linux name the new builds; installed from the release page on runners, each starts and updates to the next beta; then stable on the owner's word |
+| 5 | `retire-tauri-windows` (now: delete the Tauri app) | the Tauri app (`app/`), its CI jobs including the Bundles (Linux) and Bundles (macOS) jobs merged in #79, the Tauri parts of App release, the Bridge job's rollback run, `native/scripts/check-release.mjs`, `docs/PARITY.md` | after the switch is confirmed (owner step 6) | as "What retiring the Tauri app means": no Tauri app, no Tauri or macOS or Linux job in CI or App release, the native shell green on Windows |
+| S | `site-copy` (the website's repo, not this one) | the Traybay page | after the switch | the page says Traybay is a Windows app, links the Windows download, and says a Mac or Linux version can be requested through a GitHub issue; the macOS and Linux parts (downloads, the Mac first-open steps) are cut, D46; approved by the owner |
 
-Merge order: `tidy`, then `focus`, `a11y`, `notify`, `installer`, `tauri-catch-up`, `parity-list` in any order, then `updater` (after `notify`), `e2e-windows` (after `focus`), `bundles` (after `tauri-catch-up`), then `bridge` and `rc-channel`, then `switch` (R0), then `shell-common` and `feeds-per-system`, then the repo rename, `contract-v3` and `rename` back to back (R1), then the app lanes A1 to A4 and `first-mac-linux`, then `name-sweep` and `site-copy`, then `end-bridge` (R2), then `retire-tauri-windows` and, on the owner's word, `end-migration` (R3).
+Merge order (D46: `tauri-catch-up`, `parity-list` upkeep, `shell-common`, `feeds-per-system` and `first-mac-linux` are cut; `bundles` already merged in #79): `tidy`, then `focus`, `a11y`, `notify`, `installer` in any order, then `updater` (after `notify`), `e2e-windows` (after `focus`), then `bridge` and `rc-channel`, then `switch` (R0), then the repo rename, `contract-v3` and `rename` back to back (R1), then the app lanes A1 to A4, then `name-sweep` and `site-copy`, then `end-bridge` (R2), then `retire-tauri-windows` (which deletes the Tauri app, after the owner confirms the switch, owner step 6, and may land earlier than R2 if the rename lanes have merged) and, on the owner's word, `end-migration` (R3).
 `a11y` and `e2e-windows` may touch the same view files through test helpers; if so, `a11y` merges first and `e2e-windows` rebases.
-`tauri-catch-up` and `shell-common` both touch `app/src-tauri/src/tray.rs`, so `shell-common` waits for it.
 `contract-v3` and `rename` touch every lane's files: they are built on their branches during owner step 2, rebased once the lanes before them have merged, and nothing else merges while they are in their final review.
 The app lanes are in other repos, so they run in parallel with each other and with this repo's lanes; only their releases wait for R1.
 Tell running lanes when main moves under them.
@@ -669,16 +689,16 @@ Tell running lanes when main moves under them.
 | The repo rename skips App release | A release with no installer and no feed (`if: github.repository == 'n8watkins/n8tray'`) | Lane `rename` changes the guard; its rename run checks App release on a dry run |
 | The native window feels different on the real desktop (focus, a frame at the wrong size on a mixed-scale setup, D33, D36) | The owner's daily use suffers | The focus lane, owner step 1, and the candidate stretch before the go word |
 | Windows forgets the tray icon's taskbar placement after the rename | The icon moves into the overflow once | Said in the rename's release notes |
-| Mac users give up at the first-open prompt | Fewer Mac users, or a report that the app is "damaged" | The steps before the download button and in the README; Developer ID and notarization stay a one-lane addition (decision 7) |
-| A Linux desktop shows no tray icon (GNOME without the AppIndicator extension) or the AppImage needs FUSE | Traybay runs with no way to open it | The download page names both needs; the deb pulls in the AppIndicator library; the app logs a clear line when no tray host answers |
-| The two shells drift | A fix or a setting on one system only, unnoticed | One host, one shell crate (`shell-common`), one settings list with declared exceptions, `docs/PARITY.md` |
-| The feed carry-forward breaks | A Mac or Linux install sees no updates, or a needless one | `feeds-per-system`'s dry run checks every feed names a file that exists on a release; the macOS and Linux update tests read the published feeds' shape |
-| macOS and Linux releases are tried only in CI | A real-desktop bug ships | Beta first; the notes say what was not tried on real hardware (decision 8) |
+| (Cut, D46) Mac users give up at the first-open prompt | Fewer Mac users, or a report that the app is "damaged" | The steps before the download button and in the README; Developer ID and notarization stay a one-lane addition (decision 7) |
+| (Cut, D46) A Linux desktop shows no tray icon (GNOME without the AppIndicator extension) or the AppImage needs FUSE | Traybay runs with no way to open it | The download page names both needs; the deb pulls in the AppIndicator library; the app logs a clear line when no tray host answers |
+| (Cut, D46) The two shells drift | A fix or a setting on one system only, unnoticed | One host, one shell crate (`shell-common`), one settings list with declared exceptions, `docs/PARITY.md` |
+| (Cut, D46) The feed carry-forward breaks | A Mac or Linux install sees no updates, or a needless one | `feeds-per-system`'s dry run checks every feed names a file that exists on a release; the macOS and Linux update tests read the published feeds' shape |
+| (Cut, D46) macOS and Linux releases are tried only in CI | A real-desktop bug ships | Beta first; the notes say what was not tried on real hardware (decision 8) |
 
 ## Decisions for the owner
 
 All decided.
-On 2026-11-29 the owner settled that everything is renamed: the data folders on all three systems, the contract (now contract 3), its crates and tools, the notification id (`dev.n8builds.traybay`) and the Linux folders included.
+On 2026-11-29 the owner settled that everything is renamed: the data folders, the contract (now contract 3), its crates and tools, and the notification id (`dev.n8builds.traybay`); the macOS and Linux parts of that are not needed since D46.
 On 2026-11-30 he accepted every recommendation below ("All of these options that you recommend, I'm cool with your recommendations"), so each item is now the plan, recorded as D39 in `docs/DECISIONS.md`.
 
 1. **When the rename ships.**
@@ -688,19 +708,24 @@ On 2026-11-30 he accepted every recommendation below ("All of these options that
    Decided 2026-11-30: through the "Beta versions" switch in his installed copy (the beta channel for his test copy), so it runs the exact update every user will.
    Not chosen: running the installer by hand.
 3. **Version numbers.**
-   Decided 2026-11-30: R0 (the switch) is 0.7.0, R1 (the rename) 0.8.0, R2 and R3 the next releases after them, and the first macOS and Linux builds come in the release after R1; one version line for all three systems, each system's feed naming its own last build; 1.0 stays a separate decision.
+   Decided 2026-11-30: R0 (the switch) is 0.7.0, R1 (the rename) 0.8.0, R2 and R3 the next releases after them, (the first macOS and Linux builds in the release after R1 are cut, D46); one version line for all three systems, each system's feed naming its own last build; 1.0 stays a separate decision.
 4. **The Windows rollback path until stage 5.**
    Decided 2026-11-30: the old Windows app stays buildable, with its Windows CI jobs, until the native app has had a stable stretch (stage 5), so a rollback release can be published at once if it is ever needed; after stage 5 a Windows rollback is a native fix release.
 5. **First macOS and Linux releases: before or after the Windows switch.**
+   Cut 2026-12-01 (D46): there are no macOS or Linux releases.
    Decided 2026-11-30: after the switch and after R1, prepared in parallel from now on, so they start as Traybay on contract 3 with nothing to migrate, and the Windows switch is not held up by them.
 6. **Formats.**
+   Cut 2026-12-01 (D46): not needed.
    Decided 2026-11-30: one universal dmg download for macOS, an AppImage and a deb for Linux, x86_64 only on Linux; rpm and Linux arm64 when someone asks.
 7. **Apple signing.**
+   Cut 2026-12-01 (D46): not needed.
    Decided 2026-11-30: no paid Apple account for now; ship ad-hoc signed, not notarized, with the first-open steps on the page and in the README.
    Developer ID and notarization come only if he ever joins the Apple program, which changes nothing else.
 8. **How macOS and Linux are verified.**
+   Cut 2026-12-01 (D46): not needed.
    Decided 2026-11-30: CI's install, start and update tests on each system plus a beta first, and the release notes say what was not tried by hand on a real Mac or Linux desktop; he is not asked to test them.
 9. **Feature pace.**
+   Cut 2026-12-01 (D46): there is one shell, so there is no pace difference.
    Decided 2026-11-30: new window features land on Windows first; fixes reach every system in the next release; the Tauri window gets features in batches, through port lanes he calls for, tracked in `docs/PARITY.md`.
 10. **The control-plane path.**
     Decided 2026-11-30: the contract address is renamed to `/traybay/v3/` instead of `/n8/v2/`, since every app changes its routes for contract 3 anyway and the path then names the contract it belongs to.

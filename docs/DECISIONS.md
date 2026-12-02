@@ -693,3 +693,17 @@ It builds the installer from any commit, signs it, and replaces `beta.json` on t
 - **File names in the signature.** A candidate's signature says `file:N8Tray_<version>_x64-setup.exe`, the stable Tauri bundle's says `file:N8 Tray_<version>_x64-setup.exe`; any future file name prefix check in the updater must accept both.
 - **Publishing runs only from main.** A non-dry run from any other ref is refused, so the code that touches the key is code that was reviewed; a dry run works from any branch.
 - **The candidate knows its version.** The build sets the root `Cargo.toml` version in its own checkout, because release-kit bumps it only at a release, so an installed candidate does not offer itself again.
+
+## D46. Traybay is Windows-only (2026-12-01)
+
+On 2026-12-01 the owner chose to drop the Tauri app for macOS and Linux and make Traybay a Windows-only app: "can't we just drop the tauri element of traybay and just make this a windows only thing and speedline this".
+He picked Windows-only over keeping macOS and Linux.
+This supersedes the 2026-11-29 plan, recorded in D39 and `docs/NATIVE-SWITCH.md`, to ship the Tauri app on macOS and Linux.
+
+- **Cut:** section 3's macOS and Linux shell work; section 4, "First macOS and Linux releases" (formats, the macOS and Linux CI jobs, per-system feeds, unsigned Mac signing and its first-open steps); lane M1 `tauri-catch-up`; the upkeep of `docs/PARITY.md` (M3), which is frozen; lane 5a `shell-common`; lane 5b `feeds-per-system`; lane 4c `first-mac-linux`; the macOS and Linux parts of lane `site-copy`; and every macOS and Linux row of the rename tables (bundles, sign-in entries, data folders), which are not needed.
+- **Lane M2 `bundles`** (the Bundles (Linux) and Bundles (macOS) jobs) was merged in #79 before this decision; its jobs are deleted with the Tauri app.
+- **Stays:** the update bridge (3d) for existing Windows 0.6.x Tauri installs, which the owner chose to finish; `rc-channel`; `switch`; `contract-v3`; `rename`; and the app lanes A1 to A4.
+- **Lane 5 `retire-tauri-windows`** now deletes the whole Tauri app (`app/`) and its CI jobs, including the Bundles (Linux) and Bundles (macOS) jobs from #79, after the switch is confirmed (owner step 6).
+- **README:** Traybay is a Windows app; there is no macOS or Linux version.
+- **A Mac or Linux version can come back** on request: whoever wants one opens a GitHub issue on n8watkins/n8tray, as Pulse does.
+  The cut text stays in `docs/NATIVE-SWITCH.md`, marked "Cut", as the starting point.
