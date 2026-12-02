@@ -1,6 +1,6 @@
 # N8 Tray
 
-One tray for Windows, macOS and Linux that hosts independent local apps through an open contract.
+One tray for Windows that hosts independent local apps through an open contract.
 
 An app that implements the contract installs a small manifest, reports its status and what it costs in memory and CPU, and runs on its own with its own tray icon.
 When N8 Tray runs, it picks the app up, shows it in one hub with every other app, and the app's own icon steps aside.
@@ -15,26 +15,13 @@ Apps that ask for it still get told when memory runs low, so they can free some.
 N8 Tray is being renamed Traybay.
 Released builds and this repository still say N8 Tray for now.
 
-Three systems run it, in two shells:
+Traybay is a Windows app.
+The native build is made with Slint and has no web view, so it uses much less memory.
+For example, N8 Tray's window measured 66 MB in the current app and about 5 MB native.
+It ships with the switch to the native build; until then, the released Windows app (0.6.x) is still the Tauri one, and the Tauri app is deleted after the switch is confirmed.
 
-- **Windows: the native app.**
-  It is built with Slint and has no web view, so it uses much less memory.
-  For example, N8 Tray's window measured 66 MB in the current app and about 5 MB native.
-  It ships with the switch to the native build; until then, the released Windows app is still the Tauri one.
-- **macOS and Linux: the same app in a web view.**
-  It runs in the system's web view (WKWebView on macOS, WebKitGTK on Linux).
-  Not released there yet.
-- New features reach Windows first; macOS and Linux get them in later batches.
-
-[docs/PARITY.md](docs/PARITY.md) lists every window feature and which shell has it.
-
-### First open on a Mac
-
-The Mac app is not signed with an Apple Developer ID and is not notarized by Apple, so macOS asks you to approve it once.
-On macOS 15 and later, open System Settings, Privacy & Security, click "Open Anyway" under the message about Traybay, then confirm.
-On older versions, Control-click the app and choose Open.
-Updates after that install without this prompt.
-A Mac managed by a company may not allow apps that are not notarized, and then Traybay cannot run there.
+There is no macOS or Linux version.
+To ask for one, open a GitHub issue on [n8watkins/n8tray](https://github.com/n8watkins/n8tray/issues).
 
 ## Status
 
@@ -47,7 +34,7 @@ This repository is new and is being built in phases.
 | 3 | Measurement: CPU, memory, GPU, history, alerts, memory pressure, demand rules | Done |
 | 4 | The hub: every app with its own icon, panels, status details, settings, resource history; placed at the icon on every taskbar edge; keyboard, screen readers, High Contrast | Done |
 | 5 | Checks and opt-in setup, self-update | Self-update done; checks and setup next |
-| 11, 12 | macOS and Linux | Later |
+| 11, 12 | macOS and Linux | Not planned; open a GitHub issue to ask for one |
 
 The PowerShell N8 Tray that runs on the owner's PC today lives in a private repo until the Tauri app replaces it.
 
