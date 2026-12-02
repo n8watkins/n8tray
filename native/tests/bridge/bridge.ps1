@@ -105,8 +105,10 @@ $uninstallKey = "$uninstRoot\$product"
 $runKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
 $startLink = Join-Path ([Environment]::GetFolderPath("Programs")) "$product.lnk"
 $webViewData = Join-Path $env:LOCALAPPDATA "com.n8watkins.n8tray"
-$realHome = Join-Path $env:LOCALAPPDATA "N8Tray"
-foreach ($there in $uninstallKey, $installDir, $realHome, $webViewData) {
+# The user's real N8 Tray folder. (Not "$realHome": PowerShell's names ignore
+# case, and that one is the -RealHome switch.)
+$userHome8 = Join-Path $env:LOCALAPPDATA "N8Tray"
+foreach ($there in $uninstallKey, $installDir, $userHome8, $webViewData) {
   if (Test-Path $there) { throw "$there is already here: this test needs a fresh runner." }
 }
 if ((Get-Item $runKey).GetValueNames() -contains $product) { throw "The sign-in entry '$product' is already here: this test needs a fresh runner." }
@@ -115,7 +117,7 @@ New-Item -ItemType Directory -Force $Work, $Out | Out-Null
 $Work = (Resolve-Path $Work).Path
 $out = (Resolve-Path $Out).Path
 # The folder every copy uses: a test home, or with -RealHome the user's own.
-$home8 = if ($RealHome) { $realHome } else { Join-Path $Work "home" }
+$home8 = if ($RealHome) { $userHome8 } else { Join-Path $Work "home" }
 $runDir = Join-Path $home8 "run"
 $feedDir = Join-Path $Work "feed"
 $feedUrl = "http://127.0.0.1:$Port/latest.json"
@@ -759,8 +761,8 @@ function Screen-Shot($name) {
 # The real home's files and times: no copy in this test may use it after the
 # first start of step 0.
 function Get-RealHome {
-  if (-not (Test-Path $realHome)) { return "(none)" }
-  (@(Get-ChildItem $realHome -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notmatch '\\logs\\' } | Sort-Object FullName | ForEach-Object { "$($_.FullName)|$($_.Length)|$($_.LastWriteTimeUtc.Ticks)" })) -join "`n"
+  if (-not (Test-Path $userHome8)) { return "(none)" }
+  (@(Get-ChildItem $userHome8 -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notmatch '\\logs\\' } | Sort-Object FullName | ForEach-Object { "$($_.FullName)|$($_.Length)|$($_.LastWriteTimeUtc.Ticks)" })) -join "`n"
 }
 
 # ---- the installer, run by hand ------------------------------------------------
@@ -1058,8 +1060,8 @@ try {
   # Started once in its real folders with "Start at sign-in" on, it writes
   # the sign-in entry exactly as on a user's PC. Every later copy runs in the
   # test home, where none of them may touch it (an isolated home never does).
-  New-Item -ItemType Directory -Force $realHome | Out-Null
-  Write-Utf8 (Join-Path $realHome "settings.json") '{ "schemaVersion": 1, "startup": { "launchAtSignIn": true } }'
+  New-Item -ItemType Directory -Force $userHome8 | Out-Null
+  Write-Utf8 (Join-Path $userHome8 "settings.json") '{ "schemaVersion": 1, "startup": { "launchAtSignIn": true } }'
   Start-Process -FilePath $exe | Out-Null
   Wait-Until { Run-Value } 90 "0.6.0 writes its sign-in entry" | Out-Null
   Start-Sleep -Seconds 3
