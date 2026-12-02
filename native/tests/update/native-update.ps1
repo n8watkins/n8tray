@@ -62,6 +62,7 @@ $feedUrl = "http://127.0.0.1:$Port/latest.json"
 $fakePath = Join-Path $Work "fake-app\fakeapp.exe"
 $results = [ordered]@{}
 $server = $null
+$setupProc = $null
 
 function Note($text) { Write-Host $text; Add-Content (Join-Path $out "native-update.log") $text }
 function Fail($text) { throw "FAILED: $text" }
@@ -312,8 +313,12 @@ try {
   foreach ($p in Running-Copies) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
   foreach ($p in Fake-Processes) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
   if ($server) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
+  # A setup still running (step 4 failing early) holds the uninstaller open.
+  if ($setupProc -and -not $setupProc.WaitForExit(120000)) { Stop-Process -Id $setupProc.Id -Force -ErrorAction SilentlyContinue }
+  foreach ($p in Running-Copies) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
   $uninstaller = Join-Path $installDir "uninstall.exe"
-  if (Test-Path $uninstaller) { Start-Process -FilePath $uninstaller -ArgumentList "/S" -Wait | Out-Null }
+  try { if (Test-Path $uninstaller) { Start-Process -FilePath $uninstaller -ArgumentList "/S" -Wait | Out-Null } }
+  catch { Note "The test product could not be uninstalled: $($_.Exception.Message)" }
   $results | ConvertTo-Json | Set-Content (Join-Path $out "report.json")
 }
 if (-not $results.passed) { exit 1 }
