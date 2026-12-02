@@ -132,6 +132,37 @@ pub fn is_running(name: &str) -> bool {
     Handle::new(unsafe { OpenMutexW(SYNCHRONIZE, 0, name.as_ptr()) }).is_some()
 }
 
+pub fn send(name: &str, request: Request, wait: Duration) -> bool {
+    if !is_running(name) {
+        return false;
+    }
+    // The user just started this copy, so it may hand the foreground on: the
+    // running copy's window then opens in front, where Escape reaches it.
+    // Only to show it: a copy that hides or exits the running one leaves no
+    // right to take the foreground behind (D39).
+    if request == Request::Show {
+        unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+    }
+    if let Some(event) = event(&event_name(name, request)) {
+        unsafe { SetEvent(event.raw()) };
+        if request != Request::Exit {
+            return true;
+        }
+        // Held open until the copy has seen it (an auto-reset event whose
+        // last handle closes is gone, signalled or not).
+        let end = Instant::now() + wait;
+        while is_running(name) {
+            if Instant::now() >= end {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        drop(event);
+        return true;
+    }
+    false
+}
+
 /// What tauri-plugin-single-instance 2.4 sends with its arguments
 /// (`WMCOPYDATA_SINGLE_INSTANCE_DATA`, `platform_impl/windows.rs`).
 const TAURI_COPYDATA: usize = 1542;
@@ -306,35 +337,4 @@ mod tests {
     fn the_message_is_the_plugins() {
         assert_eq!(tauri_message(&["a.exe", "--exit"]), b"|a.exe|--exit\0");
     }
-}
-
-pub fn send(name: &str, request: Request, wait: Duration) -> bool {
-    if !is_running(name) {
-        return false;
-    }
-    // The user just started this copy, so it may hand the foreground on: the
-    // running copy's window then opens in front, where Escape reaches it.
-    // Only to show it: a copy that hides or exits the running one leaves no
-    // right to take the foreground behind (D39).
-    if request == Request::Show {
-        unsafe { AllowSetForegroundWindow(ASFW_ANY) };
-    }
-    if let Some(event) = event(&event_name(name, request)) {
-        unsafe { SetEvent(event.raw()) };
-        if request != Request::Exit {
-            return true;
-        }
-        // Held open until the copy has seen it (an auto-reset event whose
-        // last handle closes is gone, signalled or not).
-        let end = Instant::now() + wait;
-        while is_running(name) {
-            if Instant::now() >= end {
-                return false;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        drop(event);
-        return true;
-    }
-    false
 }
