@@ -12,7 +12,13 @@
 #   3. safe mode: with update checks off and N8TRAY_TEST_FAIL_STARTS=2, two
 #      starts fail (exit code 101), the third installs the newer version
 #      before it starts, and the new version the setup starts finds nothing
-#      newer, runs normally and resets the start counter after 30 s.
+#      newer, runs normally and resets the start counter after 30 s;
+#   4. an install over a running copy: the setup closes the copy hosting a
+#      fake app through the Restart Manager (WM_QUERYENDSESSION and
+#      WM_ENDSESSION with ENDSESSION_CLOSEAPP), and the copy stops at once,
+#      as Exit does: the host stops (its lock released, the lease's heartbeat
+#      ends), the fake app keeps running, the start is not counted as
+#      failed, and the log ends with "exited (0)".
 #
 # Each setup carries a build of its own version, so the restarted copies
 # report the version they were updated to.
@@ -23,7 +29,8 @@
 #   powershell -File native\tests\update\native-update.ps1 -Old <V setup> `
 #     -Update <V+1 setup> -UpdateSig <its .sig> -BadSig <a .sig by another key> `
 #     -UpdateVersion <V+1> -Rescue <V+2 setup> -RescueSig <its .sig> `
-#     -RescueVersion <V+2> -Product "N8 Tray Update CI" -Out update-native
+#     -RescueVersion <V+2> -Fake <n8tray-fake-module.exe> `
+#     -Product "N8 Tray Update CI" -Out update-native
 param(
   [Parameter(Mandatory)] [string]$Old,
   [Parameter(Mandatory)] [string]$OldVersion,
@@ -34,6 +41,7 @@ param(
   [Parameter(Mandatory)] [string]$Rescue,
   [Parameter(Mandatory)] [string]$RescueSig,
   [Parameter(Mandatory)] [string]$RescueVersion,
+  [Parameter(Mandatory)] [string]$Fake,
   [Parameter(Mandatory)] [string]$Product,
   [string]$Out = "update-native",
   [string]$Work = (Join-Path $env:RUNNER_TEMP "native-update"),
@@ -51,6 +59,7 @@ $installDir = Join-Path $env:LOCALAPPDATA $Product
 $exe = Join-Path $installDir "n8tray.exe"
 $uninstallKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$Product"
 $feedUrl = "http://127.0.0.1:$Port/latest.json"
+$fakePath = Join-Path $Work "fake-app\fakeapp.exe"
 $results = [ordered]@{}
 $server = $null
 
@@ -75,6 +84,27 @@ function Running-Copies {
   @(Get-CimInstance Win32_Process -Filter "Name = 'n8tray.exe'" |
     Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($installDir + "\", [StringComparison]::OrdinalIgnoreCase) })
 }
+
+function Fake-Processes {
+  @(Get-CimInstance Win32_Process -Filter "Name = 'fakeapp.exe'" | Where-Object { $_.ExecutablePath -ieq $fakePath })
+}
+
+# The lease as the host wrote it (pid, heartbeat as text, hosted ids).
+function Lease($home8) {
+  $t = $null
+  try { $t = [IO.File]::ReadAllText((Join-Path $home8 "run\host.json")) } catch { return $null }
+  $p = [regex]::Match($t, '"pid"\s*:\s*(\d+)').Groups[1].Value
+  $hb = [regex]::Match($t, '"heartbeat"\s*:\s*"([^"]+)"').Groups[1].Value
+  $hosting = [regex]::Match($t, '"hosting"\s*:\s*\[([^\]]*)\]').Groups[1].Value
+  if (-not $p -or -not $hb) { return $null }
+  [pscustomobject]@{
+    hostPid   = [int]$p
+    heartbeat = $hb
+    hosting   = @([regex]::Matches($hosting, '"([^"]+)"') | ForEach-Object { $_.Groups[1].Value })
+  }
+}
+
+function Write-Utf8($path, $text) { [IO.File]::WriteAllText($path, $text, (New-Object Text.UTF8Encoding $false)) }
 
 function Log-Text($home8) {
   $log = Get-ChildItem (Join-Path $home8 "logs") -Filter "n8tray*.log" -ErrorAction SilentlyContinue |
@@ -212,14 +242,75 @@ try {
   $results.safeMode = "two starts failed with 101; the third installed $RescueVersion with checks off; the new copy ran $RescueVersion, found nothing newer and reset the counter"
   Note "3. Safe mode: installed $RescueVersion after two failed starts"
 
+  # ---- 4. an install over a running copy ------------------------------------
+  # Installing by hand while N8 Tray runs: the setup's Restart Manager asks
+  # the copy to close (ENDSESSION_CLOSEAPP), and it must stop as Exit does,
+  # at once; it once logged the end and kept its host running until the
+  # Restart Manager gave up about 30 s later.
+  $homeD = Join-Path $Work "home-close"
+  $runD = Join-Path $homeD "run"
+  $fakeDir = Split-Path -Parent $fakePath
+  New-Item -ItemType Directory -Force (Join-Path $homeD "modules"), $runD, $fakeDir | Out-Null
+  Copy-Item -LiteralPath $Fake $fakePath -Force
+  $manifest = [ordered]@{
+    contract = 2; id = "fake"; name = "Close test app"; version = "1.0.0"; group = "Test"; installDir = $fakeDir
+    status = [ordered]@{ type = "file"; intervalSeconds = 1 }
+    run = [ordered]@{ program = "fakeapp.exe"; args = @("--id", "fake", "--status", "file", "--interval-seconds", "1", "--run-dir", $runD, "--exit-after-seconds", "900"); stop = [ordered]@{ type = "terminate"; graceSeconds = 5 } }
+    autoStartDefault = $true
+  }
+  Write-Utf8 (Join-Path $homeD "modules\fake.json") ($manifest | ConvertTo-Json -Depth 6)
+  $d = Start-Copy $homeD @()
+  $fakes = $null
+  Wait-Until { $script:fakes = @(Fake-Processes); $script:fakes.Count -eq 1 } 60 "the copy starts the fake app"
+  $fakePid = $fakes[0].ProcessId
+  Wait-Until { $l = Lease $homeD; $l -and $l.hostPid -eq $d.Id -and ($l.hosting -contains "fake") } 30 "the copy's lease hosts the fake app"
+  if ((Get-Content (Join-Path $homeD "start-count")).Trim() -ne "1") { Fail "the start was not counted" }
+
+  # The setup of the version installed now, silent and without /R: it closes
+  # the copy, installs and starts nothing.
+  $setupStarted = Get-Date
+  $setupProc = Start-Process -FilePath $Rescue -ArgumentList "/S" -PassThru
+  Wait-Until { $d.HasExited } 15 "the copy exits when the setup closes it"
+  $closedIn = [math]::Round(((Get-Date) - $setupStarted).TotalSeconds, 1)
+  if (-not $setupProc.WaitForExit(120000)) { Fail "the setup did not finish" }
+  if ($setupProc.ExitCode -ne 0) { Fail "the setup exited with $($setupProc.ExitCode)" }
+  if ($d.ExitCode -ne 0) { Fail "the closed copy exited with $($d.ExitCode)" }
+  if ((Installed-Version) -ne $RescueVersion) { Fail "the setup changed the installed version to $(Installed-Version)" }
+  if (@(Running-Copies).Count -ne 0) { Fail "the silent setup started a copy" }
+
+  $log = Log-Text $homeD
+  $asked = $log.IndexOf("An installer asks to close the app (Restart Manager); N8 Tray stops as on Exit")
+  $hostStopped = $log.LastIndexOf("N8 Tray host stopped; apps keep running")
+  $exitedLine = $log.LastIndexOf("N8 Tray exited (0)")
+  if ($asked -lt 0) { Fail "the log does not show the close request" }
+  if (-not ($asked -lt $hostStopped -and $hostStopped -lt $exitedLine)) { Fail "the copy did not stop its host and exit cleanly (request $asked, host stopped $hostStopped, exited $exitedLine)" }
+  if ($log -match "did not stop within") { Fail "the copy exited only after the time limit" }
+  # The host's lock is free, and the lease's heartbeat ended with the copy.
+  try { $lockFile = [IO.File]::Open((Join-Path $runD "host.lock"), "Open", "ReadWrite", "ReadWrite"); $lockFile.Lock(0, 1); $lockFile.Unlock(0, 1); $lockFile.Close() }
+  catch { Fail "host.lock is still held: $($_.Exception.Message)" }
+  $lease = Lease $homeD
+  Start-Sleep -Seconds 6
+  $later = Lease $homeD
+  if ($later.heartbeat -ne $lease.heartbeat) { Fail "the lease was written after the copy exited ($($lease.heartbeat), then $($later.heartbeat))" }
+  # An end on purpose: the start is not counted as failed.
+  $count = (Get-Content (Join-Path $homeD "start-count")).Trim()
+  if ($count -ne "0") { Fail "the start counter is $count after the close" }
+  # The hosted app keeps running, as on Exit.
+  $fakesAfter = @(Fake-Processes)
+  if ($fakesAfter.Count -ne 1 -or $fakesAfter[0].ProcessId -ne $fakePid) { Fail "the fake app (pid $fakePid) did not keep running: $(@($fakesAfter | ForEach-Object { $_.ProcessId }) -join ', ')" }
+  Copy-Logs $homeD "close-for-install"
+  $results.closeForInstall = "the setup closed the copy in $closedIn s; host stopped, exited (0), lock free, lease stopped, counter 0; fake app pid $fakePid kept running"
+  Note "4. Install over a running copy: closed in $closedIn s, cleanly; the fake app kept running"
+
   $results.passed = $true
 } catch {
   $results.passed = $false
   $results.error = "$_"
   Note "$_"
-  foreach ($h in "home-bad", "home-update", "home-safe") { if (Test-Path (Join-Path $Work $h)) { Copy-Logs (Join-Path $Work $h) "$h-at-failure" } }
+  foreach ($h in "home-bad", "home-update", "home-safe", "home-close") { if (Test-Path (Join-Path $Work $h)) { Copy-Logs (Join-Path $Work $h) "$h-at-failure" } }
 } finally {
   foreach ($p in Running-Copies) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
+  foreach ($p in Fake-Processes) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
   if ($server) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
   $uninstaller = Join-Path $installDir "uninstall.exe"
   if (Test-Path $uninstaller) { Start-Process -FilePath $uninstaller -ArgumentList "/S" -Wait | Out-Null }
