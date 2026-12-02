@@ -37,10 +37,14 @@ pub fn trim_own_working_set() -> bool {
     unsafe { K32EmptyWorkingSet(GetCurrentProcess()) != 0 }
 }
 
-/// Whether a named mutex exists in this session.
+/// Whether a named mutex exists in this session. One this process may not
+/// open (a copy running as administrator made it) exists too: Windows
+/// answers access denied only for an object that is there.
 pub fn mutex_exists(name: &str) -> bool {
+    use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, GetLastError};
     let name = wide(name);
-    Handle::new(unsafe { OpenMutexW(SYNCHRONIZE, 0, name.as_ptr()) }).is_some()
+    let opened = Handle::new(unsafe { OpenMutexW(SYNCHRONIZE, 0, name.as_ptr()) });
+    opened.is_some() || unsafe { GetLastError() } == ERROR_ACCESS_DENIED
 }
 
 struct CloseSearch {
