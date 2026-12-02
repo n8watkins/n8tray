@@ -320,8 +320,8 @@ try {
     Assert ((Get-ItemProperty -LiteralPath "$uninstRoot\$testName").DisplayVersion -eq "9.2.0-rc.1") "DisplayVersion carries the prerelease whole"
 
     # An exe that cannot be written or deleted. A deny rule on the file (and on deleting it from its
-    # folder) stands in for a lock: a real lock is cleared by the Restart Manager, which ends the
-    # process that holds it, so it cannot be kept in place on a runner.
+    # folder) stands in for a lock: a lock held by the app itself is cleared by the Restart Manager,
+    # which closes the app, so it cannot be kept in place on a runner.
     $lockedExe = Join-Path $testRoot "n8tray.exe"
     $user = "$env:USERDOMAIN\$env:USERNAME"
     # Size and time, not a hash: the deny rule may keep this script from reading the file's content.

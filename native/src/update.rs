@@ -445,9 +445,11 @@ pub fn safe_mode(
 }
 
 /// Runs safe mode for this start, if it needs it, and logs what happened.
-/// Returns the setup to start, if there is one.
-pub fn run_safe_mode(folders: &Folders, guard: &StartGuard) -> Option<Installer> {
-    if !guard.needs_safe_mode(SAFE_MODE_AFTER) {
+/// Returns the setup to start, if there is one. It takes the start's count
+/// rather than its guard: the guard waits in `main`'s `START` meanwhile, so
+/// the end of the session can take the start back while this checks.
+pub fn run_safe_mode(folders: &Folders, failed_before: u32) -> Option<Installer> {
+    if failed_before < SAFE_MODE_AFTER {
         return None;
     }
     let channel = n8tray_core::settings::load(&folders.settings_file)
@@ -455,12 +457,11 @@ pub fn run_safe_mode(folders: &Folders, guard: &StartGuard) -> Option<Installer>
         .updates
         .channel;
     warn!(
-        "Safe mode: {} starts in a row failed; checking for an update before starting",
-        guard.failed_before()
+        "Safe mode: {failed_before} starts in a row failed; checking for an update before starting"
     );
     let began = std::time::Instant::now();
     let outcome = safe_mode(
-        guard.failed_before(),
+        failed_before,
         install_feed(channel).as_deref(),
         &folders.base().join(SAFE_MODE_MEMO),
         PUBLIC_KEY,
