@@ -1,4 +1,4 @@
-# The native shell (n8tray-native) end to end on Windows, driven through UI
+# The native shell (n8tray.exe) end to end on Windows, driven through UI
 # Automation, the way a screen reader or a person reaches it: the release exe
 # starts in a home of its own with two stand-in apps (the conformance kit's
 # fake module), the window opens from the tray icon, every view is walked, an
@@ -6,11 +6,11 @@
 # closes when it loses the focus and the exe exits cleanly.
 #
 # Never touches the installed N8 Tray: the exe runs from a copy under -Work,
-# named to a home under -Work by N8TRAY_HOME (which refuses the real folder),
-# and the run checks afterwards that the real folder and the sign-in entry are
-# as they were.
+# named to a home under -Work by N8TRAY_HOME (a home of its own never touches
+# the real folder or the sign-in entry), and the run checks afterwards that
+# the real folder and the sign-in entry are as they were.
 #
-#   powershell -File native\tests\e2e\native-e2e.ps1 -Tray <n8tray-native.exe> `
+#   powershell -File native\tests\e2e\native-e2e.ps1 -Tray <n8tray.exe> `
 #     -Fake <n8tray-fake-module.exe> -Out e2e-shots -Activate -TrayClick
 #
 # -Activate   the window takes the focus when it opens, as for a user: needed
@@ -361,7 +361,7 @@ function Expect-View($win, $key, $name) {
 function Back-To-Hub($win) { Press (Wait-Button $win "^Back$"); Wait-Hub $win }
 
 # ---- the run ---------------------------------------------------------------
-$tray = Join-Path $Work "bin\n8tray-native.exe"
+$tray = Join-Path $Work "bin\n8tray.exe"
 $trayProc = $null
 $watchdog = $null
 $failed = $false

@@ -16,7 +16,7 @@
 # then after each of -Cycles more opens and closes.
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File native\scripts\measure.ps1 `
-#     -Native target\release\n8tray-native.exe -Fake target\release\n8tray-fake-module.exe -Out C:\path\to\out
+#     -Native native\target\release\n8tray.exe -Fake target\release\n8tray-fake-module.exe -Out C:\path\to\out
 #   Add -Extra <exe> to measure a second build (for example one renderer only)
 #   with its own default renderer.
 param(
@@ -277,7 +277,8 @@ try {
   $report.machine = Machine
   Log "machine: CPU $($report.machine.cpuPercent)%, $($report.machine.freeGb) of $($report.machine.totalGb) GB free"
   # Today's tray, read only: the installed N8 Tray's own process, if it runs.
-  $installed = Get-Process -Name n8tray -ErrorAction SilentlyContinue | Select-Object -First 1
+  # By its folder: the measured build is an n8tray.exe too since the switch.
+  $installed = Get-Process -Name n8tray -ErrorAction SilentlyContinue | Where-Object { $_.Path -like (Join-Path $env:LOCALAPPDATA "N8 Tray\*") } | Select-Object -First 1
   if ($installed) {
     $report.baseline = [ordered]@{ pid = $installed.Id; path = $installed.Path; privateWorkingSetMb = [math]::Round((Private-WorkingSet $installed.Id "n8tray") / 1MB, 2); privateBytesMb = [math]::Round($installed.PrivateMemorySize64 / 1MB, 2); modules = @($installed.Modules).Count }
     Log "installed n8tray.exe now: $($report.baseline.privateWorkingSetMb) MB private WS, $($report.baseline.privateBytesMb) MB private bytes, $($report.baseline.modules) modules"

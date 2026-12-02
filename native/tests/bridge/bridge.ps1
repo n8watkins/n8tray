@@ -28,6 +28,30 @@
 # under 15 s and it is fresh again; the sign-in entry is byte-identical; and
 # every settings key is kept with its value.
 #
+# With -RealHome (CI's "Bridge, real home (Windows)" job, lane switch, D47)
+# nothing runs in a test home: 0.6.0 and the native shell use the user's real
+# folders (%LOCALAPPDATA%\N8Tray), as on a user's PC, and only the feed is the
+# runner's (N8TRAY_UPDATE_FEED). It runs step 1 alone, then checks what only
+# the real home does:
+#
+#   R1. Start at sign-in: the native shell writes the sign-in entry exactly as
+#       0.6.0 did (turned off and on again through its own window).
+#   R2. The Tauri window's WebView data (%LOCALAPPDATA%\com.n8watkins.n8tray)
+#       is gone and the native log says what it deleted.
+#   R3. A notification goes out as the installer's AppUserModelID, the one on
+#       the Start menu shortcut (com.n8watkins.n8tray), never the test one.
+#   R4. The PowerShell tray's mutex (D13) makes the host watch only, and its
+#       end makes it take over again.
+#   R5. An app the native host starts sees the real runtime folder: no
+#       N8TRAY_RUN_DIR from the host, so the fake app writes its status into
+#       %LOCALAPPDATA%\N8Tray\run and is hosted.
+#   R6. A copy of the 0.6.0 Tauri app that still runs is asked to exit when
+#       the native shell starts, which then hosts, and repairs the sign-in
+#       entry the old copy pointed at itself.
+#
+# The native exe is told from the Tauri one by its version details
+# (InternalName n8tray-native), which a release build has too.
+#
 # Installs the real product name: CI runners only (CI=true and
 # GITHUB_ACTIONS). Never on a PC someone is using.
 #
@@ -36,26 +60,40 @@
 #     -Native1 <setup> -Native1Version 0.7.0 -Native2 <setup> -Native2Version 0.7.1 `
 #     -Tauri3 <setup> -Tauri3Version 0.7.2 -Native4 <setup> -Native4Version 0.7.3 `
 #     -Fake <n8tray-fake-module.exe> -NativeDriver <msedgedriver.exe> -Out bridge
+#   powershell ... bridge.ps1 -RealHome -OldSetup <0.6.0 setup> -OldVersion 0.6.0 `
+#     -Native1 <setup> -Native1Version 0.7.0 -Fake <...> -NativeDriver <...> -Out bridge-real
 #   (each setup's signature is the file next to it, <setup>.sig)
 param(
   [Parameter(Mandatory)] [string]$OldSetup,
   [Parameter(Mandatory)] [string]$OldVersion,
   [Parameter(Mandatory)] [string]$Native1,
   [Parameter(Mandatory)] [string]$Native1Version,
-  [Parameter(Mandatory)] [string]$Native2,
-  [Parameter(Mandatory)] [string]$Native2Version,
-  [Parameter(Mandatory)] [string]$Tauri3,
-  [Parameter(Mandatory)] [string]$Tauri3Version,
-  [Parameter(Mandatory)] [string]$Native4,
-  [Parameter(Mandatory)] [string]$Native4Version,
+  [string]$Native2,
+  [string]$Native2Version,
+  [string]$Tauri3,
+  [string]$Tauri3Version,
+  [string]$Native4,
+  [string]$Native4Version,
   [Parameter(Mandatory)] [string]$Fake,
   [Parameter(Mandatory)] [string]$NativeDriver,
+  [switch]$RealHome,
   [string]$Out = "bridge",
   [string]$Work = (Join-Path $env:RUNNER_TEMP "bridge-run"),
   [int]$Port = 8766
 )
 $ErrorActionPreference = "Stop"
 if ($env:CI -ne "true" -or -not $env:GITHUB_ACTIONS -or $env:RUNNER_ENVIRONMENT -ne "github-hosted") { throw "This test installs N8 Tray under its real name: GitHub-hosted runners only (CI=true, GITHUB_ACTIONS, RUNNER_ENVIRONMENT=github-hosted)." }
+if (-not $RealHome) {
+  foreach ($p in "Native2", "Native2Version", "Tauri3", "Tauri3Version", "Native4", "Native4Version") {
+    if (-not (Get-Variable -Name $p -ValueOnly)) { throw "-$p is needed without -RealHome" }
+  }
+}
+# The test variables of an earlier run or of the runner's image would make
+# the real-home run a test-home one.
+foreach ($name in "N8TRAY_HOME", "N8TRAY_RUN_DIR", "N8TRAY_MODULES_DIR", "N8TRAY_UPDATE_FEED") {
+  if ([Environment]::GetEnvironmentVariable($name, "User") -or [Environment]::GetEnvironmentVariable($name, "Machine")) { throw "$name is set for the user or the machine: this test needs a fresh runner." }
+  Remove-Item "env:$name" -ErrorAction SilentlyContinue
+}
 
 $product = "N8 Tray"
 $publisher = "n8builds.dev"
@@ -76,19 +114,16 @@ if ((Get-Item $runKey).GetValueNames() -contains $product) { throw "The sign-in 
 New-Item -ItemType Directory -Force $Work, $Out | Out-Null
 $Work = (Resolve-Path $Work).Path
 $out = (Resolve-Path $Out).Path
-$home8 = Join-Path $Work "home"
+# The folder every copy uses: a test home, or with -RealHome the user's own.
+$home8 = if ($RealHome) { $realHome } else { Join-Path $Work "home" }
 $runDir = Join-Path $home8 "run"
 $feedDir = Join-Path $Work "feed"
 $feedUrl = "http://127.0.0.1:$Port/latest.json"
-$fakeDir = Join-Path $home8 "apps\fake"
+$fakeDir = if ($RealHome) { Join-Path $Work "apps\fake" } else { Join-Path $home8 "apps\fake" }
 $fakePath = Join-Path $fakeDir "fakeapp.exe"
 # Written straight into -Out, so it is in the artifact however the run ends.
 $leaseLog = Join-Path $out "lease.log"
 $leaseStop = Join-Path $Work "lease.stop"
-# Each native setup carries a test build of its own version; a test build of
-# the native shell carries this text (CI's release check looks for it), the
-# Tauri app never does.
-$nativeMarker = "n8-update: loopback-http test feature compiled in"
 $repo = (Resolve-Path (Join-Path $PSScriptRoot "..\..\..")).Path
 $wdBase = "http://127.0.0.1:4444"
 $debugPort = 9333
@@ -100,6 +135,8 @@ $script:setUserEnv = $false
 $script:driverProcs = @()
 $script:session = $null
 $script:driverRuns = 0
+$script:tauriProc = $null
+$script:tauriCopy = $null
 
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
@@ -258,10 +295,14 @@ function Tray-Copies {
 function Fake-Processes {
   @(Get-CimInstance Win32_Process -Filter "Name = 'fakeapp.exe'" | Where-Object { $_.ExecutablePath -ieq $fakePath })
 }
-function Installed-Is-Native {
-  if (-not (Test-Path $exe)) { return $false }
-  [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($exe)).Contains($nativeMarker)
+# The native shell's exe names itself n8tray-native in its version details
+# (native/build.rs), a release build as much as a test build; the Tauri app's
+# exe never does.
+function Is-Native-Exe($path) {
+  if (-not (Test-Path -LiteralPath $path)) { return $false }
+  (Get-Item -LiteralPath $path).VersionInfo.InternalName -eq "n8tray-native"
 }
+function Installed-Is-Native { Is-Native-Exe $exe }
 function Installed-Version { (Get-ItemProperty -Path $uninstallKey -ErrorAction SilentlyContinue).DisplayVersion }
 
 # Every Installed-apps entry that names N8 Tray, for this user and the machine.
@@ -554,18 +595,31 @@ function Toggle-Through-Window {
 # A shell's own save must keep every key that was there (the earlier shells'
 # included) and change only the one switched: otherwise the next baseline
 # would hide what it dropped.
-function Assert-Only-Notifications-Changed([hashtable]$before, $who) {
-  $lost = @(Settings-Lost $before | Where-Object { $_ -notmatch '^/notifications ' })
-  if ($lost.Count -gt 0) { Fail "$who's save of Notifications lost or changed other settings: $($lost -join '; ')" }
+function Assert-Only-Notifications-Changed([hashtable]$before, $who) { Assert-Only-Changed $before $who "/notifications" }
+function Assert-Only-Changed([hashtable]$before, $who, $leaf) {
+  $lost = @(Settings-Lost $before | Where-Object { -not $_.StartsWith("$leaf ") })
+  if ($lost.Count -gt 0) { Fail "$who's save of $leaf lost or changed other settings: $($lost -join '; ')" }
+}
+# Start at sign-in as settings.json says (a file without it reads as off).
+function SignIn-Now {
+  $s = Read-Json (Join-Path $home8 "settings.json")
+  ($s -and $s.startup -and ($s.startup.launchAtSignIn -is [bool]) -and $s.startup.launchAtSignIn)
 }
 # The native shell: its window, opened as a second start does (--show), then
 # Settings and the Notifications switch through UI Automation (Slint's own
 # provider; native/tests/e2e/native-e2e.ps1 drives the same controls).
-function Toggle-Through-Native {
+function Toggle-Through-Native { Toggle-Native-Switch "Notifications" }
+# The same for "Start at sign-in" (the hub's footer switch or Settings' one,
+# whichever the window shows first: both send the same setting).
+function Toggle-SignIn-Through-Native { Toggle-Native-Switch "Start at sign-in" }
+function Toggle-Native-Switch($label) {
   $tray = @(Tray-Copies)[0]
-  if (-not (Installed-Is-Native)) { Fail "Toggle-Through-Native with the Tauri app installed" }
+  if (-not (Installed-Is-Native)) { Fail "Toggle-Native-Switch with the Tauri app installed" }
   $before = Settings-Leaves
-  $want = -not (Notifications-Now)
+  $signIn = $label -eq "Start at sign-in"
+  $now = { if ($signIn) { SignIn-Now } else { Notifications-Now } }
+  $leaf = if ($signIn) { "/startup/launchAtSignIn" } else { "/notifications" }
+  $want = -not (& $now)
   $UIA = [Windows.Automation.AutomationElement]
   # The window's buttons by name, read again each time (a view change
   # rebuilds them; the window may have hidden on a focus change).
@@ -585,24 +639,27 @@ function Toggle-Through-Native {
   }
   # Up to three tries of: show the window, go to Settings from wherever it
   # is (Back until the hub's Settings button shows), press the switch.
+  $pattern = "^$([regex]::Escape($label))$"
+  $onOff = if ($want) { 'on' } else { 'off' }
   for ($try = 1; $try -le 3; $try++) {
     # A press of an earlier try that landed late.
-    if ($try -gt 1 -and (Notifications-Now) -eq $want) { Note "Settings: the native shell turned Notifications $(if ($want) { 'on' } else { 'off' }) (late)"; Assert-Only-Notifications-Changed $before "the native shell"; return }
+    if ($try -gt 1 -and (& $now) -eq $want) { Note "Settings: the native shell turned $label $onOff (late)"; Assert-Only-Changed $before "the native shell" $leaf; return }
     Start-Process -FilePath $exe -ArgumentList "--show" | Out-Null
     try {
       $switch = Wait-Until {
-        $n = & $find '^Notifications$'
+        $n = & $find $pattern
         if ($n) { return $n }
         $s = & $find '^Settings$'
         if ($s) { & $press $s } else { $b = & $find '^Back$'; if ($b) { & $press $b } }
         Start-Sleep -Milliseconds 400
-      } 20 "the Notifications switch in the native window's Settings"
+      } 20 "the $label switch in the native window"
       & $press $switch
-      Wait-Notifications $want "the native shell"
-      Assert-Only-Notifications-Changed $before "the native shell"
+      Wait-Until { (& $now) -eq $want } 20 "the native shell writes $leaf = $want to settings.json" | Out-Null
+      Note "Settings: the native shell turned $label $onOff"
+      Assert-Only-Changed $before "the native shell" $leaf
       return
     } catch {
-      Note "note: try $try of turning Notifications over in the native window: $($_.Exception.Message)"
+      Note "note: try $try of turning $label $onOff in the native window: $($_.Exception.Message)"
       Screen-Shot "native-settings-try-$try"
       if ($try -eq 3) { throw }
     }
@@ -669,13 +726,19 @@ function Check-Step($stage, [hashtable]$x) {
   if ($lost.Count -gt 0) { Fail "$stage settings were lost or changed: $($lost -join '; ')" }
   $r.settings = "all $($script:settingsBaseline.Count) keys kept with their values"
 
-  $r.webViewData = if (Test-Path $webViewData) { "present ($webViewData); the native shell deletes it from lane switch on" } else { "absent" }
-  $realNow = Get-RealHome
-  if ($realNow -cne $script:realHomeBaseline) {
-    Compare-Object ($script:realHomeBaseline -split "`n") ($realNow -split "`n") | ForEach-Object { Note ("  {0} {1}" -f $_.SideIndicator, $_.InputObject) }
-    Fail "$stage the real home %LOCALAPPDATA%\N8Tray changed (logs aside): a copy ran outside the test home"
+  $r.webViewData = if (Test-Path $webViewData) { "present ($webViewData)" } else { "absent" }
+  if ($RealHome) {
+    $r.realHome = "in use: this run's home"
+  } else {
+    # A copy in a test home never touches the real one (nor deletes the
+    # WebView data, which only the real home's first start does).
+    $realNow = Get-RealHome
+    if ($realNow -cne $script:realHomeBaseline) {
+      Compare-Object ($script:realHomeBaseline -split "`n") ($realNow -split "`n") | ForEach-Object { Note ("  {0} {1}" -f $_.SideIndicator, $_.InputObject) }
+      Fail "$stage the real home %LOCALAPPDATA%\N8Tray changed (logs aside): a copy ran outside the test home"
+    }
+    $r.realHome = "untouched"
   }
-  $r.realHome = "untouched"
   Copy-Logs $stage
   $results.steps[$stage] = $r
   Note "ok   $stage"
@@ -809,15 +872,166 @@ function Run-By-Hand($setup, $stage) {
   [pscustomobject]@{ exitCode = $p.ExitCode; pages = $pages }
 }
 
+# ---- the real-home run (-RealHome) ------------------------------------------------
+# 0.6.0 and the native shell in the user's real folders; see the top of the file.
+function Run-RealHome {
+  # ---- 0. 0.6.0, installed as a user has it ------------------------------------
+  $script:ownsInstall = $true
+  $p = Start-Process -FilePath $OldSetup -ArgumentList "/S" -PassThru
+  if (-not $p.WaitForExit(180000)) { Fail "the 0.6.0 setup did not finish in 180 s" }
+  if ($p.ExitCode -ne 0) { Fail "the 0.6.0 setup exited with $($p.ExitCode)" }
+  if ((Installed-Version) -ne $OldVersion) { Fail "after the 0.6.0 setup the entry says '$(Installed-Version)'" }
+  if (Installed-Is-Native) { Fail "the 0.6.0 setup installed the native exe" }
+  $script:baselineInstall = Install-Snapshot
+  $script:baselineInstallNoDesktop = Install-Snapshot -NoDesktop
+  Set-Content (Join-Path $out "install-0-baseline.json") $script:baselineInstall
+  if ([LinkAumid]::Read($startLink) -ne $aumid) { Fail "0.6.0's Start menu shortcut has AppUserModelID '$([LinkAumid]::Read($startLink))'" }
+  # The Tauri exe, kept before the update replaces it: R6 runs it again.
+  $tauriDir = Join-Path $Work "tauri-$OldVersion"
+  New-Item -ItemType Directory -Force $tauriDir | Out-Null
+  $script:tauriCopy = Join-Path $tauriDir "n8tray.exe"
+  Copy-Item -LiteralPath $exe $script:tauriCopy
+  Note "Installed $product $OldVersion (Tauri) at $exe; home $home8"
+
+  # Only the feed is the runner's; this process's children inherit it, and a
+  # copy an installer starts through the shell gets it from the user's
+  # environment (set and announced to Explorer; removed at the end).
+  $env:N8TRAY_UPDATE_FEED = $feedUrl
+  $script:setUserEnv = $true
+  [Environment]::SetEnvironmentVariable("N8TRAY_UPDATE_FEED", $feedUrl, "User")
+
+  # The real home: settings with keys of every kind (one no build knows),
+  # Notifications off (0.6.0's window turns them on), and a memory limit set
+  # by hand on the fake app far below what it uses, so a host raises a
+  # problem and notifies (R3). The fake app runs from outside the home and is
+  # given no runtime folder: it finds the one its host gives it (R5).
+  New-Item -ItemType Directory -Force (Join-Path $home8 "modules") | Out-Null
+  Write-Utf8 (Join-Path $home8 "settings.json") '{ "schemaVersion": 1, "notifications": false, "startup": { "launchAtSignIn": true }, "history": { "keepDays": 9 }, "apps": { "fake": { "pinned": true, "budget": { "maxMb": 16 } } }, "bridgeProbe": { "kept": "by every build", "list": [1, 2, 3] } }'
+  Copy-Item -LiteralPath $Fake $fakePath -Force
+  $manifest = [ordered]@{
+    contract = 2; id = "fake"; name = "Bridge test app"; version = "1.0.0"; group = "Test"; installDir = $fakeDir
+    status = [ordered]@{ type = "file"; intervalSeconds = 1 }
+    run = [ordered]@{ program = "fakeapp.exe"; args = @("--id", "fake", "--status", "file", "--interval-seconds", "1", "--eat-mb", "64", "--exit-after-seconds", "7200"); stop = [ordered]@{ type = "terminate"; graceSeconds = 5 } }
+    autoStartDefault = $true
+  }
+  Write-Utf8 (Join-Path $home8 "modules\fake.json") ($manifest | ConvertTo-Json -Depth 6)
+  $script:monitor = Start-LeaseMonitor
+
+  # ---- 1. old to new, in the real home --------------------------------------------
+  Publish $Native1Version $Native1
+  $startsBefore = Native-Starts
+  Open-Window $Native1Version "1-real-old-to-new"
+  # 0.6.0 wrote the sign-in entry at its start, as on a user's PC.
+  Wait-Until { Run-Value } 60 "0.6.0 writes its sign-in entry" | Out-Null
+  $script:runBaseline = Run-Value
+  if ($script:runBaseline -notmatch [regex]::Escape("`"$exe`" --autostart")) { Fail "0.6.0's sign-in entry is unexpected: $($script:runBaseline)" }
+  Note "Sign-in entry: $($script:runBaseline)"
+  $fakes = Wait-Until { $f = @(Fake-Processes); if ($f.Count -eq 1) { , $f } } 60 "0.6.0 starts the fake app"
+  $script:fakePid = @($fakes)[0].ProcessId
+  Wait-Until { $l = Lease; $l -and ($l.hosting -contains "fake") } 30 "0.6.0's lease hosts the fake app" | Out-Null
+  Wait-Until { App-Running "fake" } 30 "0.6.0 sees the fake app running" | Out-Null
+  if (-not (Test-Path $webViewData)) { Fail "0.6.0's window left no WebView data in $($webViewData): R2 would prove nothing" }
+  Toggle-Through-Window
+  Set-SettingsBaseline
+  $pressed = Press-Install
+  Note "1. Install pressed in 0.6.0 (real home); fake app pid $($script:fakePid); $($script:settingsBaseline.Count) settings keys"
+  Wait-Until { (Installed-Version) -eq $Native1Version } 240 "the native setup installs $Native1Version" | Out-Null
+  Wait-Until { (Native-Starts) -gt $startsBefore } 120 "the native shell starts" | Out-Null
+  Stop-Window
+  Check-Step "1-real-old-to-new" @{ Shell = "native"; RegistryVersion = $Native1Version; StatusVersion = $Native1Version; Args = "--show"; Since = $pressed; AssertGap = $true }
+  if ((Log-Text) -notmatch "started \(native shell, \S+ renderer, home $([regex]::Escape($home8))\)") { Fail "the native shell did not start in the real home $home8" }
+
+  # ---- R1. Start at sign-in, written by the native shell ---------------------------
+  Toggle-SignIn-Through-Native
+  Wait-Until { -not (Run-Value) } 20 "the native shell removes the sign-in entry" | Out-Null
+  Toggle-SignIn-Through-Native
+  Wait-Until { Run-Value } 20 "the native shell writes the sign-in entry" | Out-Null
+  $written = Run-Value
+  if ($written -cne $script:runBaseline) { Fail "R1 the native shell wrote '$written', 0.6.0 wrote '$($script:runBaseline)'" }
+  $log = Log-Text
+  foreach ($line in "Start at sign-in: entry removed", "Start at sign-in: entry written") {
+    if ($log -notmatch [regex]::Escape($line)) { Fail "R1 the native log lacks '$line'" }
+  }
+  $results.steps["R1-sign-in"] = "turned off and on through the native window; the entry it wrote is byte-identical to 0.6.0's: $written"
+  Note "ok   R1 sign-in entry: $written"
+
+  # ---- R2. The Tauri window's WebView data -------------------------------------------
+  Wait-Until { -not (Test-Path $webViewData) } 330 "the native shell deletes $webViewData" | Out-Null
+  $deleted = [regex]::Match((Log-Text), "Deleted the Tauri window's WebView data $([regex]::Escape($webViewData)) \([^)]*\)")
+  if (-not $deleted.Success) { Fail "R2 $webViewData is gone but the native log does not say it deleted it" }
+  $results.steps["R2-webview-data"] = $deleted.Value
+  Note "ok   R2 $($deleted.Value)"
+
+  # ---- R3. Notifications as the installer's AppUserModelID -----------------------------
+  $sender = "Notification (shown \(sender |not shown \(.* for |handed over, but the sender )$([regex]::Escape($aumid))[) ]"
+  $toast = Wait-Until { $m = [regex]::Match((Log-Text), "(?m)^.*$sender.*$"); if ($m.Success) { $m } } 120 "the native shell notifies the fake app's problem as $aumid"
+  if ((Log-Text) -match [regex]::Escape("$aumid.test")) { Fail "R3 the native shell used the test sender $aumid.test in the real home" }
+  $results.steps["R3-notification"] = $toast.Value.Trim()
+  Note "ok   R3 $($toast.Value.Trim())"
+
+  # ---- R4. The PowerShell tray's mutex (D13) -------------------------------------------
+  $legacy = New-Object Threading.Mutex($false, "Local\N8Tray_SingleInstance")
+  try {
+    Wait-Until { (Log-Text) -match "The PowerShell N8 Tray runs: this host only watches" } 30 "the native host sees the PowerShell tray's mutex" | Out-Null
+  } finally {
+    $legacy.Dispose()
+  }
+  Wait-Until { (Log-Text) -match "The PowerShell N8 Tray is gone: this host takes over" } 30 "the native host takes over when the mutex goes" | Out-Null
+  $results.steps["R4-legacy-check"] = "watched only while Local\N8Tray_SingleInstance existed, took over when it went"
+  Note "ok   R4 the PowerShell tray check runs in the real home"
+
+  # ---- R5. The runtime folder an app the native host starts sees ------------------------
+  $before = $script:fakePid
+  $killed = [DateTime]::UtcNow
+  Stop-Process -Id $before -Force
+  $again = Wait-Until { $f = @(Fake-Processes | Where-Object { $_.ProcessId -ne $before }); if ($f.Count -eq 1) { $f[0] } } 90 "the native host starts the fake app again"
+  $script:fakePid = $again.ProcessId
+  if ($again.CommandLine -match "--run-dir") { Fail "R5 the fake app was given a runtime folder: $($again.CommandLine)" }
+  $statusFile = Join-Path $runDir "fake.status.json"
+  Wait-Until { (Test-Path $statusFile) -and (Get-Item $statusFile).LastWriteTimeUtc -gt $killed.AddSeconds(1) } 30 "the new fake app writes its status into $runDir" | Out-Null
+  Wait-Until { App-Running "fake" } 60 "the native host sees the new fake app running" | Out-Null
+  Wait-Until { $l = Lease; $l -and ($l.hosting -contains "fake") } 30 "the lease hosts the new fake app" | Out-Null
+  $results.steps["R5-run-dir"] = "pid $($script:fakePid), started by the native host with no runtime folder, writes $statusFile and is hosted"
+  Note "ok   R5 the fake app found $runDir"
+
+  # ---- R6. A 0.6.0 copy still running is asked to exit --------------------------------------
+  Stop-Tray
+  $script:tauriProc = Start-Process -FilePath $script:tauriCopy -PassThru
+  Wait-Until { $l = Lease; $l -and $l.hostPid -eq $script:tauriProc.Id -and ([DateTimeOffset]::UtcNow - $l.heartbeat).TotalSeconds -lt 15 } 90 "the old Tauri copy hosts" | Out-Null
+  # It points the sign-in entry at itself (another n8tray.exe is stale to it).
+  $pointed = Wait-Until { $v = Run-Value; if ($v -and $v -match [regex]::Escape($script:tauriCopy)) { $v } } 30 "the old Tauri copy writes its own sign-in entry"
+  $nativeStarts = Native-Starts
+  $started = [DateTimeOffset]::UtcNow
+  $n = Start-Process -FilePath $exe -PassThru
+  Wait-Until { $script:tauriProc.HasExited } 30 "the old Tauri copy exits when the native shell asks" | Out-Null
+  Wait-Until { (Log-Text) -match "Asked the running N8 Tray \(the Tauri app\) to exit; it did" } 30 "the native log says it asked the Tauri copy to exit" | Out-Null
+  Wait-Until { (Native-Starts) -gt $nativeStarts } 60 "the native shell starts after the Tauri copy left" | Out-Null
+  Check-Step "R6-tauri-copy-asked-to-exit" @{ Shell = "native"; RegistryVersion = $Native1Version; StatusVersion = $Native1Version; Since = $started; FirstPid = $n.Id }
+  $results.steps["R6-tauri-copy-asked-to-exit"].oldCopy = "pid $($script:tauriProc.Id) exited with $($script:tauriProc.ExitCode); it had pointed the sign-in entry at itself ($pointed), the native shell wrote it back"
+}
+
 # ---- the run ----------------------------------------------------------------------
 try {
   $already = @(Installed-Entries)
   if ($already.Count -gt 0) { Fail "Installed apps already names N8 Tray: $($already -join '; '); this test needs a fresh runner" }
-  foreach ($f in $OldSetup, $Native1, $Native2, $Tauri3, $Native4, $Fake, $NativeDriver) { if (-not (Test-Path -LiteralPath $f)) { Fail "missing: $f" } }
-  foreach ($f in $Native1, $Native2, $Tauri3, $Native4) { if (-not (Test-Path -LiteralPath "$f.sig")) { Fail "missing signature: $f.sig" } }
-  New-Item -ItemType Directory -Force $feedDir, (Join-Path $home8 "modules"), $fakeDir, $runDir | Out-Null
+  $setups = if ($RealHome) { @($Native1) } else { @($Native1, $Native2, $Tauri3, $Native4) }
+  foreach ($f in @($OldSetup, $Fake, $NativeDriver) + $setups) { if (-not (Test-Path -LiteralPath $f)) { Fail "missing: $f" } }
+  foreach ($f in $setups) { if (-not (Test-Path -LiteralPath "$f.sig")) { Fail "missing signature: $f.sig" } }
+  # The real home is made by the run itself, after 0.6.0 is installed.
+  New-Item -ItemType Directory -Force $feedDir, $fakeDir | Out-Null
+  if (-not $RealHome) { New-Item -ItemType Directory -Force (Join-Path $home8 "modules"), $runDir | Out-Null }
   $server = Start-Process -FilePath python -ArgumentList "-m", "http.server", "$Port", "--bind", "127.0.0.1", "--directory", $feedDir -PassThru -WindowStyle Hidden
   Wait-Until { try { (Invoke-WebRequest "http://127.0.0.1:$Port/" -UseBasicParsing -TimeoutSec 2).StatusCode -eq 200 } catch { $false } } 30 "the feed server answers" | Out-Null
+
+  # The real-home run is a script of its own (Run-RealHome, above); the
+  # test-home steps below are this run's otherwise. `return` leaves the
+  # script after `finally` has cleaned up and written the report.
+  if ($RealHome) {
+    Run-RealHome
+    $results.passed = $true
+    Note "Every real-home bridge check passed"
+    return
+  }
 
   # ---- 0. 0.6.0, as a user has it ----------------------------------------------
   Remove-Item env:N8TRAY_HOME, env:N8TRAY_UPDATE_FEED -ErrorAction SilentlyContinue
@@ -1007,6 +1221,7 @@ try {
   Stop-Window
   if ($monitor) { New-Item -ItemType File -Force $leaseStop | Out-Null; Wait-Job $monitor -Timeout 10 | Out-Null; Remove-Job $monitor -Force -ErrorAction SilentlyContinue }
   if ($script:ownsInstall) { foreach ($c in Tray-Copies) { Stop-Process -Id $c.ProcessId -Force -ErrorAction SilentlyContinue } }
+  if ($script:tauriProc -and -not $script:tauriProc.HasExited) { Stop-Process -Id $script:tauriProc.Id -Force -ErrorAction SilentlyContinue }
   foreach ($c in Fake-Processes) { Stop-Process -Id $c.ProcessId -Force -ErrorAction SilentlyContinue }
   if ($server) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
   $uninstaller = Join-Path $installDir "uninstall.exe"

@@ -4,7 +4,7 @@
 
 .EXAMPLE
   powershell -NoProfile -ExecutionPolicy Bypass -File native\installer\build-installer.ps1 `
-    -Exe native\target\release\n8tray-native.exe -Out native\target\installer
+    -Exe native\target\release\n8tray.exe -Out native\target\installer
 
 .EXAMPLE
   # A test installer that uses another name everywhere (folder, shortcut, Installed-apps key,

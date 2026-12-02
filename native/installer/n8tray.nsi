@@ -21,7 +21,7 @@
 ;   MAIN_BINARY   the exe's name without ".exe" ("n8tray")
 ;   VERSION       x.y.z
 ;   VERSION_4     x.y.z.0, for the installer's own file version
-;   EXE_SRC       the built exe (n8tray-native.exe); it is installed as MAIN_BINARY.exe
+;   EXE_SRC       the built exe (native\target\release\n8tray.exe); it is installed as MAIN_BINARY.exe
 ;   ICON_FILE     the icon of the installer and of the uninstaller
 ;   OUT_FILE      path of the installer to write
 ;
