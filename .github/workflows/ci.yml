@@ -803,6 +803,7 @@ jobs:
           "NATIVE_DRIVER=$PWD\edgedriver\msedgedriver.exe" | Out-File -Append $env:GITHUB_ENV
       - name: Old to new, safe mode, new to old and by hand, end to end
         shell: powershell
+        timeout-minutes: 40 # a hang still leaves the artifact below
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File native\tests\bridge\bridge.ps1 `
             -OldSetup $env:OLD_SETUP -OldVersion $env:OLD_VERSION `

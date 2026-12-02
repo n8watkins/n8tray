@@ -605,6 +605,7 @@ function Run-By-Hand($setup, $stage) {
   # "Uninstall": a setup that removes the version installed first runs its
   # uninstaller with that one's own pages, which the user answers too.
   $order = @("OK", "Yes", "Uninstall", "Next >", "Install", "Finish", "Close")
+  $setupStarted = Get-Date
   $p = Start-Process -FilePath $setup -PassThru
   $pages = @()
   $end = (Get-Date).AddSeconds(300)
@@ -618,10 +619,13 @@ function Run-By-Hand($setup, $stage) {
       Fail "$stage the installer did not finish in 300 s; pages so far: $(To-Json $pages)"
     }
     # The setup's windows and those of every process it started (the
-    # uninstaller it runs first, a message box of either).
+    # uninstaller it runs first, a message box of either). Only processes
+    # started after the setup: a parent id can be an old, reused one.
     $pids = @([uint32]$p.Id)
     for ($i = 0; $i -lt $pids.Count; $i++) {
-      $pids += @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($pids[$i])" | ForEach-Object { [uint32]$_.ProcessId })
+      $pids += @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($pids[$i])" |
+        Where-Object { $_.CreationDate -ge $setupStarted -and $_.Name -notmatch '^(conhost|n8tray|msedgewebview2)\.exe$' } |
+        ForEach-Object { [uint32]$_.ProcessId })
     }
     $handles = @($pids | ForEach-Object { [BridgeWin]::Visible($_) })
     # What is on screen, now and then, so a page this loop cannot answer is
