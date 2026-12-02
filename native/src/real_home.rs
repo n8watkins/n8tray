@@ -5,7 +5,9 @@
 //! in `%LOCALAPPDATA%\N8 Tray`, where every N8 Tray installer puts it. Any
 //! other copy (a developer's build in `target\release`, a copy on the
 //! desktop) refuses the real home and says to use `N8TRAY_HOME`, unless it is
-//! started with `--real-home` on purpose.
+//! started with `--real-home` on purpose. `--exit` and `--hide` only pass a
+//! request to the running copy and write nothing, so they work from any exe
+//! (`main`, `forwarded`).
 #![forbid(unsafe_code)]
 
 use std::path::{Path, PathBuf};

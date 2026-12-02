@@ -90,6 +90,19 @@ fn main() {
         eprintln!("{PRODUCT_NAME}: no home folder; set USERPROFILE or LOCALAPPDATA");
         std::process::exit(2);
     };
+    // `--exit` and `--hide` only go to the running copy of this home, from
+    // any exe (a script's `n8tray --exit` included): nothing is written, so
+    // they need neither the real-home check nor the log. With none running
+    // there is nothing to do.
+    if let Some(request) = forwarded(&args) {
+        let wait = if request == Request::Exit {
+            Duration::from_secs(15)
+        } else {
+            Duration::ZERO
+        };
+        single::send(&instance_name(&folders), request, wait);
+        return;
+    }
     // The real home is the installed exe's alone (`real_home`): a copy from
     // anywhere else would take over the user's apps, sign-in entry and
     // folders. Checked before anything is written, the log included.
@@ -102,11 +115,7 @@ fn main() {
         if !real_home::exe_may_use_real_home(&exe, recorded.as_deref(), local.as_deref()) {
             let text = real_home::refusal(&exe);
             eprintln!("{PRODUCT_NAME}: {text}");
-            // `--exit` and `--hide` from such a copy are a script's, not a
-            // person's: no message box for them.
-            if !(args.exit || args.hide) {
-                n8tray_platform::window::warn_box(PRODUCT_NAME, &text);
-            }
+            n8tray_platform::window::warn_box(PRODUCT_NAME, &text);
             std::process::exit(EXIT_NOT_INSTALLED);
         }
     }
@@ -144,17 +153,7 @@ fn main() {
         wait_for_exit(pid, Duration::from_secs(15));
     }
 
-    // `--exit` and `--hide` go to the running copy; with none running there
-    // is nothing to do.
     let name = instance_name(&folders);
-    if args.exit {
-        single::send(&name, Request::Exit, Duration::from_secs(15));
-        return;
-    }
-    if args.hide {
-        single::send(&name, Request::Hide, Duration::ZERO);
-        return;
-    }
 
     if let Err(e) = select_backend() {
         error!("{PRODUCT_NAME} could not start its window system: {e}");
@@ -442,6 +441,19 @@ fn select_backend() -> Result<(), slint::PlatformError> {
         .select()
 }
 
+/// The request this launch only passes on to the running copy, if any:
+/// `--exit` (first, as before) or `--hide`. Such a launch writes nothing,
+/// so it runs from any exe, the real-home check aside (`real_home`).
+fn forwarded(args: &args::Args) -> Option<Request> {
+    if args.exit {
+        Some(Request::Exit)
+    } else if args.hide {
+        Some(Request::Hide)
+    } else {
+        None
+    }
+}
+
 /// Asks a copy of the Tauri app (0.6.x) still running in this session to
 /// exit (`n8tray_platform::single::tauri_copy_exit`). False when one still
 /// runs after [`TAURI_EXIT_WAIT`]: it holds the host lock, so this copy
@@ -572,6 +584,26 @@ mod tests {
             }
         }
         assert!(seen > 10, "{seen}");
+    }
+
+    /// `n8tray --exit` and `--hide` are passed on before the real-home check,
+    /// from any exe; every other launch goes on to it.
+    #[test]
+    fn only_exit_and_hide_are_passed_on() {
+        let parse = |line: &str| args::parse(line.split_whitespace().map(String::from));
+        assert_eq!(forwarded(&parse("--exit")), Some(Request::Exit));
+        assert_eq!(forwarded(&parse("-Exit")), Some(Request::Exit));
+        assert_eq!(forwarded(&parse("--hide")), Some(Request::Hide));
+        assert_eq!(forwarded(&parse("--hide --exit")), Some(Request::Exit));
+        for line in [
+            "",
+            "--show",
+            "--autostart",
+            "--real-home",
+            "--install-update",
+        ] {
+            assert_eq!(forwarded(&parse(line)), None, "{line}");
+        }
     }
 
     #[test]
