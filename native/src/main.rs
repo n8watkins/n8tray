@@ -307,9 +307,12 @@ fn ended_on_purpose() {
 }
 
 /// How long the end of the session waits for the UI thread to stop the host
-/// and exit. Windows waits about 5 s at a sign-out before it offers to end
-/// the apps that hold it up; a stop takes a few milliseconds.
-const SESSION_END_LIMIT: Duration = Duration::from_secs(4);
+/// and exit, and at most how much longer once `main` is taking the shell
+/// apart. Windows waits about 5 s at a sign-out before it offers to end the
+/// apps that hold it up, so both together stay under that; a stop takes a
+/// few milliseconds.
+const SESSION_END_LIMIT: Duration = Duration::from_secs(3);
+const SESSION_END_GRACE: Duration = Duration::from_millis(1500);
 
 /// Whether `main` will run the event loop, so a stop posted to it is carried
 /// out: set once the shell is installed. Before that (safe mode's check, the
@@ -327,7 +330,8 @@ static EXITING: AtomicBool = AtomicBool::new(false);
 /// this thread. It must not return before that: at the end of a session
 /// Windows may end the process as soon as it does. If the UI thread has not
 /// exited within [`SESSION_END_LIMIT`] (it is stuck), this thread exits the
-/// process, after a second wait if `main` is already taking things apart.
+/// process, after [`SESSION_END_GRACE`] more if `main` is already taking
+/// things apart.
 ///
 /// Before the event loop (safe mode's check, up to 2 min) nothing would
 /// carry out a posted stop and there is no host yet: the process exits from
@@ -339,7 +343,7 @@ fn on_session_end(end: n8tray_platform::session::End) {
         std::thread::sleep(SESSION_END_LIMIT);
         if EXITING.load(Ordering::SeqCst) {
             // `main` is closing the shell and exits by itself.
-            std::thread::sleep(SESSION_END_LIMIT);
+            std::thread::sleep(SESSION_END_GRACE);
         }
         warn!("{PRODUCT_NAME} did not stop within {SESSION_END_LIMIT:?}; exiting now");
     }

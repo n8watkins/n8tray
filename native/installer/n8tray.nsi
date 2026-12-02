@@ -247,13 +247,13 @@ Var NoShortcutMode
 ; down the file's holders, as Tauri's template did, can end Explorer and leave it down.
 ; None of ours running (or no such file) is a success; another holder does not count.
 ;
-; If a copy of ours is still there after a few tries:
+; If a copy of ours is still there after a few tries, or the Restart Manager failed every time:
 ;   - a normal (interactive) run says so and stops, so the user can close the app;
 ;   - a passive or silent run never shows a dialog (an update has nobody to click it, and one
-;     here once hung a CI run for good): the INSTALLER goes on, and the file copy that follows
-;     fails the install (and starts the old app again with /R) if the exe really is still in use.
-;     The UNINSTALLER has no such second check (it would delete the Installed-apps entry and
-;     leave the exe), so it stops, without a dialog, whenever the app could not be closed.
+;     here once hung a CI run for good): it fails at once with exit code 2, and an install with
+;     /R starts the app again. It never goes on: the exe is replaced by renaming, which works
+;     while the exe runs, so going on would report success and leave the old version running.
+;   The log says which of the two it was.
 ;
 ; The log is "%TEMP%\<product> setup.log", appended to by every run, so a silent setup can be
 ; looked into afterwards.
@@ -377,8 +377,20 @@ Function ${un}CloseOurCopies
     ${EndWhile}
   ${EndIf}
   System::Call 'RSTRTMGR::RmEndSession(i r1)'
+  ; Test setups only (built with a test name): N8TRAY_TEST_SETUP_KEEPS_APP=1 leaves our copies
+  ; running, so CI can check what an install does when the app cannot be closed.
+  StrCpy $2 ""
+  !ifdef TEST_HOOKS
+    ReadEnvStr $2 N8TRAY_TEST_SETUP_KEEPS_APP
+    ${If} $2 == "1"
+    ${AndIf} $5 > 0
+      Push "Test: $5 copy(ies) of ${PRODUCT_NAME} are not asked to close (N8TRAY_TEST_SETUP_KEEPS_APP)"
+      Call ${un}SetupLog
+    ${EndIf}
+  !endif
   ; Ours only: a session that names those processes and no file.
   ${If} $5 > 0
+  ${AndIf} $2 != "1"
     System::Call 'RSTRTMGR::RmStartSession(*i .r1, i 0, w .r2) i .r0'
     ${If} $0 = 0
       System::Call 'RSTRTMGR::RmRegisterResources(i r1, i 0, p 0, i r5, p r8, i 0, p 0) i .r0'
@@ -437,18 +449,21 @@ Function ${un}CloseApp
       Push "No copy of ${PRODUCT_NAME} runs from $INSTDIR"
       Call ${un}SetupLog
     ${Else}
-      Push "${PRODUCT_NAME} is still running from $INSTDIR (or the Restart Manager failed) after $1 tries"
+      ${If} $0 < 0
+        Push "Not installed: the Restart Manager failed in every one of $1 tries, so it is not known whether ${PRODUCT_NAME} still runs from $INSTDIR"
+      ${Else}
+        Push "Not installed: $0 copy(ies) of ${PRODUCT_NAME} still run from $INSTDIR after $1 tries"
+      ${EndIf}
       Call ${un}SetupLog
       ${If} $PassiveMode <> 1
       ${AndIfNot} ${Silent}
         MessageBox MB_ICONSTOP "${PRODUCT_NAME} is running and could not be closed. Close it and try again."
       ${EndIf}
       !if "${un}" == ""
-        ${If} $PassiveMode <> 1
-        ${AndIfNot} ${Silent}
-          Abort "${PRODUCT_NAME} is running and could not be closed."
-        ${EndIf}
-        DetailPrint "${PRODUCT_NAME} could not be closed; going on."
+        ; Never go on: the exe is replaced by renaming, which works while it runs, so the install
+        ; would "succeed" and leave the old version running. A passive or silent run leaves with
+        ; exit code 2 and, with /R, starts the app again (it then shows the copy that runs).
+        !insertmacro FailInstall "${PRODUCT_NAME} is running and could not be closed."
       !else
         !insertmacro FailUninstall "${PRODUCT_NAME} is running and could not be closed."
       !endif

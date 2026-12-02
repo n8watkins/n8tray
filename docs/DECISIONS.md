@@ -684,10 +684,13 @@ Lane `updater` of `docs/NATIVE-SWITCH.md` (sections 1 and 2): the native shell i
   The session thread answers `WM_QUERYENDSESSION` at once.
   On `WM_ENDSESSION`, once the shell is installed (so the event loop will run), it posts the stop to the UI thread, which stops the host (lock released, apps keep running) and ends the event loop, and `main` removes the tray icon, logs "exited (0)", takes back the start count, writes out the log and exits.
   Before that (safe mode's check, or starting safe mode's setup) there is no host and no tray icon, and nothing would carry out a posted stop: the session thread takes back the start count, writes out the log and exits at once.
-  The session thread does not return meanwhile, since at a real sign-out Windows may end the process as soon as it does; if the UI thread has not exited within 4 s (another 4 s if `main` is already taking the shell apart), the session thread exits the process itself, the end still counted as on purpose.
+  The session thread does not return meanwhile, since at a real sign-out Windows may end the process as soon as it does; if the UI thread has not exited within 3 s (1.5 s more if `main` is already taking the shell apart, so the whole wait stays under the 5 s Windows gives at a sign-out), the session thread exits the process itself, the end still counted as on purpose.
   CI's Native update job runs a setup over a running copy that hosts a fake app and checks all of this.
 - **The setup closes only N8 Tray's own copies.** Tauri's template asked the Restart Manager to shut down every process that held `n8tray.exe` (`RmShutdown` with `RmForceShutdown`, and no `RmRestart`), which on a user's PC can end Explorer (reading the exe's icon) or a virus scanner and leave it down.
   The native installer lists the holders (`RmGetList`), writes each one (name, Restart Manager type, pid) to `%TEMP%\<product> setup.log`, and shuts down, in a second session that names only those processes, the ones whose image is `$INSTDIR\n8tray.exe`; every other holder is left alone and does not count as a failure.
+  If a copy of ours still runs after five tries, or the Restart Manager failed every time, the install fails (exit code 2 when passive or silent, and `/R` starts the app again) instead of going on: the exe is replaced by renaming, which works while it runs, so going on would report success and leave the old version running.
+  The log says which cause it was.
+  Test setups (built with a test name, define `TEST_HOOKS`) read `N8TRAY_TEST_SETUP_KEEPS_APP=1` to leave the copy running, and CI checks that such an update fails cleanly; release setups do not contain the switch.
   CI's Native update job checks that a PowerShell holding the exe open survives a setup, which still installs.
 
 ## D45. Release candidates go out through the beta feed, signed in a job of their own, from main only (2026-12-01)

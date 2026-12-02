@@ -21,7 +21,10 @@
 #      failed, and the log ends with "exited (0)";
 #   5. another program holding the exe open (as Explorer or a scanner can) is
 #      left running by the setup, which closes only N8 Tray's own copy and
-#      still installs.
+#      still installs;
+#   6. an update that cannot close the app (a test setup's switch keeps the
+#      copy running) fails with exit code 2, keeps the installed version, its
+#      exe and the running copy, and logs why.
 #
 # The setups' own log ("%TEMP%\<product> setup.log") is printed at the end,
 # and a watcher prints the process count and free memory every 30 s.
@@ -356,12 +359,43 @@ try {
   $results.otherHolder = "the setup closed the copy (pid $($e.Id)), left the other holder (pid $($holder.Id)) running and exited 0"
   Note "5. Another program holding the exe: left running; the copy closed; the setup succeeded"
 
+  # ---- 6. an update that cannot close the app fails cleanly -----------------
+  # The exe is replaced by renaming, which works while it runs: an update
+  # that went on after failing to close the app once "succeeded" and left the
+  # old version running. A test setup's switch leaves the copy running (as an
+  # app that cannot be closed would); the update must fail with exit code 2,
+  # leave the installed version and exe alone, and say why in its log.
+  $homeF = Join-Path $Work "home-unclosable"
+  $f = Start-Copy $homeF @()
+  Wait-Until { (Log-Text $homeF) -match "started \(native shell" } 60 "the copy starts"
+  $exeHash = (Get-FileHash -LiteralPath $exe).Hash
+  $oldAsideBefore = Test-Path -LiteralPath "$exe.old"
+  $env:N8TRAY_TEST_SETUP_KEEPS_APP = "1"
+  try { $p = Start-Setup $Update @("/S", "/UPDATE", "/R", "/ARGS", "--autostart") }
+  finally { Remove-Item env:N8TRAY_TEST_SETUP_KEEPS_APP -ErrorAction SilentlyContinue }
+  if (-not $p.WaitForExit(120000)) { Fail "the update that cannot close the app did not finish" }
+  if ($p.ExitCode -ne 2) { Fail "the update that cannot close the app exited with $($p.ExitCode), not 2" }
+  if ((Installed-Version) -ne $RescueVersion) { Fail "the failed update changed the installed version to $(Installed-Version)" }
+  if ((Get-FileHash -LiteralPath $exe).Hash -ne $exeHash) { Fail "the failed update replaced the exe" }
+  if (-not $oldAsideBefore -and (Test-Path -LiteralPath "$exe.old")) { Fail "the failed update renamed the running exe aside" }
+  if ($f.HasExited) { Fail "the copy the update could not close exited (exit $($f.ExitCode))" }
+  # /R starts the app again; that launch hands over to the copy that runs.
+  Wait-Until { @(Running-Copies).Count -eq 1 } 30 "only the copy that ran is left"
+  if (@(Running-Copies)[0].ProcessId -ne $f.Id) { Fail "the copy that runs is not the one that ran before the update" }
+  $setupText = Setup-Log
+  if ($setupText -notmatch "Test: 1 copy\(ies\) of $([regex]::Escape($Product)) are not asked to close") { Fail "the setup's log does not show the test switch" }
+  if ($setupText -notmatch "Not installed: 1 copy\(ies\) of $([regex]::Escape($Product)) still run from [^\r\n]* after 5 tries") { Fail "the setup's log does not say why the update failed" }
+  Stop-Copies $homeF
+  Copy-Logs $homeF "unclosable"
+  $results.unclosable = "the update exited 2, kept $RescueVersion and its exe, left the copy (pid $($f.Id)) running, and logged why"
+  Note "6. An update that cannot close the app: failed with exit code 2; $RescueVersion and its copy kept"
+
   $results.passed = $true
 } catch {
   $results.passed = $false
   $results.error = "$_"
   Note "$_"
-  foreach ($h in "home-bad", "home-update", "home-safe", "home-close", "home-holder") { if (Test-Path (Join-Path $Work $h)) { Copy-Logs (Join-Path $Work $h) "$h-at-failure" } }
+  foreach ($h in "home-bad", "home-update", "home-safe", "home-close", "home-holder", "home-unclosable") { if (Test-Path (Join-Path $Work $h)) { Copy-Logs (Join-Path $Work $h) "$h-at-failure" } }
 } finally {
   foreach ($p in Running-Copies) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
   foreach ($p in Fake-Processes) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
