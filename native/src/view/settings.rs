@@ -6,8 +6,8 @@
 //! apps of "Shown in N8 Tray" into one stable model, updated in place by app
 //! id, so a refresh keeps the keyboard focus on the switch that has it. New
 //! (D35): the Compact switch and the window height's three choices. Start at
-//! sign-in shows its state and stays disabled while the installed N8 Tray
-//! owns the entry (D33). `wire` connects what the view asks of the shell.
+//! sign-in is locked only when another program made the entry (D47). `wire`
+//! connects what the view asks of the shell.
 #![forbid(unsafe_code)]
 
 use std::rc::Rc;
@@ -147,17 +147,15 @@ pub const HEIGHTS: [(&str, &str, u32); 3] = [
     ("tall", "Tall", 600),
 ];
 
-/// What the sign-in switch says when it cannot be changed. The installed
-/// N8 Tray, another program to this one, owns the entry until the switch
-/// (D33); today's wording for an entry another program made.
+/// What the sign-in switch says when it cannot be changed: today's wording
+/// for an entry another program made.
 pub fn sign_in_hint(name: &str) -> String {
     format!("Another program made this sign-in entry; {name} leaves it alone")
 }
 
-/// Whether Start at sign-in is locked: another program made the entry, or
-/// the native build may not edit it yet (D33).
-pub fn sign_in_locked(settings: &SettingsView, editable: bool) -> bool {
-    settings.sign_in_foreign || !editable
+/// Whether Start at sign-in is locked: another program made the entry.
+pub fn sign_in_locked(settings: &SettingsView) -> bool {
+    settings.sign_in_foreign
 }
 
 /// The words under "Check for updates", from the update's state.
@@ -267,7 +265,7 @@ pub fn fill(ui: &dyn Models, ctx: &mut Ctx) {
             .unwrap_or_default()
             .into(),
     );
-    let locked = sign_in_locked(settings, crate::tray::SIGN_IN_EDITABLE);
+    let locked = sign_in_locked(settings);
     m.set_sign_in_checked(settings.launch_at_sign_in);
     m.set_sign_in_enabled(!(locked || broken));
     m.set_sign_in_hint(
@@ -415,17 +413,23 @@ mod tests {
         );
     }
 
+    /// Since the switch (D47) Start at sign-in is locked only when another
+    /// program made the entry.
     #[test]
-    fn start_at_sign_in_is_locked_while_the_installed_app_owns_it() {
+    fn start_at_sign_in_is_locked_only_for_another_programs_entry() {
         let mut s = fixture("busy").settings;
-        assert!(sign_in_locked(&s, false));
-        assert!(!sign_in_locked(&s, true));
+        assert!(!sign_in_locked(&s));
         s.sign_in_foreign = true;
-        assert!(sign_in_locked(&s, true));
-        // In the pictures: shown on, disabled, with the reason.
+        assert!(sign_in_locked(&s));
+        // In the pictures: shown on and enabled, with no reason.
         let w = window("whole");
         let m = w.ui.settings();
         assert!(m.get_sign_in_checked());
+        assert!(m.get_sign_in_enabled());
+        assert_eq!(m.get_sign_in_hint(), "");
+        w.ui.hide().unwrap();
+        let w = window("sign-in-foreign");
+        let m = w.ui.settings();
         assert!(!m.get_sign_in_enabled());
         assert_eq!(m.get_sign_in_hint(), sign_in_hint("N8 Tray"));
         w.ui.hide().unwrap();
@@ -597,15 +601,18 @@ mod tests {
         out
     }
 
-    /// Start at sign-in is locked (D33), so it takes no focus: the list's
-    /// stops are Notifications, Check for updates, Beta, Check now, Compact,
-    /// the window height (one stop), the apps' switches, the four files links and the
-    /// version line.
+    /// The list's stop of the window height's group: after Start at sign-in,
+    /// Notifications, Check for updates, Beta, Check now and Compact.
+    const HEIGHTS_STOP: usize = 6;
+
+    /// The list's stops: Start at sign-in (D47), Notifications, Check for
+    /// updates, Beta, Check now, Compact, the window height (one stop), the
+    /// apps' switches, the four files links and the version line.
     #[test]
     fn the_list_takes_the_focus_in_todays_order() {
         let stops = list_stops("whole");
         let apps = fixture("busy").apps.len();
-        assert_eq!(stops.len(), 4 + 1 + 1 + apps + 4 + 1, "{stops:?}");
+        assert_eq!(stops.len(), 1 + 4 + 1 + 1 + apps + 4 + 1, "{stops:?}");
         let tops: Vec<f32> = stops.iter().map(|s| s.1.1).collect();
         assert!(tops.windows(2).all(|t| t[0] <= t[1]), "{tops:?}");
     }
@@ -618,8 +625,7 @@ mod tests {
     fn the_arrow_keys_move_between_the_window_heights() {
         use slint::platform::Key;
         let stops = list_stops("whole");
-        // After Notifications, Check for updates, Beta, Check now, Compact.
-        let first = 5;
+        let first = HEIGHTS_STOP;
         let w = window("whole");
         for _ in 0..stops[first].0 {
             tab(&w);
@@ -687,7 +693,7 @@ mod tests {
     #[test]
     fn the_window_height_is_a_single_tab_stop() {
         let stops = list_stops("whole");
-        let (heights, next) = (stops[5], stops[6]);
+        let (heights, next) = (stops[HEIGHTS_STOP], stops[HEIGHTS_STOP + 1]);
         // Compact, the height group and the first app are consecutive stops
         // in their own right: the group's three buttons add none.
         assert_eq!(heights.0 + 1, next.0, "{stops:?}");
@@ -724,7 +730,7 @@ mod tests {
             w.snapshot.settings.window_height = sent.into();
             w.router.fill(&w.ui, &w.snapshot);
             w.draw().unwrap();
-            for _ in 0..stops[5].0 {
+            for _ in 0..stops[HEIGHTS_STOP].0 {
                 tab(&w);
             }
             let r = w.ui.focus_probe();
@@ -737,7 +743,7 @@ mod tests {
             let medium = press(&w, Key::RightArrow.into());
             let tall = press(&w, Key::End.into());
             assert_eq!(at, [short, medium, tall][want], "{sent}");
-            assert_eq!(tab(&w), stops[6].1, "{sent}");
+            assert_eq!(tab(&w), stops[HEIGHTS_STOP + 1].1, "{sent}");
             w.ui.hide().unwrap();
         }
     }
@@ -750,7 +756,7 @@ mod tests {
         use slint::platform::Key;
         let stops = list_stops("whole");
         let mut w = window("whole");
-        for _ in 0..stops[5].0 {
+        for _ in 0..stops[HEIGHTS_STOP].0 {
             tab(&w);
         }
         let short = press(&w, Key::Home.into());
@@ -769,7 +775,7 @@ mod tests {
         );
         let tall = tab(&w);
         assert!(tall.0 > short.0 && tall.1 == short.1, "{tall:?} {short:?}");
-        assert_eq!(tab(&w), stops[6].1);
+        assert_eq!(tab(&w), stops[HEIGHTS_STOP + 1].1);
         w.ui.hide().unwrap();
     }
 
@@ -842,8 +848,8 @@ mod tests {
     #[test]
     fn a_toggled_switch_keeps_the_focus_through_the_refresh() {
         use slint::platform::WindowEvent;
-        // Notifications: the list's first stop (Start at sign-in is locked).
-        let (tabs, notifications) = list_stops("whole")[0];
+        // Notifications: the list's second stop, after Start at sign-in.
+        let (tabs, notifications) = list_stops("whole")[1];
         let mut w = window("whole");
         for _ in 0..tabs {
             tab(&w);
@@ -880,10 +886,9 @@ mod tests {
     #[test]
     fn an_apps_switch_keeps_the_focus_when_its_hint_changes() {
         use slint::platform::WindowEvent;
-        // Notifications, Check for updates, Beta, Check now, Compact, the
-        // window height: the seventh stop in the list is the first app's switch.
+        // Right after the window height: the first app's switch.
         let stops = list_stops("whole");
-        let (tabs, at) = stops[6];
+        let (tabs, at) = stops[HEIGHTS_STOP + 1];
         let mut w = window("whole");
         for _ in 0..tabs {
             tab(&w);

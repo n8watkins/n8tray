@@ -25,13 +25,16 @@ If main has moved when you start a lane, check the references you rely on first.
 
 ## Where things stand
 
-- The native shell is `native/` (D33 to D37 in `docs/DECISIONS.md`), a Cargo workspace of its own that builds `n8tray-native.exe`.
+- The native shell is `native/` (D33 to D37 in `docs/DECISIONS.md`), a Cargo workspace of its own that builds `n8tray.exe` (`n8tray-native.exe` until lane `switch`, D47).
   All six screens are merged (hub, app panel, all apps, status details, resource history, settings and about).
 - Measured on the owner's PC, the native shell costs about 3 MB closed and 5 to 6.6 MB open, against about 66 MB more for today's Tauri window (D33).
 - The Tauri app (`app/src-tauri`, `app/ui`) is what ships, on Windows only: version 0.6.0 is installed on the owner's PC.
   It is built and tested on Windows, macOS and Linux in CI (the Test and App jobs, `.github/workflows/ci.yml`), but App release builds only the Windows installer, and no macOS or Linux build has ever been released (D27).
 - Until the switch the native shell runs only in a home of its own, never writes the sign-in entry and opens the release page instead of installing updates (D33).
 - The native shell shows the host's notifications as Windows toasts (lane `notify`; amendment to D33).
+- 2026-12-02: lane `switch` is built (D47): the native shell runs in the real home as `n8tray.exe`, App release builds its installer, and the Bridge job has its real-home run.
+  The order from here: the lane merges after review and green CI (merging releases nothing); release candidate rc.1 is built from main with `rc.yml`; the owner tries it through the beta channel (owner step 2); his go word (owner step 3) sets the repository variable `NATIVE_STABLE_GO` to `true`; then the stable release, whose App release run refuses to publish while that variable is not `true`.
+  The points above that say "until the switch" describe the state before it.
 
 The stages, from the owner's plan (stage 4c, the macOS and Linux releases, is cut):
 
@@ -53,7 +56,7 @@ The stages, from the owner's plan (stage 4c, the macOS and Linux releases, is cu
 - **Missing:** the native shell has no installer of its own.
   Tauri's bundler packages only a Tauri app, so the switch needs an NSIS script of our own that does what Tauri's template does for N8 Tray: the same install folder, the same Installed-apps registry key and display name, the same Start menu shortcut (with the same AppUserModelID, which Windows uses for notifications), the same exe name, per-user with no administrator rights, and the command-line flags the Tauri updater passes (see "The update bridge").
   The exact registry keys and shortcut properties must be read from the template Tauri 2's bundler uses (`installer.nsi` in tauri-bundler) and from a real 0.6.0 install, not guessed.
-- **Missing:** `native/assets/n8tray-native.manifest` and `native/build.rs` give the exe its Windows manifest and version resource; the exe is named `n8tray-native.exe` (`native/Cargo.toml` `[[bin]]`), and it must be `n8tray.exe` at the switch, because the sign-in entry, the shortcut and the restart after an update all name that file.
+- **Missing:** `native/assets/n8tray-native.manifest` and `native/build.rs` give the exe its Windows manifest and version resource; the exe was named `n8tray-native.exe` (`native/Cargo.toml` `[[bin]]`) and is `n8tray.exe` since lane `switch` (D47), because the sign-in entry, the shortcut and the restart after an update all name that file.
 
 ### Self-updater in the native shell
 
@@ -87,7 +90,8 @@ The stages, from the owner's plan (stage 4c, the macOS and Linux releases, is cu
 
 - The host's own files (`settings.json`, `status.json`, `logs\`, `history\`) and the contract's folders (`modules\`, `run\`, `apps\`, `tools\`) all live under `%LOCALAPPDATA%\N8Tray` (no space) on Windows (D16, `crates/n8tray-core/src/folders.rs`, `crates/n8tray-contract/src/paths.rs:118` to `:146`).
 - Both shells use the same core, so the settings file, the history CSVs and the status file have the same format; an older build keeps keys it does not know through a load and a save (D32, D35), so going back a version loses nothing.
-- The native shell refuses the real home today (`native/src/home.rs`, exit code 3 before anything is written); the switch removes that guard and uses `Folders::from_env()` as the Tauri app does.
+- Until lane `switch` the native shell refused the real home (`native/src/home.rs`, exit code 3 before anything was written); the switch removed that guard and uses `Folders::from_env()` as the Tauri app does (D47).
+  The real home is now the installed exe's alone (`native/src/real_home.rs`): a copy from anywhere else refuses it, says to use `N8TRAY_HOME`, and exits with code 3, unless it is started with `--real-home`.
 - The Tauri app's WebView2 keeps its own data in Tauri's per-identifier folder, by default `%LOCALAPPDATA%\com.n8watkins.n8tray\EBWebView` (confirm on the owner's PC).
   The owner's default: the native shell deletes it on its first start and logs it.
 
@@ -590,11 +594,14 @@ Then reply "desktop ok", or what looked wrong.
 - In his installed N8 Tray 0.6.0: Settings, turn on "Beta versions", then Install when the update shows (this is the real bridge, signed with the real key).
   If he prefers, the agent gives him the installer to run by hand instead (decision 2).
 - Then, in normal use for as long as he likes: the icon is in the same place, his apps kept running, it starts at sign-in after a restart, his settings are there, Installed apps has one N8 Tray entry, and a notification shows when an app stops.
+- A toast appears: CI can only see that Windows took the notification, not that it was shown (on the runner Windows could not say what was set for the sender), so this is checked on his PC; the agent can give him a way to raise one (an app over a memory limit set for it).
 - If anything is wrong: Settings, "Beta versions" off, and the agent publishes the rollback build to the beta channel.
 
 ### Owner step 3 (stage 4): the go word
 
-"Ship it" releases the switch to the stable channel (`npm run release`, then App release publishes the native installer).
+"Ship it" releases the switch to the stable channel: the repository variable `NATIVE_STABLE_GO` is set to `true` (Settings, Secrets and variables, Actions, Variables; or `gh variable set NATIVE_STABLE_GO --body true`), then `npm run release`, then App release publishes the native installer.
+Until the variable is `true`, App release refuses every real publish and says why, so an unrelated release tag from main cannot hand the native shell to every 0.6.x install before this word.
+Do not tag a stable release before the go word; if one is tagged anyway, set `NATIVE_STABLE_GO` and run App release again with that tag, and until then 0.6.x copies find no feed on that release (404) and simply do not update.
 
 ### Owner step 4 (stage 4b): the rename's go word
 
@@ -647,7 +654,7 @@ Each lane follows the agent-brief playbook's rules, keeps the native shell out o
 | 3c | `installer` | `native/installer/**` (NSIS script, build script), a build-the-installer step in CI's Native job | 0, 2a, 2b, 3a, 3b | the script reproduces 0.6.0's install (folder, Installed-apps key, shortcut and its AppUserModelID, exe name), as read from a real 0.6.0 install on a runner and compared in CI; accepts `/P`, `/S`, `/UPDATE`, `/R`, `/ARGS`; closes only `n8tray.exe` from its own folder; the uninstaller keeps `%LOCALAPPDATA%\N8Tray` |
 | 3d | `bridge` | `native/tests/bridge/**`, the Bridge (Windows) job in `ci.yml` | after 3b and 3c | old-to-new, new-to-old, safe mode and by-hand runs from "Testing both ways" all pass on the runner |
 | 3e | `rc-channel` | `.github/workflows/rc.yml` (new), `scripts/updater-feed.mjs` (a `--feed-name` option) | after 3c; with 3d | "Run workflow" with a commit and a version such as `0.7.0-rc.1` builds the native installer, signs it with the real key in a read-only job, and publishes it to the `beta` release as `beta.json` plus uniquely named files (replacing only `beta.json`); a dry run leaves nothing published |
-| 4 | `switch` | `native/src/home.rs` (guard removed), `native/src/main.rs`, the exe name, `native/scripts/check-release.mjs` (inverted), `.github/workflows/app-release.yml` (builds the native installer), `crates/n8tray-core/src/update.rs` (reads `traybay-windows.json` at `n8watkins/traybay` first, then `latest.json`), `README.md`, a D entry | after all of stage 3 and owner step 1 | the bridge job passes on this commit, with a real-home variant added (no `N8TRAY_HOME`, which lane `bridge` needs only while `home.rs` refuses the real home) that asserts the `Run` value as the shells write it, the legacy check of D13, the real AppUserModelID on the shortcut and in the toasts, `N8TRAY_RUN_DIR` as the hosted app sees it, and the WebView data folder gone and its deletion logged, and that tells the native exe apart by something a release build has (not the `test-updates` marker); `rc.yml`'s check job queries the commit's check runs and refuses it unless `Bridge (Windows)` is `success`; `rc-channel` has given the owner this commit (owner step 2); App release on a test tag in a fork or a dry run produces the same file names and `latest.json`; the PR is merged only after owner step 3 |
+| 4 | `switch` | `native/src/home.rs` (guard removed), `native/src/main.rs`, the exe name, `native/scripts/check-release.mjs` (inverted), `.github/workflows/app-release.yml` (builds the native installer), `crates/n8tray-core/src/update.rs` (reads `traybay-windows.json` at `n8watkins/traybay` first, then `latest.json`), `README.md`, a D entry | after all of stage 3 and owner step 1 | the bridge job passes on this commit, with a real-home variant added (no `N8TRAY_HOME`, which lane `bridge` needs only while `home.rs` refuses the real home) that asserts the `Run` value as the shells write it, the legacy check of D13, the real AppUserModelID on the shortcut and in the toasts, `N8TRAY_RUN_DIR` as the hosted app sees it, and the WebView data folder gone and its deletion logged, and that tells the native exe apart by something a release build has (not the `test-updates` marker); `rc.yml`'s check job queries the commit's check runs and refuses it unless `Bridge (Windows)` is `success`; App release on a test tag in a fork or a dry run produces the same file names and `latest.json`, and refuses a real publish while the repository variable `NATIVE_STABLE_GO` is not `true`. Then, in order: the lane merges after review and green CI (merging releases nothing); `rc-channel` builds rc.1 from main and the owner tries it (owner step 2); his go word sets `NATIVE_STABLE_GO` (owner step 3); then the stable release |
 | 4b-1 | `contract-v3` | `spec/**` (contract 3, its schemas, fixtures and examples), `crates/n8tray-contract` and `crates/n8tray-conformance` renamed to `traybay-contract` and `traybay-conformance` with the new commands, the kit's README | built during owner step 2; merged after owner step 4, just before 4b-2, with no release between | the kit checks and probes contract 3 only; every fixture is contract 3; the fake module and the test tray speak contract 3; `cargo install` from a branch build works on all three runners |
 | 4b-2 | `rename` | everything else in "What changes", in the native shell and the installer; `crates/traybay-core/src/migrate/` (the data folder and install migration); `crates/traybay-core/src/legacy/` (the contract 2 bridge); the name check in `scripts/check-text.mjs` with its allowlist; README and a D39 entry | after 4b-1 | the bridge job's rename runs pass (R0 to R1 with a contract 2 fake module hosted through the bridge and a contract 3 one natively; a crash injected after each migration step, then a clean finish; an old copy started after the move is asked to exit); (the macOS and Linux bundle check is not needed, D46); the name check passes with only the allowlisted places |
 | A1 to A4 | `voicedock`, `n8hotkeys`, `n8commentary`, `leadscraper` (each in its own repo) | as "The owner's apps: what each must change" | with each other; released only after R1 is on the owner's PC | each app's CI runs the contract 3 kit; installed on the owner's PC, the app is hosted on contract 3 and its old manifest is gone; its repo's name check passes |

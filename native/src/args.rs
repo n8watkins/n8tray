@@ -19,6 +19,10 @@ pub struct Args {
     /// Test builds only (the `test-updates` feature): install the update as
     /// a click would, once started. Other builds read it and do nothing.
     pub install_update: bool,
+    /// Use the user's real N8 Tray folders even though this exe is not the
+    /// installed one (`real_home::exe_may_use_real_home`): a developer's
+    /// build, on purpose.
+    pub real_home: bool,
 }
 
 /// Reads the arguments after the program's name. Unknown ones are ignored,
@@ -35,6 +39,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Args {
             "--restart-after" => out.restart_after = it.next().and_then(|p| p.parse().ok()),
             "--import-settings" => out.import_settings = it.next(),
             "--install-update" => out.install_update = true,
+            "--real-home" => out.real_home = true,
             _ => {}
         }
     }
@@ -58,6 +63,8 @@ mod tests {
     fn each_flag_is_read() {
         assert!(parse_str("--exit").exit);
         assert!(parse_str("-Exit").exit, "the PowerShell tray's spelling");
+        assert!(parse_str("--real-home").real_home);
+        assert!(!parse_str("--show").real_home);
         assert!(parse_str("--autostart").autostart);
         assert!(parse_str("--hide").hide);
         assert!(parse_str("--show").show);

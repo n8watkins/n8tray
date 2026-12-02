@@ -21,7 +21,7 @@
   set (a runner is thrown away), and part 2 only ever uses the test name.
 
 .EXAMPLE
-  verify-installer.ps1 -Baseline N8Tray_0.6.0_x64-setup.exe -Exe native\target\release\n8tray-native.exe -Work C:\work
+  verify-installer.ps1 -Baseline N8Tray_0.6.0_x64-setup.exe -Exe native\target\release\n8tray.exe -Work C:\work
 #>
 param(
     [Parameter(Mandatory = $true)][string]$Baseline,

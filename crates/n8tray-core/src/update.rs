@@ -1,8 +1,10 @@
 //! The update channel skeleton (plan section 10): which feed to read for the
 //! stable or beta channel, when to look, and whether the feed names a newer
-//! version. Installing is the app's job (Tauri's updater, which checks the
-//! update's signature against N8 Tray's public key); the host keeps the
-//! install's progress for the snapshot. Nothing is downloaded without a click.
+//! version. Installing is the shell's job (the native shell's updater, or
+//! Tauri's in the Tauri app, each checking the update's signature against N8
+//! Tray's public key); the host keeps the install's progress for the
+//! snapshot. Nothing is downloaded without a click, except by safe mode
+//! (D44).
 
 use chrono::{DateTime, Duration, Utc};
 use serde::Deserialize;
@@ -22,23 +24,56 @@ pub const RELEASES_PAGE: &str = "https://github.com/n8watkins/n8tray/releases";
 /// unsigned, and release builds read only HTTPS feeds.
 pub const FEED_ENV: &str = "N8TRAY_UPDATE_FEED";
 
-/// The feed for a channel, in the format Tauri's updater reads, or the one
-/// `N8TRAY_UPDATE_FEED` names.
-pub fn feed_url(channel: Channel) -> String {
+/// The feeds for a channel, in the order they are read (see
+/// [`default_feed_urls`]), or only the one `N8TRAY_UPDATE_FEED` names.
+pub fn feed_urls(channel: Channel) -> Vec<String> {
     match std::env::var(FEED_ENV) {
-        Ok(url) if !url.trim().is_empty() => url.trim().to_string(),
-        _ => default_feed_url(channel).to_string(),
+        Ok(url) if !url.trim().is_empty() => vec![url.trim().to_string()],
+        _ => default_feed_urls(channel)
+            .iter()
+            .map(|url| url.to_string())
+            .collect(),
     }
 }
 
-/// The published feed for a channel.
-pub fn default_feed_url(channel: Channel) -> &'static str {
+/// The published feeds for a channel, in the format Tauri's updater reads,
+/// in the order they are read: Traybay's feed at the repository's name after
+/// the rename first, then N8 Tray's, which every 0.6.x install reads. Until
+/// the rename the first does not exist and the second decides; after it,
+/// this release reaches the new feed without GitHub's redirect of the old
+/// name (docs/NATIVE-SWITCH.md, "The update feed after the repo rename").
+pub fn default_feed_urls(channel: Channel) -> [&'static str; 2] {
     match channel {
-        Channel::Stable => {
-            "https://github.com/n8watkins/n8tray/releases/latest/download/latest.json"
-        }
-        Channel::Beta => "https://github.com/n8watkins/n8tray/releases/download/beta/beta.json",
+        Channel::Stable => [
+            "https://github.com/n8watkins/traybay/releases/latest/download/traybay-windows.json",
+            "https://github.com/n8watkins/n8tray/releases/latest/download/latest.json",
+        ],
+        Channel::Beta => [
+            "https://github.com/n8watkins/traybay/releases/download/beta/traybay-beta-windows.json",
+            "https://github.com/n8watkins/n8tray/releases/download/beta/beta.json",
+        ],
     }
+}
+
+/// Reads `feeds` in order with `fetch` (the status and the body, or why the
+/// feed could not be reached) and compares the first readable one with
+/// `current`. A feed that cannot be reached, is missing or cannot be read
+/// passes to the next; when none is readable, the last one's outcome stands
+/// (no feed, or its error).
+pub fn check_feeds(
+    feeds: &[String],
+    current: &str,
+    mut fetch: impl FnMut(&str) -> Result<(u16, String), String>,
+) -> Result<Outcome, String> {
+    let mut last = Ok(Outcome::NoFeed);
+    for feed in feeds {
+        last = fetch(feed).and_then(|(status, body)| compare(status, &body, current));
+        match &last {
+            Ok(Outcome::NoFeed) | Err(_) => continue,
+            Ok(_) => return last,
+        }
+    }
+    last
 }
 
 /// The part of the feed this check reads.
@@ -134,9 +169,99 @@ mod tests {
 
     #[test]
     fn channels_have_their_own_feed() {
-        assert!(default_feed_url(Channel::Stable).ends_with("/latest.json"));
-        assert!(default_feed_url(Channel::Beta).ends_with("/beta.json"));
-        assert!(default_feed_url(Channel::Stable).starts_with("https://"));
+        let [stable_new, stable_old] = default_feed_urls(Channel::Stable);
+        let [beta_new, beta_old] = default_feed_urls(Channel::Beta);
+        // Traybay's feeds first, at the repository's name after the rename.
+        assert_eq!(
+            stable_new,
+            "https://github.com/n8watkins/traybay/releases/latest/download/traybay-windows.json"
+        );
+        assert!(beta_new.starts_with("https://github.com/n8watkins/traybay/"));
+        assert!(beta_new.ends_with("/traybay-beta-windows.json"));
+        // Then the feeds every 0.6.x install reads.
+        assert_eq!(
+            stable_old,
+            "https://github.com/n8watkins/n8tray/releases/latest/download/latest.json"
+        );
+        assert!(beta_old.ends_with("/beta.json"));
+        for url in [stable_new, stable_old, beta_new, beta_old] {
+            assert!(url.starts_with("https://"), "{url}");
+        }
+    }
+
+    fn feeds(urls: &[&str]) -> Vec<String> {
+        urls.iter().map(|u| u.to_string()).collect()
+    }
+
+    #[test]
+    fn the_first_readable_feed_decides() {
+        let newer = r#"{ "version": "0.8.0", "platforms": {} }"#;
+        let older = r#"{ "version": "0.7.0", "platforms": {} }"#;
+        let mut asked = Vec::new();
+        // Before the rename: Traybay's feed does not exist yet.
+        let got = check_feeds(&feeds(&["new", "old"]), "0.7.0", |url| {
+            asked.push(url.to_string());
+            Ok(match url {
+                "new" => (404, String::new()),
+                _ => (200, newer.into()),
+            })
+        });
+        assert_eq!(asked, ["new", "old"]);
+        assert!(matches!(got, Ok(Outcome::Available { ref version, .. }) if version == "0.8.0"));
+        // After it: the new feed answers, and the old one is never read, even
+        // when it names something else.
+        let mut asked = Vec::new();
+        let got = check_feeds(&feeds(&["new", "old"]), "0.7.0", |url| {
+            asked.push(url.to_string());
+            Ok((200, if url == "new" { older } else { newer }.into()))
+        });
+        assert_eq!(asked, ["new"]);
+        assert_eq!(got, Ok(Outcome::UpToDate));
+    }
+
+    #[test]
+    fn an_unreachable_or_unreadable_feed_passes_to_the_next() {
+        let newer = r#"{ "version": "0.8.0", "platforms": {} }"#;
+        for first in [
+            Err("no connection".to_string()),
+            Ok((500, String::new())),
+            Ok((200, "{".to_string())),
+        ] {
+            let got = check_feeds(&feeds(&["new", "old"]), "0.7.0", |url| {
+                if url == "new" {
+                    first.clone()
+                } else {
+                    Ok((200, newer.into()))
+                }
+            });
+            assert!(matches!(got, Ok(Outcome::Available { .. })), "{first:?}");
+        }
+        // None readable: the last one's outcome.
+        let got = check_feeds(&feeds(&["new", "old"]), "0.7.0", |url| {
+            if url == "new" {
+                Ok((200, newer.into()))
+            } else {
+                unreachable!()
+            }
+        });
+        assert!(got.is_ok());
+        assert_eq!(
+            check_feeds(&feeds(&["new", "old"]), "0.7.0", |_| Ok((
+                404,
+                String::new()
+            ))),
+            Ok(Outcome::NoFeed)
+        );
+        assert_eq!(
+            check_feeds(&feeds(&["new", "old"]), "0.7.0", |url| Err(format!(
+                "{url} down"
+            ))),
+            Err("old down".to_string())
+        );
+        assert_eq!(
+            check_feeds(&[], "0.7.0", |_| unreachable!()),
+            Ok(Outcome::NoFeed)
+        );
     }
 
     #[test]

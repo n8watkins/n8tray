@@ -1745,9 +1745,11 @@ impl Host {
         let _ = std::thread::Builder::new()
             .name("n8tray-update".into())
             .spawn(move || {
-                let result = Http::new()
-                    .fetch(&update::feed_url(channel), StdDuration::from_secs(15))
-                    .and_then(|(status, body)| update::compare(status, &body, crate::VERSION));
+                let http = Http::new();
+                let result =
+                    update::check_feeds(&update::feed_urls(channel), crate::VERSION, |url| {
+                        http.fetch(url, StdDuration::from_secs(15))
+                    });
                 let _ = tx.send(Done::Update(result));
             });
     }

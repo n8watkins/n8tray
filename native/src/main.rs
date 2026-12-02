@@ -1,8 +1,9 @@
-//! N8 Tray's native shell (lane N0): the same host as the Tauri app, the
-//! same tray icon and menu, and a Slint window with no WebView. It runs
-//! next to the installed app as `n8tray-native.exe` until the switch, only
-//! in a home of its own, with a single-instance name of its own
-//! (docs/DECISIONS.md, D33).
+//! N8 Tray for Windows, the native shell: the same host as the Tauri app,
+//! the same tray icon and menu, and a Slint window with no WebView
+//! (docs/DECISIONS.md, D33). Since the switch (D47) it is what users get, as
+//! `n8tray.exe` in the install folder 0.6.x used: it runs in the user's real
+//! folders, owns the sign-in entry and installs its own updates. A home of
+//! its own (`N8TRAY_HOME`) is still there for tests.
 //!
 //! The crate denies unsafe code and each of its own modules forbids it;
 //! only Slint's generated code (`ui`) may allow it.
@@ -21,11 +22,12 @@ compile_error!(
 mod args;
 mod badge;
 mod commands;
-mod home;
+mod leftovers;
 mod life;
 mod logs;
 mod notify;
 mod open;
+mod real_home;
 mod recent;
 mod report;
 mod shell;
@@ -50,15 +52,17 @@ use tracing::{error, info, warn};
 
 /// The renderer when `N8TRAY_RENDERER` names none (D33).
 const DEFAULT_RENDERER: &str = "software";
-/// The exit code when the home is not one of the native shell's own.
-const EXIT_NOT_ISOLATED: i32 = 3;
 /// The exit code after a panic on the UI thread.
 const EXIT_PANIC: i32 = 101;
+/// The exit code of a copy that is not the installed one, in the real home.
+const EXIT_NOT_INSTALLED: i32 = 3;
+/// How long a running copy of the Tauri app (0.6.x) gets to exit.
+const TAURI_EXIT_WAIT: Duration = Duration::from_secs(15);
 
 #[cfg(not(windows))]
 fn main() {
     gallery();
-    eprintln!("n8tray-native runs on Windows only for now; use the Tauri app (n8tray) here.");
+    eprintln!("{PRODUCT_NAME} runs on Windows only (docs/DECISIONS.md, D46).");
     std::process::exit(2);
 }
 
@@ -79,26 +83,43 @@ fn gallery() {
 fn main() {
     gallery();
     let args = args::parse(std::env::args().skip(1));
-    // Before anything is written, the log and `--import-settings` included.
-    let home = match home::isolated_home(
-        std::env::var_os("N8TRAY_HOME").as_deref(),
-        home::real_base().as_deref(),
-    ) {
-        Ok(home) => home,
-        Err(refusal) => {
-            eprintln!("{PRODUCT_NAME}: {refusal}");
-            std::process::exit(EXIT_NOT_ISOLATED);
-        }
+    // The user's folders, as the Tauri app reads them: `N8TRAY_HOME` puts
+    // everything under one folder (tests), and `N8TRAY_RUN_DIR` and
+    // `N8TRAY_MODULES_DIR` override the two folders apps share (spec 2).
+    let Some(folders) = Folders::from_env() else {
+        eprintln!("{PRODUCT_NAME}: no home folder; set USERPROFILE or LOCALAPPDATA");
+        std::process::exit(2);
     };
-    // Everything under that home, whatever N8TRAY_RUN_DIR and
-    // N8TRAY_MODULES_DIR say: they could name the real folders.
-    let folders = Folders::under(&home);
-    let log_guard = logs::init(&folders.logs);
-    for name in ["N8TRAY_RUN_DIR", "N8TRAY_MODULES_DIR"] {
-        if std::env::var_os(name).is_some_and(|v| !v.is_empty()) {
-            warn!("{name} is ignored: the native shell keeps everything under N8TRAY_HOME");
+    // `--exit` and `--hide` only go to the running copy of this home, from
+    // any exe (a script's `n8tray --exit` included): nothing is written, so
+    // they need neither the real-home check nor the log. With none running
+    // there is nothing to do.
+    if let Some(request) = forwarded(&args) {
+        let wait = if request == Request::Exit {
+            Duration::from_secs(15)
+        } else {
+            Duration::ZERO
+        };
+        single::send(&instance_name(&folders), request, wait);
+        return;
+    }
+    // The real home is the installed exe's alone (`real_home`): a copy from
+    // anywhere else would take over the user's apps, sign-in entry and
+    // folders. Checked before anything is written, the log included.
+    if !folders.isolated && !args.real_home {
+        let exe = std::env::current_exe().unwrap_or_default();
+        let recorded = n8tray_platform::install::installed_location(PRODUCT_NAME);
+        let local = std::env::var_os("LOCALAPPDATA")
+            .filter(|v| !v.is_empty())
+            .map(std::path::PathBuf::from);
+        if !real_home::exe_may_use_real_home(&exe, recorded.as_deref(), local.as_deref()) {
+            let text = real_home::refusal(&exe);
+            eprintln!("{PRODUCT_NAME}: {text}");
+            n8tray_platform::window::warn_box(PRODUCT_NAME, &text);
+            std::process::exit(EXIT_NOT_INSTALLED);
         }
     }
+    let log_guard = logs::init(&folders.logs);
     // A panic on any thread goes to the log with where it happened (the app
     // has no console); the host thread then shows it and starts again.
     let default_hook = std::panic::take_hook();
@@ -132,17 +153,7 @@ fn main() {
         wait_for_exit(pid, Duration::from_secs(15));
     }
 
-    // `--exit` and `--hide` go to the running copy; with none running there
-    // is nothing to do.
     let name = instance_name(&folders);
-    if args.exit {
-        single::send(&name, Request::Exit, Duration::from_secs(15));
-        return;
-    }
-    if args.hide {
-        single::send(&name, Request::Hide, Duration::ZERO);
-        return;
-    }
 
     if let Err(e) = select_backend() {
         error!("{PRODUCT_NAME} could not start its window system: {e}");
@@ -159,6 +170,13 @@ fn main() {
     };
     if !instance.checked() {
         warn!("Could not tell whether another copy runs; starting as the first one");
+    }
+    // A copy of the Tauri app (0.6.x) that still runs in this session (a
+    // failed exit, a copy started by hand) holds the host lock and its own
+    // tray icon: it is asked to exit, as a later copy of it started with
+    // `--exit` would, before this copy is counted or hosts anything.
+    if !folders.isolated && !ask_tauri_copy_to_exit() {
+        exit_now(1);
     }
 
     // Counted only by the copy that holds the single-instance name: a launch
@@ -209,6 +227,8 @@ fn main() {
             exit_now(1);
         }
     }
+    // The Tauri window's WebView data, which this shell never uses.
+    leftovers::remove_webview_data_in_background(&folders);
     // The tray icon needs the event loop; it is created on its first turn.
     shell::defer(|s| s.create_tray());
     if args.show {
@@ -230,10 +250,15 @@ fn main() {
         }
     });
     info!(
-        "{PRODUCT_NAME} {} started (native shell, {} renderer, home {}){}",
+        "{PRODUCT_NAME} {} started (native shell, {} renderer, {} {}){}",
         n8tray_core::VERSION,
         renderer(),
-        home.display(),
+        if folders.isolated {
+            "home of its own"
+        } else {
+            "home"
+        },
+        folders.base().display(),
         if args.autostart { " at sign-in" } else { "" }
     );
 
@@ -416,8 +441,55 @@ fn select_backend() -> Result<(), slint::PlatformError> {
         .select()
 }
 
-/// The single-instance name: one per N8 Tray home, and never the installed
-/// Tauri app's, so both run side by side and two test homes never meet.
+/// The request this launch only passes on to the running copy, if any:
+/// `--exit` (first, as before) or `--hide`. Such a launch writes nothing,
+/// so it runs from any exe, the real-home check aside (`real_home`).
+fn forwarded(args: &args::Args) -> Option<Request> {
+    if args.exit {
+        Some(Request::Exit)
+    } else if args.hide {
+        Some(Request::Hide)
+    } else {
+        None
+    }
+}
+
+/// Asks a copy of the Tauri app (0.6.x) still running in this session to
+/// exit (`n8tray_platform::single::tauri_copy_exit`). False when one still
+/// runs after [`TAURI_EXIT_WAIT`]: it holds the host lock, so this copy
+/// cannot host and ends without counting as a failed start.
+fn ask_tauri_copy_to_exit() -> bool {
+    use n8tray_platform::single::TauriCopy;
+    match single::tauri_copy_exit(leftovers::TAURI_IDENTIFIER, TAURI_EXIT_WAIT) {
+        TauriCopy::None => true,
+        TauriCopy::Exited => {
+            info!("Asked the running {PRODUCT_NAME} (the Tauri app) to exit; it did");
+            true
+        }
+        TauriCopy::StillRunning { asked } => {
+            error!(
+                "The {PRODUCT_NAME} Tauri app still runs{}; this copy ends",
+                if asked {
+                    " after it was asked to exit"
+                } else {
+                    " and could not be asked to exit"
+                }
+            );
+            // There is no tray icon yet to say it with.
+            n8tray_platform::window::warn_box(
+                PRODUCT_NAME,
+                &format!(
+                    "An earlier {PRODUCT_NAME} is still running and did not close when asked, so this one cannot start.\n\nClose the earlier {PRODUCT_NAME} (right-click its tray icon, Exit, or end n8tray.exe in Task Manager; it may be running as administrator), then start {PRODUCT_NAME} again."
+                ),
+            );
+            false
+        }
+    }
+}
+
+/// The single-instance name: one per N8 Tray home, and never the Tauri
+/// app's (0.6.x), so two test homes never meet; the Tauri app's own names
+/// are checked once at start ([`ask_tauri_copy_to_exit`]).
 pub fn instance_name(folders: &Folders) -> String {
     let key = folders
         .run
@@ -512,6 +584,26 @@ mod tests {
             }
         }
         assert!(seen > 10, "{seen}");
+    }
+
+    /// `n8tray --exit` and `--hide` are passed on before the real-home check,
+    /// from any exe; every other launch goes on to it.
+    #[test]
+    fn only_exit_and_hide_are_passed_on() {
+        let parse = |line: &str| args::parse(line.split_whitespace().map(String::from));
+        assert_eq!(forwarded(&parse("--exit")), Some(Request::Exit));
+        assert_eq!(forwarded(&parse("-Exit")), Some(Request::Exit));
+        assert_eq!(forwarded(&parse("--hide")), Some(Request::Hide));
+        assert_eq!(forwarded(&parse("--hide --exit")), Some(Request::Exit));
+        for line in [
+            "",
+            "--show",
+            "--autostart",
+            "--real-home",
+            "--install-update",
+        ] {
+            assert_eq!(forwarded(&parse(line)), None, "{line}");
+        }
     }
 
     #[test]

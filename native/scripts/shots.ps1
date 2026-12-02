@@ -4,7 +4,7 @@
 # never captures the screen: the picture comes from PrintWindow on the window
 # handle of the process it started, and a blank result is an error, not a
 # reason to grab the screen. Every start gets a home of its own under -Out
-# (N8TRAY_HOME, which refuses the installed N8 Tray's folder) with three
+# (N8TRAY_HOME, so the installed N8 Tray's folder is never used) with three
 # stand-in apps made from the conformance kit's fake module, so nothing
 # personal is ever shown. It stops only what it started: the tray by its
 # process id and the stand-in apps by where their exe is (inside -Out).
@@ -12,7 +12,7 @@
 # -CasesFile is a JSON file: [{"name": "dark", "env": {"N8TRAY_THEME": "dark"}}, ...]
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File native\scripts\shots.ps1 `
-#     -Exe <n8tray-native.exe> -Fake <n8tray-fake-module.exe> -Icons spec\examples\icons `
+#     -Exe <native\target\release\n8tray.exe> -Fake <n8tray-fake-module.exe> -Icons spec\examples\icons `
 #     -Out <folder inside the agent scratch folder> -CasesFile <cases.json>
 param(
   [Parameter(Mandatory)] [string]$Exe,

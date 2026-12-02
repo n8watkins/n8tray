@@ -48,7 +48,7 @@ fn start(app: &AppHandle, quiet_if_current: bool) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         report(&app, Install::Downloading(None));
-        if let Err(e) = run(&app, update::feed_url(channel), quiet_if_current).await {
+        if let Err(e) = run(&app, update::feed_urls(channel), quiet_if_current).await {
             report(&app, Install::Failed(e));
         }
         // Reached only on a failure or a no-op: a real install restarts.
@@ -61,16 +61,23 @@ fn report(app: &AppHandle, install: Install) {
         .send(Command::UpdateInstall(install));
 }
 
-async fn run(app: &AppHandle, feed: String, quiet_if_current: bool) -> Result<(), String> {
-    let url = feed
-        .parse()
-        .map_err(|e| format!("the update feed {feed} is not a URL: {e}"))?;
+/// `feeds` in the order they are read: the plugin tries the next when one
+/// cannot be reached or answers with an error (`update::default_feed_urls`).
+async fn run(app: &AppHandle, feeds: Vec<String>, quiet_if_current: bool) -> Result<(), String> {
+    let urls = feeds
+        .iter()
+        .map(|feed| {
+            feed.parse()
+                .map_err(|e| format!("the update feed {feed} is not a URL: {e}"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let feed = feeds.join(", then ");
     let before_exit = app.clone();
     // Feeds and downloads must be HTTPS; only the end-to-end test's build
     // allows plain HTTP (dangerousInsecureTransportProtocol in its --config).
     let updater = app
         .updater_builder()
-        .endpoints(vec![url])
+        .endpoints(urls)
         .map_err(|e| e.to_string())?
         // The installer replaces N8 Tray's files: stop the host first, so
         // the lock and the lease are released (apps keep running).

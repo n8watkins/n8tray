@@ -76,12 +76,15 @@ pub fn show(folders: &Folders, title: &str, body: &str) {
     let spawned = std::thread::Builder::new().name("toast".into()).spawn(move || {
         prepare(isolated);
         match toast::show(aumid, &title, &body) {
-            Ok(Shown::Shown) => info!("Notification shown: {title}: {body}"),
+            Ok(Shown::Shown) => info!("Notification shown (sender {aumid}): {title}: {body}"),
             Ok(Shown::Blocked(why)) => {
                 info!("Notification not shown ({why} for {aumid}): {title}: {body}")
             }
-            Ok(Shown::Unverified) => warn!(
-                "Notification handed over, but the sender {aumid} is not registered; Windows may drop it: {title}: {body}"
+            // Windows could not say what the user set for this sender
+            // (`ToastNotifier.Setting()` failed), which an installed copy
+            // with its Start menu shortcut also meets: the toast went out.
+            Ok(Shown::Unverified) => info!(
+                "Notification handed over (sender {aumid}; its setting could not be read): {title}: {body}"
             ),
             Err(e) => warn!("Notification could not be shown: {e}: {title}: {body}"),
         }

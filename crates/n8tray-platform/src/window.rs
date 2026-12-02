@@ -166,6 +166,20 @@ pub fn create_owner() -> Option<isize> {
     }
 }
 
+/// Tells the user something before the program ends without a window or a
+/// tray icon of its own (Windows: a message box with a warning icon, in
+/// front, waiting for OK). Elsewhere it goes to stderr.
+pub fn warn_box(title: &str, text: &str) {
+    #[cfg(windows)]
+    {
+        crate::win::window::warn_box(title, text)
+    }
+    #[cfg(not(windows))]
+    {
+        eprintln!("{title}: {text}");
+    }
+}
+
 /// Lets the process's menus (the tray menu) follow the system's dark mode,
 /// exactly as Tauri's window library (tao) does for the app today: Windows
 /// 10 build 17763 or later, uxtheme loaded from System32. Returns whether it

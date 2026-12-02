@@ -32,8 +32,8 @@ export struct SettingsHeight {
 export global SettingsModel {
     // The settings file's error as today's banner says it, "" when it reads.
     in-out property <string> error;
-    // Start at sign-in: shown, never changed here while the installed
-    // N8 Tray owns the entry (D33); `sign-in-hint` says why.
+    // Start at sign-in: locked only when another program made the entry
+    // (D47); `sign-in-hint` says why.
     in-out property <bool> sign-in-checked;
     in-out property <bool> sign-in-enabled;
     in-out property <string> sign-in-hint;

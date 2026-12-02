@@ -1,13 +1,18 @@
-// Until the switch, nothing users get may contain the native shell (D33).
-// This checks what actually decides that:
+// Since the switch (D47) what Windows users get is the native shell, and
+// nothing of the Tauri app or a WebView. This checks what decides that:
 //
-// - app/src-tauri/tauri.conf.json: the installer bundles no native file
-//   (`bundle.externalBin`, `bundle.resources`) and the build step before the
-//   bundle is still the window's own (`build.beforeBuildCommand`);
 // - .github/workflows/app-release.yml, its commands only (comments are
-//   ignored): it runs `tauri build`, and nothing that builds the native shell
-//   (a root `npm run build`, a whole-workspace `cargo build`, anything naming
-//   the native crate or folder).
+//   ignored): it builds the native shell's release exe (no cargo features:
+//   the test-only `test-updates` would trust a throwaway key), checks that
+//   exe for the updater's test input and for WebView code (D44), builds the
+//   installer under the product's own name, signs it for the updater with
+//   `--app-version`, refuses a publish without the owner's go word
+//   (NATIVE_STABLE_GO), and never runs `tauri build` or anything that
+//   loosens the updater (a test config, plain HTTP, a test key);
+// - native/installer/n8tray.nsi: the installer carries one file of ours, the
+//   exe, installed as n8tray.exe;
+// - native/Cargo.toml and native/Cargo.lock: the exe is named n8tray and
+//   links nothing of Tauri's or a WebView's.
 //
 //   node native/scripts/check-release.mjs              check the repo
 //   node native/scripts/check-release.mjs --self-test  check that bad inputs fail
@@ -16,35 +21,25 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-const BEFORE_BUILD = "npm --prefix ui run build";
 
-/** Problems in a parsed tauri.conf.json. */
-export function checkTauriConf(conf) {
-  const problems = [];
-  const bundle = conf.bundle ?? {};
-  for (const key of ["externalBin", "resources"]) {
-    const value = bundle[key];
-    if (value === undefined) continue;
-    const text = JSON.stringify(value);
-    if (/native/i.test(text)) problems.push(`tauri.conf.json bundle.${key} names the native shell: ${text}`);
-  }
-  if (conf.build?.beforeBuildCommand !== BEFORE_BUILD) {
-    problems.push(`tauri.conf.json build.beforeBuildCommand is ${JSON.stringify(conf.build?.beforeBuildCommand)}, not ${JSON.stringify(BEFORE_BUILD)}`);
-  }
-  return problems;
-}
+/** The text a test build of the native shell carries (D44); a release exe must have neither. */
+export const TEST_MARKERS = ["n8-update: loopback-http test feature compiled in", "N8TRAY_TEST_FAIL_STARTS"];
+/** What an exe that hosts a WebView2 window links; the native exe must not contain it. */
+export const WEBVIEW_MARKER = "WebView2Loader";
+/** Crates of Tauri's or a WebView's that must never be in the native shell's tree. */
+const WEBVIEW_CRATES = /^(tauri(-.*)?|wry|webview2-com(-.*)?|webkit2gtk(-.*)?|tao)$/;
 
 /**
  * A workflow's commands without comments (whole-line and trailing `# ...`),
- * with a line that ends in a backslash joined to the next one, so a flag on a
- * continuation line is read together with its command.
+ * with a line that ends in a backslash or a PowerShell backtick joined to the
+ * next one, so a flag on a continuation line is read with its command.
  */
 function commandLines(yaml) {
   const lines = [];
   let pending = "";
   for (const raw of yaml.split("\n")) {
     const line = raw.replace(/(^|\s)#.*$/, "").trimEnd();
-    if (/\\$/.test(line)) {
+    if (/[\\`]$/.test(line)) {
       pending += `${line.slice(0, -1).trimEnd()} `;
       continue;
     }
@@ -56,71 +51,136 @@ function commandLines(yaml) {
   return lines;
 }
 
-/** Whether a command enables the cargo feature `e2e` (`--features`, `-F` or `-f`, with a space or `=`). */
-function enablesE2e(line) {
-  for (const [, value] of line.matchAll(/(?:--features|-[fF])(?:\s+|=)("[^"]*"|'[^']*'|\S+)/g)) {
-    if (/(^|[\s,"'])e2e($|[\s,"'])/.test(value)) return true;
-  }
-  return false;
-}
-
 /** Problems in app-release.yml's text. */
 export function checkReleaseWorkflow(yaml) {
   const problems = [];
   const lines = commandLines(yaml);
+  const text = lines.join("\n");
   const bad = [
-    [/n8tray-native|(^|[\s/"'=])native\//, "names the native crate or folder"],
-    [/--workspace\b/, "builds the whole workspace"],
-    [/\bcargo\s+(build|install|run|rustc)\b/, "runs cargo to build something other than the Tauri app"],
-    [/\bnpm\s+(run\s+)?build\b(?!.*--prefix\s+(app\/)?ui)/, "runs a root npm build"],
-    [/--manifest-path/, "points cargo at another manifest"],
-    // The test builds (CI's bundle jobs) trust a throwaway key, accept a plain-HTTP
-    // feed and carry the test-only --install-update: a release must have none of it.
-    [{ test: enablesE2e }, "enables the test-only e2e feature"],
-    [/--all-features/, "enables every cargo feature, the test-only e2e one included"],
-    [/(^|\s)--config\b/, "overrides the Tauri config (the test builds' throwaway key)"],
-    [{ test: (line) => /\btauri\s+build\b/.test(line) && /\s-c(\s+\S|=)/.test(line) }, "overrides the Tauri config with -c (the test builds' throwaway key)"],
+    [/\btauri\s+build\b/, "builds the Tauri app, which no longer ships (D47)"],
+    [/\bcargo\s+(?:--config\s+\S+\s+)?(build|install|run|rustc)\b.*(--features|\s-F\s?|--all-features|--no-default-features)/,"builds with cargo features (the test-only test-updates trusts a throwaway key)"],
+    [/--all-features/, "enables every cargo feature, the test-only test-updates included"],
+    [/\btest-updates\b/, "names the test-only test-updates feature"],
+    [/N8TRAY_TEST_UPDATE_PUBKEY/, "sets the test builds' throwaway key"],
+    [/--workspace\b/, "builds the whole root workspace"],
+    [/-TestName\b/, "builds a test installer (another product name, test switches)"],
+    [/(^|\s)--config\b(?!\s+["']?build\.rustc-wrapper)/, "overrides a config (the test builds' throwaway key)"],
     [/\bTAURI_CONFIG\b/, "overrides the Tauri config through TAURI_CONFIG"],
-    [/dangerousInsecureTransportProtocol/, "allows plain-HTTP updates"],
+    [/dangerousInsecureTransportProtocol|--allow-http\b/, "allows plain-HTTP updates"],
   ];
   for (const line of lines) {
     for (const [pattern, why] of bad) {
       if (pattern.test(line)) problems.push(`app-release.yml ${why}: ${line.trim()}`);
     }
   }
-  if (!lines.some((line) => /\btauri\s+build\b/.test(line))) {
-    problems.push("app-release.yml no longer runs tauri build (outside comments); update this check");
+  // A cargo build as a command (a `run:` line or a shell line), not words in a
+  // step's name or a message.
+  const builds = lines.filter((line) => /^(?:-\s*run:\s*)?cargo\s+(?:--config\s+\S+\s+)?build\b/.test(line.trim()));
+  if (!builds.some((line) => /--manifest-path\s+native[\\/]Cargo\.toml\b/.test(line) && /--release\b/.test(line) && /--locked\b/.test(line))) {
+    problems.push("app-release.yml does not build the native shell (cargo build --manifest-path native/Cargo.toml --release --locked)");
+  }
+  for (const line of builds) {
+    if (!/--manifest-path\s+native[\\/]Cargo\.toml\b/.test(line)) problems.push(`app-release.yml builds something other than the native shell: ${line.trim()}`);
+  }
+  for (const marker of [...TEST_MARKERS, WEBVIEW_MARKER]) {
+    if (!text.includes(marker)) problems.push(`app-release.yml does not check the exe it ships for "${marker}"`);
+  }
+  if (!/native[\\/]installer[\\/]build-installer\.ps1\b/.test(text)) {
+    problems.push("app-release.yml does not build the installer with native/installer/build-installer.ps1");
+  }
+  const signs = lines.filter((line) => /\btauri\s+signer\s+sign\b/.test(line));
+  if (signs.length === 0) problems.push("app-release.yml does not sign the installer for the updater (tauri signer sign)");
+  for (const line of signs) {
+    if (!/--app-version\b/.test(line)) problems.push(`app-release.yml signs without --app-version, which the native updater requires (D44): ${line.trim()}`);
+  }
+  if (!/\[\s*"\$NATIVE_STABLE_GO"\s*!=\s*"true"\s*\]/.test(text)) {
+    problems.push('app-release.yml does not refuse a publish without the go word (if [ "$NATIVE_STABLE_GO" != "true" ])');
+  }
+  if (!/verify-updater-signature\.mjs\b/.test(text)) {
+    problems.push("app-release.yml does not verify the signature against the app's key (scripts/verify-updater-signature.mjs)");
+  }
+  return problems;
+}
+
+/** Problems in the installer script: it carries the exe and nothing else of ours. */
+export function checkInstaller(nsi) {
+  const problems = [];
+  const code = nsi
+    .split("\n")
+    .map((line) => line.replace(/^\s*;.*$/, "").trim())
+    .filter(Boolean);
+  const files = code.filter((line) => /^File\b/i.test(line));
+  if (files.length === 0) problems.push("n8tray.nsi installs no file");
+  for (const line of files) {
+    if (!/"?\$\{EXE_SRC\}"?\s*$/.test(line)) problems.push(`n8tray.nsi installs something other than the native exe: ${line}`);
+    // Written next to the running exe as n8tray.exe.new, then swapped in.
+    if (!/\/oname=\$\{MAIN_BINARY\}\.exe(\.new)?"/.test(line)) problems.push(`n8tray.nsi installs the exe under another name: ${line}`);
+  }
+  if (!code.some((line) => /^!define\s+MAIN_BINARY\s+"n8tray"$/.test(line))) {
+    problems.push('n8tray.nsi does not install the exe as n8tray.exe (!define MAIN_BINARY "n8tray")');
+  }
+  return problems;
+}
+
+/** Problems in the native crate's manifest and lockfile. */
+export function checkNativeCrate(cargoToml, cargoLock) {
+  const problems = [];
+  const bin = cargoToml.match(/^\[\[bin\]\]\s*\nname\s*=\s*"([^"]+)"/m);
+  if (!bin || bin[1] !== "n8tray") problems.push(`native/Cargo.toml's exe is ${bin ? `"${bin[1]}"` : "unnamed"}, not "n8tray"`);
+  for (const [, name] of cargoLock.matchAll(/^name = "([^"]+)"$/gm)) {
+    if (WEBVIEW_CRATES.test(name)) problems.push(`native/Cargo.lock has ${name}: the native shell links no Tauri or WebView crate`);
   }
   return problems;
 }
 
 function selfTest() {
-  const goodConf = { build: { beforeBuildCommand: BEFORE_BUILD }, bundle: { active: true } };
-  const goodYaml = "steps:\n  - run: npm ci --prefix app/ui\n  - run: |\n      ../ui/node_modules/.bin/tauri build --ci --bundles nsis\n";
+  const goodYaml = [
+    "steps:",
+    '  - run: if [ "$NATIVE_STABLE_GO" != "true" ]; then exit 1; fi',
+    "  - run: cargo build --manifest-path native/Cargo.toml --release --locked",
+    "  - run: |",
+    `      foreach ($marker in "${TEST_MARKERS[0]}", "${TEST_MARKERS[1]}", "${WEBVIEW_MARKER}") { }`,
+    "  - run: powershell -File native\\installer\\build-installer.ps1 -Exe native\\target\\release\\n8tray.exe -Out out -Version $env:VERSION",
+    '  - run: app/ui/node_modules/.bin/tauri signer sign --app-version "$VERSION" "release/N8Tray_${VERSION}_x64-setup.exe"',
+    "  - run: node scripts/verify-updater-signature.mjs --file a --sig a.sig --pubkey-conf app/src-tauri/tauri.conf.json --version 1.0.0",
+    "",
+  ].join("\n");
+  const goodNsi = '!define MAIN_BINARY "n8tray"\nSection\n  File "/oname=${MAIN_BINARY}.exe.new" "${EXE_SRC}"\nSectionEnd\n';
+  const goodToml = '[package]\nname = "n8tray-native"\n\n[[bin]]\nname = "n8tray"\npath = "src/main.rs"\n';
+  const goodLock = 'version = 4\n\n[[package]]\nname = "slint"\n\n[[package]]\nname = "tray-icon"\n';
   const cases = [
-    ["a clean config", checkTauriConf(goodConf), 0],
     ["a clean workflow", checkReleaseWorkflow(goodYaml), 0],
-    ["a native external binary", checkTauriConf({ ...goodConf, bundle: { externalBin: ["../../native/target/release/n8tray-native"] } }), 1],
-    ["a native resource", checkTauriConf({ ...goodConf, bundle: { resources: { "../../native/target/release/n8tray-native.exe": "n8tray-native.exe" } } }), 1],
-    ["a changed build step", checkTauriConf({ ...goodConf, build: { beforeBuildCommand: "npm run build && cargo build --manifest-path ../../native/Cargo.toml" } }), 1],
-    ["a root npm build", checkReleaseWorkflow(goodYaml + "  - run: npm run build\n"), 1],
-    ["a workspace build", checkReleaseWorkflow(goodYaml + "  - run: cargo build --release --workspace\n"), 2],
-    ["the native crate by name", checkReleaseWorkflow(goodYaml + "  - run: cargo build -p n8tray-native\n"), 2],
-    ["the native manifest", checkReleaseWorkflow(goodYaml + "  - run: cargo build --manifest-path native/Cargo.toml\n"), 3],
-    ["the e2e feature", checkReleaseWorkflow(goodYaml + "  - run: tauri build --ci --features e2e\n"), 1],
-    ["the e2e feature with -f", checkReleaseWorkflow(goodYaml + "  - run: tauri build --ci -f e2e\n"), 1],
-    ["the e2e feature with =", checkReleaseWorkflow(goodYaml + "  - run: tauri build --ci --features=e2e\n"), 1],
-    ["the e2e feature among others", checkReleaseWorkflow(goodYaml + "  - run: tauri build --ci --features \"custom-protocol,e2e\"\n"), 1],
-    ["the e2e feature on a continuation line", checkReleaseWorkflow(goodYaml + "  - run: |\n      tauri build --ci --features \\\n        e2e\n"), 1],
-    ["a feature and a test path", checkReleaseWorkflow(goodYaml + "  - run: tauri build --features custom-protocol && ls tests/e2e\n"), 0],
-    ["a config override with -c", checkReleaseWorkflow(goodYaml + "  - run: tauri build --ci -c test-config.json\n"), 1],
-    ["a config override on a continuation line", checkReleaseWorkflow(goodYaml + "  - run: |\n      tauri build --ci \\\n        --config test-config.json\n"), 1],
-    ["a TAURI_CONFIG override", checkReleaseWorkflow(goodYaml + "  - run: TAURI_CONFIG='{}' tauri build --ci\n"), 1],
-    ["every feature", checkReleaseWorkflow(goodYaml + "  - run: cargo build --all-features\n"), 2],
-    ["a config override", checkReleaseWorkflow(goodYaml + "  - run: tauri build --ci --config test-config.json\n"), 1],
-    ["plain-HTTP updates", checkReleaseWorkflow(goodYaml + "  - run: echo dangerousInsecureTransportProtocol\n"), 1],
-    ["tauri build only in a comment", checkReleaseWorkflow("steps:\n  # tauri build used to run here\n  - run: echo nothing\n"), 1],
-    ["a native name only in a comment", checkReleaseWorkflow(goodYaml + "  # n8tray-native is never built here\n"), 0],
+    ["a clean installer", checkInstaller(goodNsi), 0],
+    ["a clean native crate", checkNativeCrate(goodToml, goodLock), 0],
+    ["the Tauri app built again", checkReleaseWorkflow(goodYaml + "  - run: ../ui/node_modules/.bin/tauri build --ci --bundles nsis\n"), 1],
+    ["the test-updates feature", checkReleaseWorkflow(goodYaml.replace("--release --locked", "--release --locked --features test-updates")), 2],
+    ["a feature with -F", checkReleaseWorkflow(goodYaml.replace("--release --locked", "--release --locked -F skia-software")), 1],
+    ["a feature on a continuation line", checkReleaseWorkflow(goodYaml.replace("--release --locked", "--release \\\n      --locked --features skia-software")), 1],
+    ["every feature", checkReleaseWorkflow(goodYaml.replace("--release --locked", "--release --locked --all-features")), 2],
+    ["the test key", checkReleaseWorkflow(goodYaml + "  - run: export N8TRAY_TEST_UPDATE_PUBKEY=abc\n"), 1],
+    ["no native build", checkReleaseWorkflow(goodYaml.replace("--manifest-path native/Cargo.toml ", "")), 2],
+    ["a debug build", checkReleaseWorkflow(goodYaml.replace("--release --locked", "--locked")), 1],
+    ["another crate built", checkReleaseWorkflow(goodYaml + "  - run: cargo build --release --locked -p n8tray-conformance\n"), 1],
+    ["no test-marker check", checkReleaseWorkflow(goodYaml.replace(`"${TEST_MARKERS[1]}", `, "")), 1],
+    ["no WebView check", checkReleaseWorkflow(goodYaml.replace(`, "${WEBVIEW_MARKER}"`, "")), 1],
+    ["a marker only in a comment", checkReleaseWorkflow(goodYaml.replace(`, "${WEBVIEW_MARKER}"`, "").replace("steps:", `steps:\n  # ${WEBVIEW_MARKER}`)), 1],
+    ["a test installer", checkReleaseWorkflow(goodYaml.replace("-Version $env:VERSION", '-Version $env:VERSION -TestName "N8 Tray CI"')), 1],
+    ["no installer", checkReleaseWorkflow(goodYaml.replace("native\\installer\\build-installer.ps1", "other.ps1")), 1],
+    ["unsigned", checkReleaseWorkflow(goodYaml.replace("tauri signer sign", "echo")), 1],
+    ["signed without the version", checkReleaseWorkflow(goodYaml.replace('--app-version "$VERSION" ', "")), 1],
+    ["no stable gate", checkReleaseWorkflow(goodYaml.replace('if [ "$NATIVE_STABLE_GO" != "true" ]; then exit 1; fi', "echo go")), 1],
+    ["the stable gate only in a comment", checkReleaseWorkflow(goodYaml.replace('  - run: if [ "$NATIVE_STABLE_GO" != "true" ]; then exit 1; fi', '  # if [ "$NATIVE_STABLE_GO" != "true" ]')), 1],
+    ["no signature check", checkReleaseWorkflow(goodYaml.replace("scripts/verify-updater-signature.mjs", "scripts/other.mjs")), 1],
+    ["a config override", checkReleaseWorkflow(goodYaml + "  - run: tauri signer sign --app-version 1 --config test.json x\n"), 1],
+    ["plain-HTTP updates", checkReleaseWorkflow(goodYaml + "  - run: node scripts/updater-feed.mjs --allow-http\n"), 1],
+    ["sccache turned off is no config override", checkReleaseWorkflow(goodYaml.replace("cargo build", "cargo --config build.rustc-wrapper='' build")), 0],
+    ["a second file in the installer", checkInstaller(goodNsi.replace("SectionEnd", '  File "/oname=WebView2Loader.dll" "loader.dll"\nSectionEnd')), 2],
+    ["the exe under another name", checkInstaller(goodNsi.replace("/oname=${MAIN_BINARY}.exe.new", "/oname=n8tray-native.exe")), 1],
+    ["another main binary", checkInstaller(goodNsi.replace('"n8tray"', '"n8tray-native"')), 1],
+    ["an installer with no file", checkInstaller('!define MAIN_BINARY "n8tray"\n; File "/oname=${MAIN_BINARY}.exe" "${EXE_SRC}"\n'), 1],
+    ["the old exe name", checkNativeCrate(goodToml.replace('name = "n8tray"', 'name = "n8tray-native"'), goodLock), 1],
+    ["Tauri in the native tree", checkNativeCrate(goodToml, goodLock + '\n[[package]]\nname = "tauri"\n'), 1],
+    ["a WebView in the native tree", checkNativeCrate(goodToml, goodLock + '\n[[package]]\nname = "wry"\n\n[[package]]\nname = "webview2-com-sys"\n'), 2],
   ];
   let failed = 0;
   for (const [name, problems, expected] of cases) {
@@ -138,10 +198,13 @@ function selfTest() {
 if (process.argv.includes("--self-test")) {
   selfTest();
 } else {
-  const conf = JSON.parse(readFileSync(join(root, "app/src-tauri/tauri.conf.json"), "utf8"));
-  const yaml = readFileSync(join(root, ".github/workflows/app-release.yml"), "utf8");
-  const problems = [...checkTauriConf(conf), ...checkReleaseWorkflow(yaml)];
+  const read = (path) => readFileSync(join(root, path), "utf8");
+  const problems = [
+    ...checkReleaseWorkflow(read(".github/workflows/app-release.yml")),
+    ...checkInstaller(read("native/installer/n8tray.nsi")),
+    ...checkNativeCrate(read("native/Cargo.toml"), read("native/Cargo.lock")),
+  ];
   for (const problem of problems) console.error(`::error::${problem}`);
   if (problems.length) process.exit(1);
-  console.log("The installer and App release build the Tauri app only; the native shell stays out (D33).");
+  console.log("App release builds, checks and signs the native shell's installer, which carries n8tray.exe and no Tauri or WebView code (D47).");
 }
