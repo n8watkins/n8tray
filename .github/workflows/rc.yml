@@ -422,7 +422,9 @@ jobs:
   publish:
     name: Add to the beta release
     needs: [check, feed]
-    if: inputs.dry_run == false
+    # A real run always skips sign-throwaway, and a skipped job anywhere up the
+    # chain makes the default success() false, so name the results instead.
+    if: ${{ !cancelled() && needs.check.result == 'success' && needs.feed.result == 'success' && inputs.dry_run == false }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
