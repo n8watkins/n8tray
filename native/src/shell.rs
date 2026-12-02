@@ -361,8 +361,19 @@ impl Shell {
 
     /// Install update, from the window or the tray menu: downloads, verifies
     /// and installs the available update (`crate::update`) from the channel's
-    /// feeds.
+    /// feeds. A copy in a home of its own without a test feed opens the
+    /// release page instead (`update::installs_enabled`).
     pub fn install_update(&mut self) {
+        if !crate::update::installs_enabled(&self.folders) {
+            info!(
+                "A home of its own installs nothing without a test feed (N8TRAY_UPDATE_FEED); opening the release page"
+            );
+            match commands::open_update(self.latest.as_deref()) {
+                Ok(url) => crate::open::open(&url),
+                Err(e) => warn!("Install update: {e}"),
+            }
+            return;
+        }
         let Some(host) = &self.host else {
             warn!("Install update: the host is not running");
             return;

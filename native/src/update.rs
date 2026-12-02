@@ -11,7 +11,9 @@
 //! - **The feeds** are the channel's (`n8tray_core::update::feed_urls`):
 //!   Traybay's first, then N8 Tray's `latest.json` or `beta.json`, the first
 //!   one that can be read deciding; a test names one of its own with
-//!   `N8TRAY_UPDATE_FEED` (D47).
+//!   `N8TRAY_UPDATE_FEED` (D47). A copy in a home of its own installs only
+//!   from such a feed ([`installs_enabled`]); without one, Install opens the
+//!   release page and safe mode does nothing.
 //! - **Safe mode:** a start counts as failed when the process ends before its
 //!   event loop has run for [`HEALTHY_AFTER`] (a panic, an error exit, a
 //!   crash). After [`SAFE_MODE_AFTER`] failed starts in a row, the next start
@@ -35,7 +37,7 @@ use n8tray_core::folders::Folders;
 use n8tray_core::host::Command;
 use n8tray_core::settings::Channel;
 use n8tray_core::update::{self as core_update, Install};
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 /// N8 Tray's updater key: the public half of `TAURI_SIGNING_PRIVATE_KEY`,
 /// the same as `plugins.updater.pubkey` in `app/src-tauri/tauri.conf.json`
@@ -81,6 +83,27 @@ const NOT_RESTARTED_WITH_VALUE: &[&str] = &["--restart-after"];
 /// host's check reads the same ones (`n8tray_core::update::feed_urls`).
 fn install_feeds(channel: Channel) -> Vec<String> {
     core_update::feed_urls(channel)
+}
+
+/// Whether a copy with `folders` installs updates itself. The installed
+/// copy (the real home) does; a copy in a home of its own (`N8TRAY_HOME`,
+/// tests, measuring) only when a test names its own feed
+/// (`N8TRAY_UPDATE_FEED`): it must never run a real signed setup over the
+/// real install. Otherwise Install opens the release page.
+pub fn installs_enabled(folders: &Folders) -> bool {
+    installs_enabled_with(folders.isolated, feed_override().is_some())
+}
+
+fn installs_enabled_with(isolated: bool, test_feed: bool) -> bool {
+    !isolated || test_feed
+}
+
+/// The feed a test names (`N8TRAY_UPDATE_FEED`).
+fn feed_override() -> Option<String> {
+    std::env::var(core_update::FEED_ENV)
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
 }
 
 /// The rules every request follows.
@@ -145,6 +168,11 @@ pub fn find(feeds: &[String], current: &str, limits: &Limits) -> Result<Option<R
         last = n8_update::check(feed, current, target, limits);
         match &last {
             Ok(_) => return last,
+            // Traybay's feed answers 404 until the repository is renamed:
+            // expected on every check, so not worth a line in the log.
+            Err(e) if e.to_string().contains("404") => {
+                debug!("The update feed {feed} is not there yet ({e})")
+            }
             Err(e) => info!("The update feed {feed} cannot be used ({e})"),
         }
     }
@@ -437,6 +465,12 @@ pub fn safe_mode(
 /// the end of the session can take the start back while this checks.
 pub fn run_safe_mode(folders: &Folders, failed_before: u32) -> Option<Installer> {
     if failed_before < SAFE_MODE_AFTER {
+        return None;
+    }
+    if !installs_enabled(folders) {
+        info!(
+            "Safe mode: a home of its own installs nothing without a test feed (N8TRAY_UPDATE_FEED); starting normally"
+        );
         return None;
     }
     let channel = n8tray_core::settings::load(&folders.settings_file)
@@ -1013,6 +1047,16 @@ mod tests {
             ),
             Err(Error::InsecureUrl(_))
         ));
+    }
+
+    /// The installed copy installs; a home of its own only with a test feed,
+    /// so a test copy never runs a real signed setup over the real install.
+    #[test]
+    fn a_home_of_its_own_installs_only_from_a_test_feed() {
+        assert!(installs_enabled_with(false, false));
+        assert!(installs_enabled_with(false, true));
+        assert!(installs_enabled_with(true, true));
+        assert!(!installs_enabled_with(true, false));
     }
 
     /// The published feeds are the host's, Traybay's first.
