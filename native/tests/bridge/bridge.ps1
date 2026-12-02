@@ -347,6 +347,10 @@ function Leaves($node, [string]$path, [hashtable]$acc) {
     $props = @($node.PSObject.Properties)
     if ($props.Count -eq 0) { $acc[$path] = "{}" }
     foreach ($p in $props) { Leaves $p.Value "$path/$($p.Name)" $acc }
+  } elseif ($node -is [int] -or $node -is [long] -or $node -is [double] -or $node -is [decimal]) {
+    # A number by its value: 3 and 3.0 are one setting (serde writes a float
+    # as 3.0, JavaScript's JSON as 3).
+    $acc[$path] = ([double]$node).ToString("R", [Globalization.CultureInfo]::InvariantCulture)
   } else {
     $acc[$path] = ConvertTo-Json -InputObject $node -Compress -Depth 20
   }
