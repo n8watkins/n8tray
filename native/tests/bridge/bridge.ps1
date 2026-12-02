@@ -111,7 +111,7 @@ $userHome8 = Join-Path $env:LOCALAPPDATA "N8Tray"
 foreach ($there in $uninstallKey, $installDir, $userHome8, $webViewData) {
   if (Test-Path $there) { throw "$there is already here: this test needs a fresh runner." }
 }
-if ((Get-Item $runKey).GetValueNames() -contains $product) { throw "The sign-in entry '$product' is already here: this test needs a fresh runner." }
+if (@(Get-Item $runKey -ErrorAction SilentlyContinue | ForEach-Object { $_.GetValueNames() }) -contains $product) { throw "The sign-in entry '$product' is already here: this test needs a fresh runner." }
 
 New-Item -ItemType Directory -Force $Work, $Out | Out-Null
 $Work = (Resolve-Path $Work).Path
@@ -327,8 +327,9 @@ function Installed-Entries {
 # With it, the user's on/off for it in Task Manager's Startup apps
 # (StartupApproved\Run), as hex, or "none" when Windows has not written one.
 function Run-Value {
-  $k = Get-Item $runKey
-  if ($k.GetValueNames() -notcontains $product) { return $null }
+  # A fresh Windows may have no Run key at all until something writes one.
+  $k = Get-Item $runKey -ErrorAction SilentlyContinue
+  if (-not $k -or $k.GetValueNames() -notcontains $product) { return $null }
   $approved = "none"
   $a = Get-Item "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" -ErrorAction SilentlyContinue
   if ($a -and ($a.GetValueNames() -contains $product)) { $approved = (@($a.GetValue($product)) | ForEach-Object { $_.ToString("x2") }) -join "" }
