@@ -603,10 +603,9 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-  # Whether the bridge below runs: on pull requests that touch what an update
-  # across the two shells goes through (either shell, the shared host and
-  # platform crates, the installer, the feed, the release and CI workflows,
-  # the version), and always on main, the merge queue and manual runs.
+  # Whether the bridge below runs: on every pull request except one that
+  # changes only docs, Markdown, icon sources, golden images or window
+  # pictures; always on main, the merge queue and manual runs.
   bridge-scope:
     name: Bridge scope
     needs: changes
@@ -629,10 +628,11 @@ jobs:
           if [ "$EVENT" != pull_request ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           changed="$(git diff --name-only "$BASE...$HEAD")"
           echo "$changed"
-          if echo "$changed" | grep -qE '^(native/|app/|crates/n8tray-(core|platform|contract|conformance)/|scripts/updater-feed\.mjs$|\.github/workflows/(ci|app-release|rc)\.yml$|Cargo\.(toml|lock)$)'; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
+          # Runs unless every changed file is one no build or install reads.
+          if [ -n "$changed" ] && ! echo "$changed" | grep -qvE '^(docs/|tools/icons/|native/tests/goldens/|app/ui/tests/screens/)|\.md$'; then
             echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
           fi
 
   # The update bridge (docs/NATIVE-SWITCH.md, "The update bridge";
@@ -701,6 +701,17 @@ jobs:
             const pubkey = fs.readFileSync(process.argv[1], "utf8").trim();
             fs.writeFileSync(process.argv[2], JSON.stringify({ plugins: { updater: { pubkey, dangerousInsecureTransportProtocol: true } } }));
           ' "$RUNNER_TEMP/throwaway.key.pub" "$RUNNER_TEMP/test-config.json"
+      # 0.6.x installs trust only the key built into them: the release they
+      # update to must be signed by the same one, so the key this commit
+      # ships must be the old release's (the throwaway key stands in for it
+      # in every build below).
+      - name: The old release and this commit trust the same updater key
+        shell: bash
+        run: |
+          key() { node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).plugins.updater.pubkey)' "$1"; }
+          old="$(key bridge-old/app/src-tauri/tauri.conf.json)"; now="$(key app/src-tauri/tauri.conf.json)"
+          if [ -z "$old" ] || [ "$old" != "$now" ]; then echo "::error::$BRIDGE_FROM's updater key is not this commit's"; exit 1; fi
+          echo "Both trust the same key"
       - name: The versions of this run
         shell: bash
         run: |
@@ -740,6 +751,9 @@ jobs:
           export N8TRAY_TEST_UPDATE_PUBKEY="$(cat "$RUNNER_TEMP/throwaway.key.pub")"
           for version in "$NATIVE1_VERSION" "$NATIVE2_VERSION" "$NATIVE4_VERSION"; do
             node native/tests/bridge/set-version.mjs "$version"
+            # The new version changes only N8 Tray's own crates' entries in
+            # native/Cargo.lock: a plain resolve writes those (as job Native
+            # does), and --locked then still refuses any other change.
             cargo fetch --manifest-path native/Cargo.toml
             cargo build --manifest-path native/Cargo.toml --release --locked --features test-updates
             mkdir -p "$RUNNER_TEMP/exe/$version" && cp native/target/release/n8tray-native.exe "$RUNNER_TEMP/exe/$version/"
@@ -765,8 +779,13 @@ jobs:
           $nsis = (Get-Command makensis.exe -ErrorAction SilentlyContinue).Source
           if (-not $nsis) { $nsis = 'C:\Program Files (x86)\NSIS\makensis.exe' }
           if (-not (Test-Path $nsis) -or ((& $nsis /VERSION) -ne 'v3.11')) {
-            choco install nsis --version 3.11 --allow-downgrade --force --no-progress -y
-            if ($LASTEXITCODE -ne 0) { throw "choco could not install NSIS 3.11" }
+            # The package feed fails now and then: three tries.
+            foreach ($attempt in 1..3) {
+              choco install nsis --version 3.11 --allow-downgrade --force --no-progress -y
+              if ($LASTEXITCODE -eq 0) { break }
+              if ($attempt -eq 3) { throw "choco could not install NSIS 3.11" }
+              Write-Host "::warning::choco failed (attempt $attempt of 3)"; Start-Sleep -Seconds (20 * $attempt)
+            }
             $nsis = 'C:\Program Files (x86)\NSIS\makensis.exe'
           }
           if ((& $nsis /VERSION) -ne 'v3.11') { throw "NSIS is not v3.11" }
@@ -798,7 +817,10 @@ jobs:
           $key = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
           $version = (Get-ItemProperty $key).pv
           Write-Host "WebView2 $version"
-          Invoke-WebRequest "https://msedgedriver.microsoft.com/$version/edgedriver_win64.zip" -OutFile edgedriver.zip
+          foreach ($attempt in 1..3) {
+            try { Invoke-WebRequest "https://msedgedriver.microsoft.com/$version/edgedriver_win64.zip" -OutFile edgedriver.zip; break }
+            catch { if ($attempt -eq 3) { throw }; Write-Host "::warning::msedgedriver download failed (attempt $attempt of 3): $_"; Start-Sleep -Seconds (20 * $attempt) }
+          }
           Expand-Archive edgedriver.zip -DestinationPath edgedriver
           "NATIVE_DRIVER=$PWD\edgedriver\msedgedriver.exe" | Out-File -Append $env:GITHUB_ENV
       - name: Old to new, safe mode, new to old and by hand, end to end
@@ -813,6 +835,16 @@ jobs:
             -Native4 $env:NATIVE4 -Native4Version $env:NATIVE4_VERSION `
             -Fake target\release\n8tray-fake-module.exe -NativeDriver $env:NATIVE_DRIVER -Out bridge
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # However the run ended (a time-out included): the test home's logs.
+      - name: The run's logs into the artifact
+        if: always()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force bridge | Out-Null
+          $logs = Join-Path $env:RUNNER_TEMP 'bridge-run\home\logs'
+          if (Test-Path $logs) { Copy-Item -Recurse -Force $logs bridge\home-logs }
+          $lease = Join-Path $env:RUNNER_TEMP 'bridge-run\lease.log'
+          if ((Test-Path $lease) -and -not (Test-Path bridge\lease.log)) { Copy-Item $lease bridge\lease.log }
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

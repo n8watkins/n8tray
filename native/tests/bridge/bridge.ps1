@@ -55,7 +55,7 @@ param(
   [int]$Port = 8766
 )
 $ErrorActionPreference = "Stop"
-if ($env:CI -ne "true" -or -not $env:GITHUB_ACTIONS) { throw "This test installs N8 Tray under its real name: GitHub runners only (CI=true, GITHUB_ACTIONS)." }
+if ($env:CI -ne "true" -or -not $env:GITHUB_ACTIONS -or $env:RUNNER_ENVIRONMENT -ne "github-hosted") { throw "This test installs N8 Tray under its real name: GitHub-hosted runners only (CI=true, GITHUB_ACTIONS, RUNNER_ENVIRONMENT=github-hosted)." }
 
 $product = "N8 Tray"
 $publisher = "n8builds.dev"
@@ -68,7 +68,10 @@ $runKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
 $startLink = Join-Path ([Environment]::GetFolderPath("Programs")) "$product.lnk"
 $webViewData = Join-Path $env:LOCALAPPDATA "com.n8watkins.n8tray"
 $realHome = Join-Path $env:LOCALAPPDATA "N8Tray"
-if ((Test-Path $uninstallKey) -or (Test-Path $installDir) -or (Test-Path $realHome)) { throw "An N8 Tray install or data folder is already here: this test needs a fresh runner." }
+foreach ($there in $uninstallKey, $installDir, $realHome, $webViewData) {
+  if (Test-Path $there) { throw "$there is already here: this test needs a fresh runner." }
+}
+if ((Get-Item $runKey).GetValueNames() -contains $product) { throw "The sign-in entry '$product' is already here: this test needs a fresh runner." }
 
 New-Item -ItemType Directory -Force $Work, $Out | Out-Null
 $Work = (Resolve-Path $Work).Path
@@ -79,7 +82,8 @@ $feedDir = Join-Path $Work "feed"
 $feedUrl = "http://127.0.0.1:$Port/latest.json"
 $fakeDir = Join-Path $home8 "apps\fake"
 $fakePath = Join-Path $fakeDir "fakeapp.exe"
-$leaseLog = Join-Path $Work "lease.log"
+# Written straight into -Out, so it is in the artifact however the run ends.
+$leaseLog = Join-Path $out "lease.log"
 $leaseStop = Join-Path $Work "lease.stop"
 # Each native setup carries a test build of its own version; a test build of
 # the native shell carries this text (CI's release check looks for it), the
@@ -91,10 +95,12 @@ $debugPort = 9333
 $results = [ordered]@{ passed = $false; steps = [ordered]@{}; notes = @() }
 $server = $null
 $monitor = $null
+$script:ownsInstall = $false
 $script:session = $null
 $script:driverRuns = 0
 
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 Add-Type -TypeDefinition @"
 using System;
 using System.Collections.Generic;
@@ -260,6 +266,7 @@ function Installed-Version { (Get-ItemProperty -Path $uninstallKey -ErrorAction 
 function Installed-Entries {
   $roots = @(
     "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall",
+    "HKCU:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
     "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall",
     "HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"
   )
@@ -272,10 +279,15 @@ function Installed-Entries {
 }
 
 # The sign-in entry, kind and value as stored (environment names unexpanded).
+# With it, the user's on/off for it in Task Manager's Startup apps
+# (StartupApproved\Run), as hex, or "none" when Windows has not written one.
 function Run-Value {
   $k = Get-Item $runKey
   if ($k.GetValueNames() -notcontains $product) { return $null }
-  "$($k.GetValueKind($product))|$($k.GetValue($product, $null, 'DoNotExpandEnvironmentNames'))"
+  $approved = "none"
+  $a = Get-Item "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" -ErrorAction SilentlyContinue
+  if ($a -and ($a.GetValueNames() -contains $product)) { $approved = (@($a.GetValue($product)) | ForEach-Object { $_.ToString("x2") }) -join "" }
+  "$($k.GetValueKind($product))|$($k.GetValue($product, $null, 'DoNotExpandEnvironmentNames'))|approved $approved"
 }
 
 # What an install leaves behind, as native/installer/verify-installer.ps1
@@ -351,6 +363,14 @@ function Settings-Lost([hashtable]$baseline) {
     if (-not $now.ContainsKey($k)) { "$k missing (was $($baseline[$k]))" }
     elseif ($now[$k] -cne $baseline[$k]) { "$k is $($now[$k]), was $($baseline[$k])" }
   })
+}
+# The keys every later step must find again with their values. The probe
+# key no build knows must be among them, or the check proves less than it says.
+function Set-SettingsBaseline {
+  $script:settingsBaseline = Settings-Leaves
+  foreach ($k in "/bridgeProbe/kept", "/bridgeProbe/list", "/notifications") {
+    if (-not $script:settingsBaseline.ContainsKey($k)) { Fail "the settings baseline lacks $($k): $(@($script:settingsBaseline.Keys | Sort-Object) -join ', ')" }
+  }
 }
 function Set-Setting($path, $value) {
   node (Join-Path $PSScriptRoot "set-json.mjs") (Join-Path $home8 "settings.json") $path $value
@@ -501,6 +521,55 @@ function Press-Install {
   $pressed
 }
 
+# ---- a setting changed through the running shell ------------------------------
+# Before each update the shell that runs turns "Notifications" over, as a user
+# does in Settings, and waits until it is in settings.json: the next shell
+# must then keep what this one wrote (Check-Step compares every key).
+function Notifications-Now {
+  $s = Read-Json (Join-Path $home8 "settings.json")
+  # A file without the key reads as on (the default).
+  if ($s -and $null -ne $s.notifications) { [bool]$s.notifications } else { $true }
+}
+function Wait-Notifications($want, $who) {
+  Wait-Until { $s = Read-Json (Join-Path $home8 "settings.json"); $s -and ($s.notifications -is [bool]) -and ($s.notifications -eq $want) } 20 "$who writes notifications = $want to settings.json" | Out-Null
+  Note "Settings: $who turned Notifications $(if ($want) { 'on' } else { 'off' })"
+}
+# The Tauri app: its window's own command for a Settings switch, which is
+# what the switch calls (app/ui/src/api.ts, setSetting).
+function Toggle-Through-Window {
+  $want = -not (Notifications-Now)
+  JS "window.__TAURI_INTERNALS__.invoke('set_setting', { key: 'notifications', on: $(if ($want) { 'true' } else { 'false' }), app: null }); return true;" | Out-Null
+  Wait-Notifications $want "the Tauri app"
+}
+# The native shell: its window, opened as a second start does (--show), then
+# Settings and the Notifications switch through UI Automation (Slint's own
+# provider; native/tests/e2e/native-e2e.ps1 drives the same controls).
+function Toggle-Through-Native {
+  $tray = @(Tray-Copies)[0]
+  if (-not (Installed-Is-Native)) { Fail "Toggle-Through-Native with the Tauri app installed" }
+  $want = -not (Notifications-Now)
+  Start-Process -FilePath $exe -ArgumentList "--show" | Out-Null
+  $h = Wait-Until { @([BridgeWin]::Visible([uint32]$tray.ProcessId) | Where-Object { [BridgeWin]::Title($_) -eq "N8 Tray" }) | Select-Object -First 1 } 20 "the native window opens"
+  $UIA = [Windows.Automation.AutomationElement]
+  $win = $UIA::FromHandle($h)
+  $find = {
+    param($pattern)
+    foreach ($e in $win.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)) {
+      try { if ($e.Current.Name -match $pattern -and $e.Current.ControlType -eq [Windows.Automation.ControlType]::Button) { return $e } } catch {}
+    }
+  }
+  $press = {
+    param($e)
+    $p = $null
+    if ($e.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref]$p)) { $p.Toggle(); return }
+    if ($e.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$p)) { try { $p.Invoke() } catch {}; return }
+    Fail "'$($e.Current.Name)' cannot be pressed"
+  }
+  & $press (Wait-Until { & $find '^Settings$' } 15 "the native window's Settings button")
+  & $press (Wait-Until { & $find '^Notifications$' } 15 "the Notifications switch in Settings")
+  Wait-Notifications $want "the native shell"
+}
+
 # ---- the checks after every step ---------------------------------------------
 function Check-Step($stage, [hashtable]$x) {
   $r = [ordered]@{}
@@ -543,6 +612,9 @@ function Check-Step($stage, [hashtable]$x) {
   Wait-Until { App-Running "fake" } 60 "$stage the host sees the fake app running" | Out-Null
   $lease = Wait-Until { $l = Lease; if ($l -and $l.hostPid -eq $tray.ProcessId -and ([DateTimeOffset]::UtcNow - $l.heartbeat).TotalSeconds -lt 15 -and ($l.hosting -contains "fake")) { $l } } 60 "$stage the lease is fresh again, from pid $($tray.ProcessId), hosting the fake app"
   $r.fakeApp = "pid $($script:fakePid) kept running; hosted again ($($lease.hosting -join ', '))"
+  # Still one copy, the same one, once the host settled.
+  $again = @(Tray-Copies)
+  if ($again.Count -ne 1 -or $again[0].ProcessId -ne $tray.ProcessId) { Fail "$stage after the lease check $($again.Count) copies run: $(@($again | ForEach-Object { $_.ProcessId }) -join ', ')" }
   if ($x.Since) {
     $gap = if ($x.FirstPid) { Lease-Gap $x.Since -FirstPid $x.FirstPid } else { Lease-Gap $x.Since }
     $r.leaseGap = "$($gap.seconds) s ($($gap.between)); hosts $($gap.hosts -join ' then ')"
@@ -559,8 +631,12 @@ function Check-Step($stage, [hashtable]$x) {
   $r.settings = "all $($script:settingsBaseline.Count) keys kept with their values"
 
   $r.webViewData = if (Test-Path $webViewData) { "present ($webViewData); the native shell deletes it from lane switch on" } else { "absent" }
-  $r.realHome = if ((Get-RealHome) -ceq $script:realHomeBaseline) { "untouched" } else { "CHANGED (see report notes)" }
-  if ($r.realHome -ne "untouched") { $results.notes += "$stage the real home %LOCALAPPDATA%\N8Tray changed: a copy ran outside the test home" }
+  $realNow = Get-RealHome
+  if ($realNow -cne $script:realHomeBaseline) {
+    Compare-Object ($script:realHomeBaseline -split "`n") ($realNow -split "`n") | ForEach-Object { Note ("  {0} {1}" -f $_.SideIndicator, $_.InputObject) }
+    Fail "$stage the real home %LOCALAPPDATA%\N8Tray changed (logs aside): a copy ran outside the test home"
+  }
+  $r.realHome = "untouched"
   Copy-Logs $stage
   $results.steps[$stage] = $r
   Note "ok   $stage"
@@ -696,6 +772,8 @@ function Run-By-Hand($setup, $stage) {
 
 # ---- the run ----------------------------------------------------------------------
 try {
+  $already = @(Installed-Entries)
+  if ($already.Count -gt 0) { Fail "Installed apps already names N8 Tray: $($already -join '; '); this test needs a fresh runner" }
   foreach ($f in $OldSetup, $Native1, $Native2, $Tauri3, $Native4, $Fake, $NativeDriver) { if (-not (Test-Path -LiteralPath $f)) { Fail "missing: $f" } }
   foreach ($f in $Native1, $Native2, $Tauri3, $Native4) { if (-not (Test-Path -LiteralPath "$f.sig")) { Fail "missing signature: $f.sig" } }
   New-Item -ItemType Directory -Force $feedDir, (Join-Path $home8 "modules"), $fakeDir, $runDir | Out-Null
@@ -704,13 +782,21 @@ try {
 
   # ---- 0. 0.6.0, as a user has it ----------------------------------------------
   Remove-Item env:N8TRAY_HOME, env:N8TRAY_UPDATE_FEED -ErrorAction SilentlyContinue
-  $p = Start-Process -FilePath $OldSetup -ArgumentList "/S" -PassThru -Wait
+  $script:ownsInstall = $true
+  $p = Start-Process -FilePath $OldSetup -ArgumentList "/S" -PassThru
+  if (-not $p.WaitForExit(180000)) { Fail "the 0.6.0 setup did not finish in 180 s" }
   if ($p.ExitCode -ne 0) { Fail "the 0.6.0 setup exited with $($p.ExitCode)" }
   if ((Installed-Version) -ne $OldVersion) { Fail "after the 0.6.0 setup the entry says '$(Installed-Version)'" }
   if (Installed-Is-Native) { Fail "the 0.6.0 setup installed the native exe" }
   $script:baselineInstall = Install-Snapshot
   $script:baselineInstallNoDesktop = Install-Snapshot -NoDesktop
   Set-Content (Join-Path $out "install-0-baseline.json") $script:baselineInstall
+  # A baseline with a part missing would let a later install miss it too.
+  $base = $script:baselineInstall | ConvertFrom-Json
+  foreach ($part in "installedApps", "publisherKey", "startMenuLink", "desktopLink") {
+    if ("$($base.$part)" -eq "absent" -or $null -eq $base.$part) { Fail "0.6.0's install has no $($part): the baseline would prove nothing about it" }
+  }
+  if (@($base.files).Count -eq 0 -or @($base.files) -contains "(no folder)") { Fail "0.6.0's install folder is empty or missing" }
   if ([LinkAumid]::Read($startLink) -ne $aumid) { Fail "0.6.0's Start menu shortcut has AppUserModelID '$([LinkAumid]::Read($startLink))'" }
   Note "Installed $product $OldVersion (Tauri) at $exe"
 
@@ -759,7 +845,8 @@ try {
   $script:fakePid = @($fakes)[0].ProcessId
   Wait-Until { $l = Lease; $l -and ($l.hosting -contains "fake") } 30 "0.6.0's lease hosts the fake app" | Out-Null
   Wait-Until { App-Running "fake" } 30 "0.6.0 sees the fake app running" | Out-Null
-  $script:settingsBaseline = Settings-Leaves
+  Toggle-Through-Window
+  Set-SettingsBaseline
   $pressed = Press-Install
   Note "1. Install pressed in 0.6.0; fake app pid $($script:fakePid); $($script:settingsBaseline.Count) settings keys"
   Wait-Until { (Installed-Version) -eq $Native1Version } 240 "the native setup installs $Native1Version" | Out-Null
@@ -768,9 +855,10 @@ try {
   Check-Step "1-old-to-new" @{ Shell = "native"; RegistryVersion = $Native1Version; StatusVersion = $Native1Version; Args = "--show"; Since = $pressed; AssertGap = $true }
 
   # ---- 2. safe mode: two failed starts, then the next native setup -----------
+  Toggle-Through-Native
   Stop-Tray
   Set-Setting "updates.check" "false"
-  $script:settingsBaseline = Settings-Leaves
+  Set-SettingsBaseline
   Publish $Native2Version $Native2
   $env:N8TRAY_TEST_FAIL_STARTS = "2"
   try {
@@ -802,6 +890,8 @@ try {
   $results.steps["2-safe-mode"].safeMode = "two starts failed with 101; the third installed $Native2Version with update checks off; the new copy did not install again and reset the counter"
 
   # ---- 3. new to old: the native shell installs the Tauri rollback ------------
+  Toggle-Through-Native
+  Set-SettingsBaseline
   Stop-Tray
   Publish $Tauri3Version $Tauri3
   $started = [DateTimeOffset]::UtcNow
@@ -816,10 +906,11 @@ try {
   # ---- 4. old to new again: the rollback's own updater takes the native shell -
   Stop-Tray
   Set-Setting "updates.check" "true"
-  $script:settingsBaseline = Settings-Leaves
   Publish $Native4Version $Native4
   $startsBefore = Native-Starts
   Open-Window $Native4Version "4-rollback-to-new"
+  Toggle-Through-Window
+  Set-SettingsBaseline
   $pressed = Press-Install
   Wait-Until { (Installed-Version) -eq $Native4Version } 240 "the native setup installs $Native4Version" | Out-Null
   Wait-Until { (Native-Starts) -gt $startsBefore } 120 "the native shell starts in the test home" | Out-Null
@@ -832,6 +923,8 @@ try {
   # makes the lease gap a record too, and an uninstall-first run may take the
   # sign-in entry along (0.6.0 writes it again at its next start in the real
   # folders, which a test home cannot show).
+  Toggle-Through-Native
+  Set-SettingsBaseline
   $started = [DateTimeOffset]::UtcNow
   $byHand = Run-By-Hand $OldSetup "5-by-hand"
   $results.byHandPages = $byHand.pages
@@ -856,14 +949,18 @@ try {
 } finally {
   Stop-Window
   if ($monitor) { New-Item -ItemType File -Force $leaseStop | Out-Null; Wait-Job $monitor -Timeout 10 | Out-Null; Remove-Job $monitor -Force -ErrorAction SilentlyContinue }
-  if (Test-Path $leaseLog) { Copy-Item $leaseLog (Join-Path $out "lease.log") }
-  foreach ($c in Tray-Copies) { Stop-Process -Id $c.ProcessId -Force -ErrorAction SilentlyContinue }
+  if ($script:ownsInstall) { foreach ($c in Tray-Copies) { Stop-Process -Id $c.ProcessId -Force -ErrorAction SilentlyContinue } }
   foreach ($c in Fake-Processes) { Stop-Process -Id $c.ProcessId -Force -ErrorAction SilentlyContinue }
   if ($server) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
   $uninstaller = Join-Path $installDir "uninstall.exe"
-  if (Test-Path $uninstaller) { Start-Process -FilePath $uninstaller -ArgumentList "/S" -Wait | Out-Null }
+  # Only the install this run made: a refusal at the start leaves what was there.
+  if ($script:ownsInstall -and (Test-Path $uninstaller)) {
+    $u = Start-Process -FilePath $uninstaller -ArgumentList "/S" -PassThru
+    if (-not $u.WaitForExit(120000)) { Note "the final uninstall did not end in 120 s"; Stop-Process -Id $u.Id -Force -ErrorAction SilentlyContinue }
+  }
   [Environment]::SetEnvironmentVariable("N8TRAY_HOME", $null, "User")
   [Environment]::SetEnvironmentVariable("N8TRAY_UPDATE_FEED", $null, "User")
+  Remove-Item env:N8TRAY_HOME, env:N8TRAY_UPDATE_FEED, env:N8TRAY_TEST_FAIL_STARTS -ErrorAction SilentlyContinue
   $results | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $out "report.json")
 }
 if (-not $results.passed) { exit 1 }
