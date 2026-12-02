@@ -26,6 +26,11 @@
 #   publish         uploads to the release; the only job that can write. Skipped
 #                   by a dry run, which therefore leaves nothing published.
 #
+# The stable gate: a real run publishes only while the repository variable
+# NATIVE_STABLE_GO is `true`, which the owner's go word sets (owner step 3 of
+# docs/NATIVE-SWITCH.md); until then a release tag gets no installer and this
+# workflow fails with the reason.
+#
 # Retry with "Run workflow" and the tag. A release that already has these
 # files is left alone: delete them first to publish a new build.
 #
@@ -80,6 +85,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           WORKFLOW_REF: ${{ github.ref }}
           WORKFLOW_SHA: ${{ github.sha }}
+          NATIVE_STABLE_GO: ${{ vars.NATIVE_STABLE_GO }}
         run: |
           if ! printf '%s' "$TAG" | grep -Eqx 'v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'; then
             if [ "$DRY_RUN" = "true" ]; then
@@ -95,6 +101,16 @@ jobs:
             echo "Dry run: building $WORKFLOW_SHA ($WORKFLOW_REF) as ${TAG#v}; nothing is published." | tee -a "$GITHUB_STEP_SUMMARY"
             { echo "publish=true"; echo "version=${TAG#v}"; echo "ref=$WORKFLOW_SHA"; } >> "$GITHUB_OUTPUT"
             exit 0
+          fi
+          # The stable gate (docs/NATIVE-SWITCH.md, owner step 3): every 0.6.x
+          # install takes what this publishes as its next update, so nothing
+          # is published to the stable channel until the owner has tried a
+          # candidate through the beta channel and given his go word, which
+          # sets the repository variable NATIVE_STABLE_GO to true. A dry run
+          # needs no word.
+          if [ "$NATIVE_STABLE_GO" != "true" ]; then
+            echo "::error::The native installer is not cleared for the stable channel yet: the repository variable NATIVE_STABLE_GO is '${NATIVE_STABLE_GO:-unset}', not 'true'. It is set on the owner's go word after he has tried a release candidate (docs/NATIVE-SWITCH.md, owner steps 2 and 3); then run this workflow again with the tag $TAG. Nothing was built or published."
+            exit 1
           fi
           # The real key signs only code that was reviewed: a real run's
           # workflow (the signing job's code) is main's.
@@ -356,7 +372,7 @@ jobs:
   publish:
     name: Add to the GitHub Release
     needs: [check, feed]
-    if: always() && needs.feed.result == 'success' && inputs.dry_run != true
+    if: ${{ !cancelled() && needs.feed.result == 'success' && inputs.dry_run != true }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
