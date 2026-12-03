@@ -296,7 +296,7 @@ fn create(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     #[cfg(windows)]
     let builder = builder.additional_browser_args(&webview_args());
     let window = builder
-        .title("N8 Tray")
+        .title(traybay_core::PRODUCT_NAME)
         .inner_size(WIDTH, START_HEIGHT)
         .resizable(false)
         .maximizable(false)
