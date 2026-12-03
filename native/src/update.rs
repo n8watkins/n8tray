@@ -32,12 +32,12 @@ use std::sync::mpsc::Sender;
 use std::time::Duration;
 
 use n8_update::{Error, InstallMode, Installer, Limits, Release, SignedVersion, StartGuard, Trust};
+use tracing::{debug, info, warn};
 use traybay_core::PRODUCT_NAME;
 use traybay_core::folders::Folders;
 use traybay_core::host::Command;
 use traybay_core::settings::Channel;
 use traybay_core::update::{self as core_update, Install};
-use tracing::{debug, info, warn};
 
 /// Traybay's updater key: the public half of `TAURI_SIGNING_PRIVATE_KEY`,
 /// the same as `plugins.updater.pubkey` in `app/src-tauri/tauri.conf.json`
@@ -543,6 +543,29 @@ pub fn test_fail_start(failed_before: u32) -> bool {
     }
     let _ = failed_before;
     false
+}
+
+/// The hook the move from N8 Tray calls after each of its steps
+/// (`traybay_core::migrate::data::run`). Test builds only:
+/// `TRAYBAY_TEST_MIGRATION_CRASH=<copy|move|done>` ends the process right
+/// after that step, as a crash would (exit code 99), so CI can check that the
+/// next start finishes the move. Other builds always go on, and do not
+/// contain the variable's name.
+pub fn migration_crash_hook() -> impl FnMut(traybay_core::migrate::data::Step) -> bool {
+    #[cfg(feature = "test-updates")]
+    let wanted = std::env::var("TRAYBAY_TEST_MIGRATION_CRASH").ok();
+    move |step| {
+        #[cfg(feature = "test-updates")]
+        if let Some(wanted) = &wanted {
+            let name = format!("{step:?}").to_lowercase();
+            if *wanted == name {
+                tracing::error!("Test: the process ends on purpose after the move's {name} step");
+                crate::exit_now(99);
+            }
+        }
+        let _ = step;
+        true
+    }
 }
 
 #[cfg(test)]

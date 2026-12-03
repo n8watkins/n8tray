@@ -8,8 +8,8 @@
 use std::rc::Rc;
 use std::time::Instant;
 
-use traybay_core::model::{ActionKindView, ActionView, AppView, LevelName};
 use slint::{Model, ModelRc, VecModel};
+use traybay_core::model::{ActionKindView, ActionView, AppView, LevelName};
 
 use super::action::action_ui;
 use super::confirm::{self, Confirms};
@@ -81,11 +81,6 @@ pub const SHOTS: &[super::router::Shot] = &[
         height: WHOLE,
         stage: Some(stage_full),
         ..super::router::Shot::of("full", "busy")
-    },
-    // The PowerShell tray manages the apps: the panel keeps its buttons.
-    super::router::Shot {
-        app: "n8hotkeys",
-        ..super::router::Shot::of("watching", "watching")
     },
     // The memory warning turned on at the app's suggestion (D38); `whole`
     // shows it off, `alert` on at 1 GB with 2 GB suggested.

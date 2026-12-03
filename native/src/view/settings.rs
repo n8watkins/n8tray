@@ -12,8 +12,8 @@
 
 use std::rc::Rc;
 
-use traybay_core::model::{HostSnapshot, SettingsView};
 use slint::{Model, ModelRc, VecModel};
+use traybay_core::model::{HostSnapshot, SettingsView};
 
 use super::format;
 use super::intent::{self, HostTarget, Intent};

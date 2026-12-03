@@ -1,7 +1,7 @@
 //! The status as plain text, for Copy status in the status details: what a
-//! user pastes into a bug report. A copy of the Tauri app's
-//! (`app/src-tauri/src/report.rs`), kept the same by a test, until the
-//! switch removes that one.
+//! user pastes into a bug report. It began as a copy of the Tauri app's
+//! (`app/src-tauri/src/report.rs`), which says the old name and goes with
+//! that app (lane 5).
 #![forbid(unsafe_code)]
 
 use std::fmt::Write as _;
@@ -77,35 +77,8 @@ pub fn status_text(s: &HostSnapshot, warnings: &[WarningView]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use super::*;
     use crate::tests::fixture;
-
-    /// The body of `fn name` in a Rust file: from its signature to the first
-    /// line that is only `}`.
-    fn function(text: &str, name: &str) -> String {
-        let start = text
-            .find(&format!("fn {name}("))
-            .unwrap_or_else(|| panic!("fn {name}"));
-        let end = text[start..].find("\n}\n").expect("the function's end") + start;
-        text[start..end].to_string()
-    }
-
-    /// Copy status says exactly what today's window copies.
-    #[test]
-    fn the_text_is_the_tauri_apps() {
-        let ours = include_str!("report.rs");
-        let todays = std::fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../app/src-tauri/src/report.rs"),
-        )
-        .unwrap();
-        for name in ["mb", "status_text"] {
-            // The Tauri app writes the name out; here it is the constant's value.
-            let ours = function(ours, name).replace("{PRODUCT_NAME}", "Traybay");
-            assert_eq!(ours, function(&todays, name), "fn {name}");
-        }
-    }
 
     #[test]
     fn it_names_each_app_and_the_warnings() {

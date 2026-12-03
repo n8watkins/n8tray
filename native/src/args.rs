@@ -14,8 +14,6 @@ pub struct Args {
     pub show: bool,
     /// Wait for this process to exit first (Restart Traybay).
     pub restart_after: Option<u32>,
-    /// Import the PowerShell Traybay's settings file, then exit.
-    pub import_settings: Option<String>,
     /// Test builds only (the `test-updates` feature): install the update as
     /// a click would, once started. Other builds read it and do nothing.
     pub install_update: bool,
@@ -37,7 +35,6 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Args {
             "--hide" => out.hide = true,
             "--show" => out.show = true,
             "--restart-after" => out.restart_after = it.next().and_then(|p| p.parse().ok()),
-            "--import-settings" => out.import_settings = it.next(),
             "--install-update" => out.install_update = true,
             "--real-home" => out.real_home = true,
             _ => {}
@@ -78,11 +75,6 @@ mod tests {
         assert_eq!(parse_str("--restart-after 4242").restart_after, Some(4242));
         assert_eq!(parse_str("--restart-after soon").restart_after, None);
         assert_eq!(parse_str("--restart-after").restart_after, None);
-        assert_eq!(
-            parse_str("--import-settings C:\\old\\settings.json").import_settings,
-            Some("C:\\old\\settings.json".into())
-        );
-        assert_eq!(parse_str("--import-settings").import_settings, None);
     }
 
     #[test]

@@ -22,7 +22,6 @@ compile_error!(
 mod args;
 mod badge;
 mod commands;
-mod leftovers;
 mod life;
 mod logs;
 mod notify;
@@ -45,10 +44,10 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use tracing::{error, info, warn};
 use traybay_core::PRODUCT_NAME;
 use traybay_core::folders::Folders;
 use traybay_platform::single::{self, Instance, Request};
-use tracing::{error, info, warn};
 
 /// The renderer when `TRAYBAY_RENDERER` names none (D33).
 const DEFAULT_RENDERER: &str = "software";
@@ -56,8 +55,8 @@ const DEFAULT_RENDERER: &str = "software";
 const EXIT_PANIC: i32 = 101;
 /// The exit code of a copy that is not the installed one, in the real home.
 const EXIT_NOT_INSTALLED: i32 = 3;
-/// How long a running copy of the Tauri app (0.6.x) gets to exit.
-const TAURI_EXIT_WAIT: Duration = Duration::from_secs(15);
+/// How long an N8 Tray that still runs gets to exit.
+const OLD_COPY_EXIT_WAIT: Duration = Duration::from_secs(15);
 
 #[cfg(not(windows))]
 fn main() {
@@ -132,23 +131,6 @@ fn main() {
         default_hook(info);
     }));
 
-    if let Some(source) = &args.import_settings {
-        match traybay_core::settings::import_powershell_file(source.as_ref(), &folders.settings_file)
-        {
-            Ok(imported) => {
-                for note in imported.notes {
-                    info!("Import: {note}");
-                }
-                info!("Imported {source} into {}", folders.settings_file.display());
-            }
-            Err(e) => {
-                error!("Could not import {source}: {e}");
-                std::process::exit(1);
-            }
-        }
-        return;
-    }
-
     if let Some(pid) = args.restart_after {
         wait_for_exit(pid, Duration::from_secs(15));
     }
@@ -170,13 +152,6 @@ fn main() {
     };
     if !instance.checked() {
         warn!("Could not tell whether another copy runs; starting as the first one");
-    }
-    // A copy of the Tauri app (0.6.x) that still runs in this session (a
-    // failed exit, a copy started by hand) holds the host lock and its own
-    // tray icon: it is asked to exit, as a later copy of it started with
-    // `--exit` would, before this copy is counted or hosts anything.
-    if !folders.isolated && !ask_tauri_copy_to_exit() {
-        exit_now(1);
     }
 
     // Counted only by the copy that holds the single-instance name: a launch
@@ -216,19 +191,32 @@ fn main() {
     }
     update::cleanup_in_background();
 
+    // The move from N8 Tray (docs/NATIVE-SWITCH.md, section 5; removed in
+    // R3): an N8 Tray still running is asked to exit through its
+    // single-instance names, Traybay's files move from the old data folder
+    // (journaled; every start goes on with an unfinished one), and N8 Tray's
+    // sign-in value goes when it starts our old exe. Before the host starts,
+    // so the host reads the moved settings and takes both host locks.
+    let migrated = traybay_core::migrate::first_start(
+        &folders,
+        OLD_COPY_EXIT_WAIT,
+        &mut update::migration_crash_hook(),
+    );
+
     shell::install(folders.clone());
     // From here `main` runs the event loop (or exits on an error first), so
     // a stop posted to it is carried out.
     LOOP_WILL_RUN.store(true, Ordering::SeqCst);
-    match shell::start_host(&folders) {
+    match shell::start_host(&folders, &migrated) {
         Ok(host) => shell::with(|s| s.set_host(host)),
         Err(e) => {
             error!("{PRODUCT_NAME} cannot start: {e}");
             exit_now(1);
         }
     }
-    // The Tauri window's WebView data, which this shell never uses.
-    leftovers::remove_webview_data_in_background(&folders);
+    // What N8 Tray left that Traybay never uses: the Tauri window's WebView
+    // data and the old install folder.
+    traybay_core::migrate::leftovers::remove_in_background(&folders);
     // The tray icon needs the event loop; it is created on its first turn.
     shell::defer(|s| s.create_tray());
     if args.show {
@@ -454,42 +442,9 @@ fn forwarded(args: &args::Args) -> Option<Request> {
     }
 }
 
-/// Asks a copy of the Tauri app (0.6.x) still running in this session to
-/// exit (`traybay_platform::single::tauri_copy_exit`). False when one still
-/// runs after [`TAURI_EXIT_WAIT`]: it holds the host lock, so this copy
-/// cannot host and ends without counting as a failed start.
-fn ask_tauri_copy_to_exit() -> bool {
-    use traybay_platform::single::TauriCopy;
-    match single::tauri_copy_exit(leftovers::TAURI_IDENTIFIER, TAURI_EXIT_WAIT) {
-        TauriCopy::None => true,
-        TauriCopy::Exited => {
-            info!("Asked the running {PRODUCT_NAME} (the Tauri app) to exit; it did");
-            true
-        }
-        TauriCopy::StillRunning { asked } => {
-            error!(
-                "The {PRODUCT_NAME} Tauri app still runs{}; this copy ends",
-                if asked {
-                    " after it was asked to exit"
-                } else {
-                    " and could not be asked to exit"
-                }
-            );
-            // There is no tray icon yet to say it with.
-            traybay_platform::window::warn_box(
-                PRODUCT_NAME,
-                &format!(
-                    "An earlier {PRODUCT_NAME} is still running and did not close when asked, so this one cannot start.\n\nClose the earlier {PRODUCT_NAME} (right-click its tray icon, Exit, or end traybay.exe in Task Manager; it may be running as administrator), then start {PRODUCT_NAME} again."
-                ),
-            );
-            false
-        }
-    }
-}
-
-/// The single-instance name: one per Traybay home, and never the Tauri
-/// app's (0.6.x), so two test homes never meet; the Tauri app's own names
-/// are checked once at start ([`ask_tauri_copy_to_exit`]).
+/// The single-instance name: one per Traybay home, so two test homes never
+/// meet. N8 Tray's names are checked at start by the move from N8 Tray
+/// (`traybay_core::migrate::ask_old_copies_to_exit`).
 pub fn instance_name(folders: &Folders) -> String {
     let key = folders
         .run
@@ -497,17 +452,7 @@ pub fn instance_name(folders: &Folders) -> String {
         .unwrap_or_else(|| folders.base())
         .to_string_lossy()
         .to_lowercase();
-    format!("Traybay-{:016x}", fnv1a(key.as_bytes()))
-}
-
-/// FNV-1a, 64 bits: a short, stable name from a path.
-fn fnv1a(bytes: &[u8]) -> u64 {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in bytes {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(0x0100_0000_01b3);
-    }
-    hash
+    format!("Traybay-{:016x}", traybay_core::util::fnv1a(key.as_bytes()))
 }
 
 /// Waits for a process to exit (the copy that is restarting).
@@ -623,25 +568,24 @@ mod tests {
         assert!(!a.contains('\\') && !a.contains('/'));
     }
 
-    /// tauri-plugin-single-instance 2.4 names its objects after the app's
-    /// identifier (`dev.n8builds.traybay-sim`, `-sic`, `-siw`;
-    /// app/src-tauri/tauri.conf.json): the native names never take that form.
+    /// N8 Tray's native shell named its instance the same way, with its
+    /// own prefix, so the move from N8 Tray finds an old copy of the same
+    /// home by name, and the two names never meet. (The Tauri app's names,
+    /// `com.n8watkins.n8tray-sim` and the like, have another form.)
     #[test]
-    fn the_names_never_meet_the_installed_apps() {
-        let conf: serde_json::Value = serde_json::from_str(
-            &std::fs::read_to_string(
-                Path::new(env!("CARGO_MANIFEST_DIR")).join("../app/src-tauri/tauri.conf.json"),
-            )
-            .unwrap(),
-        )
-        .unwrap();
-        let identifier = conf["identifier"].as_str().unwrap();
+    fn the_names_never_meet_n8_trays() {
+        use traybay_core::migrate::{OLD_INSTANCE_PREFIX, TAURI_IDENTIFIER, old_instance_name};
         for home in ["/tmp/a", "C:\\Users\\x\\AppData\\Local\\Traybay"] {
-            let ours = instance_name(&Folders::under(Path::new(home)));
-            for suffix in ["sim", "sic", "siw"] {
-                assert_ne!(ours, format!("{identifier}-{suffix}"));
-            }
-            assert!(!ours.starts_with(identifier));
+            let folders = Folders::under(Path::new(home));
+            let ours = instance_name(&folders);
+            let old = old_instance_name(folders.run.as_deref().unwrap());
+            assert_eq!(
+                old.strip_prefix(OLD_INSTANCE_PREFIX),
+                ours.strip_prefix("Traybay-"),
+                "the same hash of the same folder"
+            );
+            assert_ne!(ours, old);
+            assert!(!ours.starts_with(TAURI_IDENTIFIER));
         }
     }
 

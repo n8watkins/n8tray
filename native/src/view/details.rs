@@ -7,8 +7,8 @@
 
 use std::rc::Rc;
 
-use traybay_core::model::{AppView, HostSnapshot, ProblemView, WarningView};
 use slint::{Model, ModelRc, VecModel};
+use traybay_core::model::{AppView, HostSnapshot, ProblemView, WarningView};
 
 use super::format;
 use super::intent::{self, HostTarget, Intent};
@@ -63,11 +63,6 @@ pub const SHOTS: &[super::router::Shot] = &[
     super::router::Shot {
         height: WHOLE,
         ..super::router::Shot::of("quiet", "healthy")
-    },
-    super::router::Shot {
-        height: WHOLE,
-        stage: Some(stage_preview),
-        ..super::router::Shot::of("watching", "watching")
     },
     // No apps at all: no Apps section.
     super::router::Shot {

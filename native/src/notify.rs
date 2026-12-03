@@ -17,9 +17,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Once;
 
+use tracing::{info, warn};
 use traybay_core::folders::Folders;
 use traybay_platform::toast::{self, Shown};
-use tracing::{info, warn};
 
 /// The AppUserModelID of the installer's Start menu shortcut.
 pub const REAL_AUMID: &str = "dev.n8builds.traybay";

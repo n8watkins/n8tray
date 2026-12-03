@@ -15,11 +15,11 @@
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
+use slint::ComponentHandle;
+use tracing::{info, warn};
 use traybay_core::host::Command;
 use traybay_core::model::{ActionView, AppView, HostSnapshot};
 use traybay_core::placement::{self, Rect};
-use slint::ComponentHandle;
-use tracing::{info, warn};
 
 use crate::life::{Life, Step, WhenHidden};
 use crate::ui::{FlyoutWindow, Nav, RowFocus, Theme, View};

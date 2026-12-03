@@ -84,7 +84,7 @@ component GalleryPage inherits VerticalLayout {
     in property <string> chart-memory-fill;
     in property <string> chart-cpu-line;
     in property <[RowData]> live-rows;
-    in property <[string]> watch-words;
+    in property <[string]> note-words;
     property <bool> all: root.only == "";
     alignment: start;
 
@@ -596,19 +596,19 @@ component GalleryPage inherits VerticalLayout {
                     spacing: 8px;
                     Banner {
                         glyph: GlyphName.info;
-                        text: "Your PowerShell Traybay is managing these apps. This app is watching only; nothing here starts or stops apps.";
-                        words: root.watch-words;
+                        text: "A note with a link at the end of its last line; the link shows more words under it and hides them again.";
+                        words: root.note-words;
                         link: "Learn more";
                         link-open: "Show less";
-                        more: "Both trays read the same apps. Until this one replaces the PowerShell tray, it only shows their state and memory, so the two never fight over an app. Exit the PowerShell Traybay and this one manages them.";
+                        more: "These are the more words: as long as a paragraph, they wrap under the note, and the link that showed them now says Show less.";
                     }
                     Banner {
                         glyph: GlyphName.info;
-                        text: "Your PowerShell Traybay is managing these apps. This app is watching only; nothing here starts or stops apps.";
-                        words: root.watch-words;
+                        text: "A note with a link at the end of its last line; the link shows more words under it and hides them again.";
+                        words: root.note-words;
                         link: "Learn more";
                         link-open: "Show less";
-                        more: "Both trays read the same apps. Until this one replaces the PowerShell tray, it only shows their state and memory, so the two never fight over an app. Exit the PowerShell Traybay and this one manages them.";
+                        more: "These are the more words: as long as a paragraph, they wrap under the note, and the link that showed them now says Show less.";
                         expanded: true;
                         demo-link-focus: true;
                     }
@@ -883,8 +883,8 @@ export component Gallery inherits Window {
     in property <string> chart-memory-fill;
     in property <string> chart-cpu-line;
     in property <[RowData]> live-rows;
-    // The watching note's words (`hub::WATCH_NOTE`).
-    in property <[string]> watch-words;
+    // The sample note's words (`gallery::NOTE`).
+    in property <[string]> note-words;
 
     // Its full size: a headless render uses it, a window scrolls to it.
     out property <length> content-width: page.preferred-width;
@@ -909,7 +909,7 @@ export component Gallery inherits Window {
             chart-memory-fill: root.chart-memory-fill;
             chart-cpu-line: root.chart-cpu-line;
             live-rows: root.live-rows;
-            watch-words: root.watch-words;
+            note-words: root.note-words;
         }
     }
 

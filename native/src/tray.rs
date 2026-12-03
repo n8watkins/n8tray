@@ -9,13 +9,13 @@
 
 use std::collections::HashMap;
 
+use tracing::{info, warn};
+use tray_icon::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tray_icon::{TrayIcon, TrayIconBuilder};
 use traybay_core::PRODUCT_NAME;
 use traybay_core::host::Command;
 use traybay_core::model::{ActionKindView, AppView, HostSnapshot, LevelName};
 use traybay_platform::theme::Taskbar;
-use tracing::{info, warn};
-use tray_icon::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
-use tray_icon::{TrayIcon, TrayIconBuilder};
 
 /// One line of the menu.
 #[derive(Debug, Clone, PartialEq)]

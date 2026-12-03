@@ -8,8 +8,8 @@
 
 use std::rc::Rc;
 
-use traybay_core::model::HistoryView;
 use slint::{Model, ModelRc, VecModel};
+use traybay_core::model::HistoryView;
 
 use super::format;
 use super::icons;

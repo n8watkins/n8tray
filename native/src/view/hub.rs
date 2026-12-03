@@ -11,8 +11,8 @@
 
 use std::rc::Rc;
 
-use traybay_core::model::{HostSnapshot, TrayUsage};
 use slint::{Model, ModelRc, SharedString, VecModel};
+use traybay_core::model::{HostSnapshot, TrayUsage};
 
 use super::format;
 use super::icons;
@@ -34,7 +34,6 @@ pub const SHOTS: &[super::router::Shot] = &[
         height: 600,
         ..shot("trouble-tall", "trouble")
     },
-    shot("watching", "watching"),
     shot("updating", "updating"),
     shot("update-failed", "updateFailed"),
     shot("pinned", "pinned"),
@@ -124,11 +123,6 @@ fn sign_in_foreign(name: &str) -> String {
     format!("Another program made the sign-in entry; {name} leaves it alone")
 }
 
-/// The watching note (`legacyTray`), as today's `WatchNote`, and what its
-/// "Learn more" opens. Both name the old PowerShell tray, not this product.
-pub const WATCH_NOTE: &str = "Your PowerShell Traybay is managing these apps. This app is watching only; nothing here starts or stops apps.";
-pub const WATCH_MORE: &str = "Both trays read the same apps. Until this one replaces the PowerShell tray, it only shows their state and memory, so the two never fight over an app. Exit the PowerShell Traybay and this one manages them.";
-
 /// Shown while the hub has no app at all.
 const EMPTY: &str = "No apps yet. An app appears here once it installs its manifest.";
 
@@ -166,8 +160,7 @@ pub fn tray_row(t: &TrayUsage, name: &str) -> RowData {
 }
 
 /// The main view's rows: the apps `format::main_view_apps` keeps, each as
-/// today's `Row`, without an action while the PowerShell tray manages them.
-/// Each row carries the id of the action its button runs (`action_id`), the
+/// today's `Row`. Each row carries the id of the action its button runs (`action_id`), the
 /// one `rows::row_data` drew and armed.
 fn app_rows(ctx: &mut Ctx) -> Vec<RowData> {
     let s = ctx.snapshot;
@@ -175,7 +168,7 @@ fn app_rows(ctx: &mut Ctx) -> Vec<RowData> {
         .into_iter()
         .map(|a| {
             let icon = ctx.icons.get(a.icon.as_deref());
-            rows::row_data(a, icon, ctx.confirms, s.legacy_tray, ctx.now)
+            rows::row_data(a, icon, ctx.confirms, ctx.now)
         })
         .collect()
 }
@@ -247,7 +240,6 @@ pub fn fill(ui: &dyn Models, ctx: &mut Ctx) {
     model.set_summary_label(format::title_summary_label(s).into());
     // The reason only: the summary stays in the title bar.
     model.set_alert(s.reason.as_deref().unwrap_or_default().into());
-    model.set_watching(s.legacy_tray);
 
     match format::update_line(&s.update) {
         Some(line) => {
@@ -306,11 +298,6 @@ pub fn wire(ui: &dyn Models) {
     // History then Log, set once: links made anew on every fill would take
     // the keyboard focus from them at each refresh.
     model.set_links(ModelRc::from(Rc::new(VecModel::from(links()))));
-    // The note's words, set once too: made anew, its link would lose the
-    // focus at each refresh.
-    model.set_watch_text(WATCH_NOTE.into());
-    model.set_watch_words(format::words(WATCH_NOTE));
-    model.set_watch_more(WATCH_MORE.into());
     model.on_update_secondary_clicked(|| intent::send(Intent::OpenHost(HostTarget::ReleasePage)));
     model.on_update_primary_clicked(|| intent::send(Intent::InstallUpdate));
     model.on_toggle_sign_in(|| intent::send(Intent::ToggleSignIn));
@@ -390,24 +377,6 @@ mod tests {
         assert_eq!(stops.in_bars, 6, "{stops:?}");
         // Twelve apps with a button each, then Traybay's row.
         assert_eq!(stops.in_list, 25, "{stops:?}");
-    }
-
-    /// The watching note's "Learn more", now inline at the end of its last
-    /// line, still takes the focus in the list, before the rows (which have
-    /// no button while watching) and Traybay's own row.
-    #[cfg(debug_assertions)]
-    #[test]
-    fn the_watching_notes_link_takes_the_focus() {
-        use super::super::gallery::tests::tab_through;
-        use crate::ui::View;
-        let shot = super::super::router::Shot {
-            height: 200,
-            ..shot("watching-low", "watching")
-        };
-        let stops = tab_through(View::Hub, &shot);
-        assert!(stops.bottom > 0.0, "{stops:?}");
-        let rows = format::main_view_apps(&fixture("watching").apps).len();
-        assert_eq!(stops.in_list, 1 + rows + 1, "{stops:?}");
     }
 
     /// The summary is never cut beside the pill ("Needs attention" is the
@@ -590,15 +559,6 @@ mod tests {
             })
         );
         assert_eq!(act_intent("voicedock", ""), None);
-        w.ui.hide().unwrap();
-
-        let watching = SHOTS.iter().find(|s| s.state == "watching").unwrap();
-        let w = view_window(View::Hub, watching, Look::Light, Font::Test).unwrap();
-        assert!(w.snapshot.legacy_tray);
-        assert!(
-            actions(&w).iter().all(|(_, a)| a.is_empty()),
-            "nothing runs while watching"
-        );
         w.ui.hide().unwrap();
 
         let foreign = SHOTS.iter().find(|s| s.state == "sign-in-foreign").unwrap();

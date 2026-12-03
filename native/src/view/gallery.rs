@@ -13,10 +13,10 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::Instant;
 
-use traybay_core::model::HostSnapshot;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Platform, WindowAdapter};
 use slint::{ComponentHandle, ModelRc, PlatformError, Rgb8Pixel, SharedString, VecModel};
+use traybay_core::model::HostSnapshot;
 
 use super::confirm::Confirms;
 use super::format;
@@ -25,6 +25,10 @@ use super::router::{self, Ctx, Models, Router, Shot, Stage};
 use super::theme::{self, Choice, NIGHT_SKY};
 use super::{about, all_apps, details, history, hub, panel, settings};
 use crate::ui::{FlyoutWindow, Gallery, Theme, View};
+
+/// The sample note of the Banners family (`ui/gallery.slint` spells it out):
+/// a banner with a link that shows more words.
+const NOTE: &str = "A note with a link at the end of its last line; the link shows more words under it and hides them again.";
 
 /// The widget families and the views, as the gallery's `only` names them.
 /// Each has its own folder of golden images.
@@ -143,7 +147,7 @@ fn fill(ui: &Gallery) {
     };
     ui.global::<crate::ui::Product>()
         .set_name(super::PRODUCT.into());
-    ui.set_watch_words(format::words(hub::WATCH_NOTE));
+    ui.set_note_words(format::words(NOTE));
     ui.set_spark_lines(strings(|d| &d.line));
     ui.set_spark_fills(strings(|d| &d.fill));
     let (memory, cpu) = history("voicedock");
@@ -929,7 +933,6 @@ pub mod tests {
                     a,
                     slint::Image::default(),
                     &Confirms::default(),
-                    false,
                     Instant::now(),
                 )
             })
@@ -1018,7 +1021,7 @@ pub mod tests {
         let now = Instant::now();
         let rows_of = |apps: &[traybay_core::model::AppView], c: &Confirms| -> Vec<RowData> {
             apps.iter()
-                .map(|a| rows::row_data(a, slint::Image::default(), c, false, now))
+                .map(|a| rows::row_data(a, slint::Image::default(), c, now))
                 .collect()
         };
         let model = Rc::new(VecModel::default());
@@ -1102,7 +1105,6 @@ pub mod tests {
                         a,
                         slint::Image::default(),
                         &Confirms::default(),
-                        false,
                         Instant::now(),
                     )
                 })
@@ -1184,7 +1186,6 @@ pub mod tests {
                     a,
                     slint::Image::default(),
                     &Confirms::default(),
-                    false,
                     Instant::now(),
                 )
             })

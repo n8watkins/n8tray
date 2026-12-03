@@ -231,17 +231,44 @@ fn copy_own_files(old: &OldFolders, folders: &Folders) -> io::Result<()> {
         |name| Some(name.to_string()),
         rename_host_rows,
     )?;
-    copy_dir(
-        &old.base.join("logs"),
-        &folders.logs,
-        |name| {
-            Some(match name.strip_prefix("n8tray") {
-                Some(rest) => format!("traybay{rest}"),
-                None => name.to_string(),
-            })
-        },
-        |bytes| bytes,
-    )?;
+    copy_logs(&old.base.join("logs"), &folders.logs)
+}
+
+/// The day logs `n8tray.<day>.log` become `traybay.<day>.log`, so the log's
+/// own clean-up keeps the last 7 days of both. Today's file may already be
+/// open, written by this start: the old day is then added at its end once,
+/// under a line that says where it came from (and that a repeated copy
+/// finds).
+fn copy_logs(from: &Path, to: &Path) -> io::Result<()> {
+    use std::io::Write;
+    let Ok(entries) = std::fs::read_dir(from) else {
+        return Ok(());
+    };
+    for entry in entries {
+        let entry = entry?;
+        if !entry.file_type()?.is_file() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        let target = to.join(match name.strip_prefix("n8tray") {
+            Some(rest) => format!("traybay{rest}"),
+            None => name.clone(),
+        });
+        let bytes = std::fs::read(entry.path())?;
+        if !target.exists() {
+            write_atomic(&target, &bytes)?;
+            continue;
+        }
+        let marker = format!("--- N8 Tray's log, moved from {name} ---\n");
+        let now = std::fs::read(&target)?;
+        if now.windows(marker.len()).any(|w| w == marker.as_bytes()) {
+            continue;
+        }
+        let mut file = std::fs::OpenOptions::new().append(true).open(&target)?;
+        file.write_all(marker.as_bytes())?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+    }
     Ok(())
 }
 
@@ -271,7 +298,7 @@ fn copy_file(from: &Path, to: &Path, transform: impl Fn(Vec<u8>) -> Vec<u8>) -> 
 }
 
 /// Copies the files directly in `from` (the host keeps no subfolders in
-/// `history` or `logs`), named by `name`.
+/// `history`), named by `name`.
 fn copy_dir(
     from: &Path,
     to: &Path,
@@ -621,6 +648,23 @@ mod tests {
         assert_eq!(
             run(&h.old, &h.folders, &mut |_| true),
             Outcome::Migrated { restart: vec![] }
+        );
+    }
+
+    /// Today's log is already open in the new folder: the old day is added
+    /// at its end once, however often the copy runs.
+    #[test]
+    fn todays_log_gets_the_old_day_once() {
+        let h = homes();
+        std::fs::create_dir_all(&h.folders.logs).unwrap();
+        let today = h.folders.logs.join("traybay.2026-12-01.log");
+        std::fs::write(&today, "new\n").unwrap();
+        copy_logs(&h.old.base.join("logs"), &h.folders.logs).unwrap();
+        copy_logs(&h.old.base.join("logs"), &h.folders.logs).unwrap();
+        let text = std::fs::read_to_string(&today).unwrap();
+        assert_eq!(
+            text,
+            "new\n--- N8 Tray's log, moved from n8tray.2026-12-01.log ---\nline\n"
         );
     }
 

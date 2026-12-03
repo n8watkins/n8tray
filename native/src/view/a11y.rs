@@ -282,8 +282,8 @@ mod uia {
     use std::time::{Duration, Instant};
 
     use i_slint_backend_testing::{AccessibleRole, ElementRoot};
-    use traybay_core::model::HostSnapshot;
     use slint::ComponentHandle;
+    use traybay_core::model::HostSnapshot;
     use windows::Win32::System::Com::{
         CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
     };
@@ -333,7 +333,6 @@ mod uia {
         vec![
             case("view-hub", "busy"),
             case("view-hub", "trouble"),
-            case("view-hub", "watching"),
             case("view-hub", "empty"),
             case("view-all-apps", "pinned"),
             case("view-all-apps", "healthy"),
