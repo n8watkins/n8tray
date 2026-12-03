@@ -605,12 +605,15 @@ Then reply "desktop ok", or what looked wrong.
 "Ship it" releases the switch to the stable channel: the repository variable `NATIVE_STABLE_GO` is set to `true` (Settings, Secrets and variables, Actions, Variables; or `gh variable set NATIVE_STABLE_GO --body true`), then `npm run release`, then App release publishes the native installer.
 Until the variable is `true`, App release refuses every real publish and says why, so an unrelated release tag from main cannot hand the native shell to every 0.6.x install before this word.
 Do not tag a stable release before the go word; if one is tagged anyway, set `NATIVE_STABLE_GO` and run App release again with that tag, and until then 0.6.x copies find no feed on that release (404) and simply do not update.
+From R1 on the gate is per version (D49): `NATIVE_STABLE_GO` is replaced by `STABLE_GO`, whose value must be the tag's major.minor, so this word opens 0.7 only (it ships from main before the rename merges, under `NATIVE_STABLE_GO`).
 
 ### Owner step 4 (stage 4b): the rename's go word
 
 - His word before the repo is renamed on GitHub, since the rename changes public links.
+- The rename's two pull requests (contract 3 and the rename) merge only after v0.7.0 is published stable and the repository is renamed.
 - R1's release candidate goes to his PC through the beta channel, as in steps 2 and 3: his four apps stay hosted (through the bridge), his settings and history are there, `%LOCALAPPDATA%\Traybay` exists, Installed apps shows one Traybay entry, and the tray icon is back on the taskbar (dragged out of the overflow once if Windows hid it).
-- Then his go word for R1 to stable.
+- Then his go word for R1 to stable: the repository variable `STABLE_GO` is set to `0.8` (`gh variable set STABLE_GO --body 0.8`), then `npm run release`, then App release publishes R1.
+  App release refuses every real publish of a tag whose major.minor is not `STABLE_GO`, and says why; each later minor release needs its own word, and patches of a cleared minor (0.8.1) need none.
 
 ### Owner step 5 (stage 4c): cut (D46)
 

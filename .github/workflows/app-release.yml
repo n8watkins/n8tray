@@ -30,10 +30,11 @@
 #   publish         uploads to the release; the only job that can write. Skipped
 #                   by a dry run, which therefore leaves nothing published.
 #
-# The stable gate: a real run publishes only while the repository variable
-# NATIVE_STABLE_GO is `true`, which the owner's go word sets (owner step 3 of
-# docs/NATIVE-SWITCH.md); until then a release tag gets no installer and this
-# workflow fails with the reason.
+# The stable gate, per minor version: a real run publishes only while the
+# repository variable STABLE_GO is the tag's major.minor (0.8 for v0.8.0),
+# which the owner's go word for that release sets (docs/NATIVE-SWITCH.md,
+# owner steps); until then a release tag gets no installer and this workflow
+# fails with the reason. A word for one minor never opens the next.
 #
 # Retry with "Run workflow" and the tag. A release that already has these
 # files is left alone: delete them first to publish a new build.
@@ -92,7 +93,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           WORKFLOW_REF: ${{ github.ref }}
           WORKFLOW_SHA: ${{ github.sha }}
-          NATIVE_STABLE_GO: ${{ vars.NATIVE_STABLE_GO }}
+          STABLE_GO: ${{ vars.STABLE_GO }}
         run: |
           if ! printf '%s' "$TAG" | grep -Eqx 'v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'; then
             if [ "$DRY_RUN" = "true" ]; then
@@ -109,14 +110,17 @@ jobs:
             { echo "publish=true"; echo "version=${TAG#v}"; echo "ref=$WORKFLOW_SHA"; } >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # The stable gate (docs/NATIVE-SWITCH.md, owner step 3): every 0.6.x
-          # install takes what this publishes as its next update, so nothing
-          # is published to the stable channel until the owner has tried a
-          # candidate through the beta channel and given his go word, which
-          # sets the repository variable NATIVE_STABLE_GO to true. A dry run
-          # needs no word.
-          if [ "$NATIVE_STABLE_GO" != "true" ]; then
-            echo "::error::The native installer is not cleared for the stable channel yet: the repository variable NATIVE_STABLE_GO is '${NATIVE_STABLE_GO:-unset}', not 'true'. It is set on the owner's go word after he has tried a release candidate (docs/NATIVE-SWITCH.md, owner steps 2 and 3); then run this workflow again with the tag $TAG. Nothing was built or published."
+          # The stable gate, per minor version (docs/NATIVE-SWITCH.md, owner
+          # steps 3 and 4): every install takes what this publishes as its
+          # next update, so nothing is published to the stable channel until
+          # the owner has tried a candidate of this minor through the beta
+          # channel and given his go word, which sets the repository variable
+          # STABLE_GO to that major.minor (0.8 for v0.8.0 and its patches).
+          # A go word for one minor never opens the next. A dry run needs no
+          # word.
+          TAG_MINOR="$(printf '%s' "${TAG#v}" | cut -d. -f1,2)"
+          if [ "$STABLE_GO" != "$TAG_MINOR" ]; then
+            echo "::error::$TAG is not cleared for the stable channel: the repository variable STABLE_GO is '${STABLE_GO:-unset}', not '$TAG_MINOR'. It is set to the release's major.minor on the owner's go word, after he has tried a release candidate of it (docs/NATIVE-SWITCH.md, owner steps); then run this workflow again with the tag $TAG. Nothing was built or published."
             exit 1
           fi
           # The real key signs only code that was reviewed: a real run's
@@ -183,7 +187,7 @@ jobs:
         shell: pwsh
         run: |
           $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("native\target\release\traybay.exe"))
-          foreach ($marker in "n8-update: loopback-http test feature compiled in", "TRAYBAY_TEST_FAIL_STARTS", "WebView2Loader") {
+          foreach ($marker in "n8-update: loopback-http test feature compiled in", "TRAYBAY_TEST_FAIL_STARTS", "TRAYBAY_TEST_MIGRATION_CRASH", "WebView2Loader") {
             if ($text.Contains($marker)) { throw "traybay.exe contains '$marker'" }
           }
           $info = (Get-Item "native\target\release\traybay.exe").VersionInfo

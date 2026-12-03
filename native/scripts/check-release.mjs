@@ -6,8 +6,8 @@
 //   the test-only `test-updates` would trust a throwaway key), checks that
 //   exe for the updater's test input and for WebView code (D44), builds the
 //   installer under the product's own name, signs it for the updater with
-//   `--app-version`, refuses a publish without the owner's go word
-//   (NATIVE_STABLE_GO), and never runs `tauri build` or anything that
+//   `--app-version`, refuses a publish without the owner's go word for the
+//   tag's major.minor (STABLE_GO), and never runs `tauri build` or anything that
 //   loosens the updater (a test config, plain HTTP, a test key);
 // - native/installer/traybay.nsi: the installer carries one file of ours, the
 //   exe, installed as traybay.exe;
@@ -23,7 +23,11 @@ import { fileURLToPath } from "node:url";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 /** The text a test build of the native shell carries (D44); a release exe must have neither. */
-export const TEST_MARKERS = ["n8-update: loopback-http test feature compiled in", "TRAYBAY_TEST_FAIL_STARTS"];
+export const TEST_MARKERS = [
+  "n8-update: loopback-http test feature compiled in",
+  "TRAYBAY_TEST_FAIL_STARTS",
+  "TRAYBAY_TEST_MIGRATION_CRASH",
+];
 /** What an exe that hosts a WebView2 window links; the native exe must not contain it. */
 export const WEBVIEW_MARKER = "WebView2Loader";
 /** Crates of Tauri's or a WebView's that must never be in the native shell's tree. */
@@ -93,8 +97,13 @@ export function checkReleaseWorkflow(yaml) {
   for (const line of signs) {
     if (!/--app-version\b/.test(line)) problems.push(`app-release.yml signs without --app-version, which the native updater requires (D44): ${line.trim()}`);
   }
-  if (!/\[\s*"\$NATIVE_STABLE_GO"\s*!=\s*"true"\s*\]/.test(text)) {
-    problems.push('app-release.yml does not refuse a publish without the go word (if [ "$NATIVE_STABLE_GO" != "true" ])');
+  // The go word names one minor version: the gate compares it with the tag's.
+  const minorOfTag = /\bTAG_MINOR="\$\(printf '%s' "\$\{TAG#v\}" \| cut -d\. -f1,2\)"/.test(text);
+  const gate = /\[\s*"\$STABLE_GO"\s*!=\s*"\$TAG_MINOR"\s*\]/.test(text);
+  if (!minorOfTag || !gate) {
+    problems.push(
+      'app-release.yml does not refuse a publish without the go word for the tag\'s major.minor (TAG_MINOR from ${TAG#v}, then if [ "$STABLE_GO" != "$TAG_MINOR" ])',
+    );
   }
   if (!/verify-updater-signature\.mjs\b/.test(text)) {
     problems.push("app-release.yml does not verify the signature against the app's key (scripts/verify-updater-signature.mjs)");
@@ -136,10 +145,12 @@ export function checkNativeCrate(cargoToml, cargoLock) {
 function selfTest() {
   const goodYaml = [
     "steps:",
-    '  - run: if [ "$NATIVE_STABLE_GO" != "true" ]; then exit 1; fi',
+    "  - run: |",
+    `      TAG_MINOR="$(printf '%s' "\${TAG#v}" | cut -d. -f1,2)"`,
+    '      if [ "$STABLE_GO" != "$TAG_MINOR" ]; then exit 1; fi',
     "  - run: cargo build --manifest-path native/Cargo.toml --release --locked",
     "  - run: |",
-    `      foreach ($marker in "${TEST_MARKERS[0]}", "${TEST_MARKERS[1]}", "${WEBVIEW_MARKER}") { }`,
+    `      foreach ($marker in ${TEST_MARKERS.map((m) => `"${m}"`).join(", ")}, "${WEBVIEW_MARKER}") { }`,
     "  - run: powershell -File native\\installer\\build-installer.ps1 -Exe native\\target\\release\\traybay.exe -Out out -Version $env:VERSION",
     '  - run: app/ui/node_modules/.bin/tauri signer sign --app-version "$VERSION" "release/Traybay_${VERSION}_x64-setup.exe"',
     "  - run: node scripts/verify-updater-signature.mjs --file a --sig a.sig --pubkey-conf app/src-tauri/tauri.conf.json --version 1.0.0",
@@ -168,8 +179,11 @@ function selfTest() {
     ["no installer", checkReleaseWorkflow(goodYaml.replace("native\\installer\\build-installer.ps1", "other.ps1")), 1],
     ["unsigned", checkReleaseWorkflow(goodYaml.replace("tauri signer sign", "echo")), 1],
     ["signed without the version", checkReleaseWorkflow(goodYaml.replace('--app-version "$VERSION" ', "")), 1],
-    ["no stable gate", checkReleaseWorkflow(goodYaml.replace('if [ "$NATIVE_STABLE_GO" != "true" ]; then exit 1; fi', "echo go")), 1],
-    ["the stable gate only in a comment", checkReleaseWorkflow(goodYaml.replace('  - run: if [ "$NATIVE_STABLE_GO" != "true" ]; then exit 1; fi', '  # if [ "$NATIVE_STABLE_GO" != "true" ]')), 1],
+    ["no stable gate", checkReleaseWorkflow(goodYaml.replace('if [ "$STABLE_GO" != "$TAG_MINOR" ]; then exit 1; fi', "echo go")), 1],
+    ["the stable gate only in a comment", checkReleaseWorkflow(goodYaml.replace('      if [ "$STABLE_GO" != "$TAG_MINOR" ]', '      # if [ "$STABLE_GO" != "$TAG_MINOR" ]')), 1],
+    ["a go word for every version", checkReleaseWorkflow(goodYaml.replace('[ "$STABLE_GO" != "$TAG_MINOR" ]', '[ "$STABLE_GO" != "true" ]')), 1],
+    ["a gate not read from the tag", checkReleaseWorkflow(goodYaml.replace(`TAG_MINOR="$(printf '%s' "\${TAG#v}" | cut -d. -f1,2)"`, 'TAG_MINOR="0.8"')), 1],
+    ["no migration-crash check", checkReleaseWorkflow(goodYaml.replace(`"${TEST_MARKERS[2]}", `, "")), 1],
     ["no signature check", checkReleaseWorkflow(goodYaml.replace("scripts/verify-updater-signature.mjs", "scripts/other.mjs")), 1],
     ["a config override", checkReleaseWorkflow(goodYaml + "  - run: tauri signer sign --app-version 1 --config test.json x\n"), 1],
     ["plain-HTTP updates", checkReleaseWorkflow(goodYaml + "  - run: node scripts/updater-feed.mjs --allow-http\n"), 1],
