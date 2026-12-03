@@ -4,6 +4,53 @@
   "repository": "n8watkins/n8tray",
   "releases": [
     {
+      "version": "0.7.0",
+      "tag": "v0.7.0",
+      "date": "2026-12-03",
+      "time": "2026-12-03T20:08:13Z",
+      "url": "https://github.com/n8watkins/n8tray/releases/tag/v0.7.0",
+      "previous": "v0.6.0",
+      "summary": null,
+      "breaking": false,
+      "notes": [
+        {
+          "section": "new",
+          "type": "feat",
+          "scope": "app",
+          "text": "N8 Tray no longer shows or warns about your PC's free memory",
+          "breaking": false,
+          "pr": 44,
+          "prUrl": "https://github.com/n8watkins/n8tray/pull/44",
+          "commit": "43ce599218f5201063da38cac0af4c0a8ccb21c4",
+          "commitUrl": "https://github.com/n8watkins/n8tray/commit/43ce599218f5201063da38cac0af4c0a8ccb21c4"
+        },
+        {
+          "section": "new",
+          "type": "feat",
+          "scope": null,
+          "text": "Memory warnings are now off by default; turn one on per app in its panel.",
+          "breaking": false,
+          "pr": null,
+          "prUrl": null,
+          "commit": "9e33a08147586315e1fd761902c67ec05d7629a6",
+          "commitUrl": "https://github.com/n8watkins/n8tray/commit/9e33a08147586315e1fd761902c67ec05d7629a6"
+        },
+        {
+          "section": "new",
+          "type": "feat",
+          "scope": "native",
+          "text": "Windows: N8 Tray moves to the native shell, lighter and faster, and updates itself from 0.6.x.",
+          "breaking": false,
+          "pr": null,
+          "prUrl": null,
+          "commit": "944ccae78a376479d04e6e758f078855f8541d64",
+          "commitUrl": "https://github.com/n8watkins/n8tray/commit/944ccae78a376479d04e6e758f078855f8541d64"
+        }
+      ],
+      "source": "release",
+      "unattributed": 0
+    },
+    {
       "version": "0.6.0",
       "tag": "v0.6.0",
       "date": "2026-11-25",
