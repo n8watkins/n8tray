@@ -425,12 +425,15 @@ So R1 moves what Traybay owns, and leaves `modules` and `run` to the contract 2 
    Settings keep every key; app ids do not change.
 4. **Move the host-installed apps** (`apps`, `tools`), if there are any: stop the apps the host started from them (their manifest's normal stop, waiting for their processes), rename each folder into `Traybay` (same volume, so a rename, not a copy), record which apps were running, and start those again from the new place.
    `%N8TRAY_APPS%` and `%N8TRAY_TOOLS%` in a contract 2 manifest resolve to the new folders from then on.
+   Until then they resolve per app: to the old folder while the app's folder is still there, else to the new one, so an app whose folder was renamed before the step stopped (the other folder still in use, a crash) starts from where it now is.
+   Each rename is atomic, so the folders themselves are that record; the journal holds only the step and the apps to start again.
+   If a process the host will not stop (one it does not recognize as an app's, D12) still runs from `apps` or `tools` after a 30 s wait, the step stops nothing, says so in Details, and is tried again at the next start.
 5. **Done.** Write `"step": "done"`; from here only the new folder is Traybay's.
 
 **A crash halfway.** The journal says where it stopped, and every step can be done again:
 
 - before "done", the old folder is the one in charge: the copy starts again from the originals and overwrites the half-written targets;
-- if it stopped inside step 4, the journal lists the apps that were running; each folder is either already renamed or not, so the step renames what is left and starts the listed apps from wherever their folder now is;
+- if it stopped inside step 4, the journal lists the apps that were running; each folder (or entry) is either already renamed or not, so the step renames what is left and starts the listed apps from wherever their folder now is, and until it succeeds each app resolves to wherever its folder now is;
 - there is never a moment where both folders are in charge.
 
 **Rollback to a pre-rename N8 Tray** (someone runs the 0.7.0 installer by hand):

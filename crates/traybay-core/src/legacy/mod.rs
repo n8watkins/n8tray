@@ -180,7 +180,8 @@ pub fn read_manifest(file: &Path) -> Result<Discovered, Problem> {
 
 /// Reads the old modules folder. Until the move of the data folder is done
 /// (`moved` false), `%N8TRAY_APPS%` and `%N8TRAY_TOOLS%` in an `installDir`
-/// name the old folders, where those apps still are; from then on Traybay's.
+/// name the old folder for each app still there ([`in_old`]), and Traybay's
+/// for one the move already took; from then on Traybay's for every app.
 pub fn discover(old: &OldFolders, moved: bool) -> Discovery {
     let mut found = discovery::discover_with(&old.modules, read_manifest);
     if !moved {
@@ -199,8 +200,16 @@ pub fn discover(old: &OldFolders, moved: bool) -> Discovery {
 }
 
 /// `installDir` (after [`translate`]) in the old `apps` or `tools`, as an
-/// absolute path; None for any other place. Uses the contract's own reading
-/// of placeholders.
+/// absolute path, while it is still there; None for any other place, and
+/// for a folder the move has already renamed into Traybay's (where the
+/// placeholder then resolves). Uses the contract's own reading of
+/// placeholders.
+///
+/// Step 4 renames `apps`, then `tools`, or one entry at a time when the
+/// target already exists, and it can stop between any two renames (a crash,
+/// a folder still in use). Each rename is atomic, so whether the folder is
+/// still in the old place is the one record that never disagrees with where
+/// the app is: it is read here per app rather than kept in the journal.
 pub fn in_old(old: &OldFolders, install_dir: &str) -> Option<String> {
     let (placeholder, rest) = traybay_contract::paths::split_placeholder(install_dir).ok()?;
     let folder = match placeholder? {
@@ -212,7 +221,7 @@ pub fn in_old(old: &OldFolders, install_dir: &str) -> Option<String> {
     for part in rest.split(['/', '\\']).filter(|p| !p.is_empty()) {
         path.push(part);
     }
-    Some(path.display().to_string())
+    path.exists().then(|| path.display().to_string())
 }
 
 /// The apps of both folders: when an id is in both, the contract 3 manifest

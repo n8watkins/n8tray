@@ -226,12 +226,12 @@ fn installed_apps_are_in_the_old_folder_until_the_move_is_done() {
     let mut m: Value = serde_json::from_str(&manifest("kit", 2)).unwrap();
     m["installDir"] = json!("%N8TRAY_APPS%/kit/1.0.0");
     std::fs::write(old.modules.join("kit.json"), m.to_string()).unwrap();
+    let kit = old.base.join("apps").join("kit").join("1.0.0");
+    std::fs::create_dir_all(&kit).unwrap();
+    std::fs::create_dir_all(old.base.join("tools").join("t")).unwrap();
     let before = discover(&old, false);
     let dir_of = |d: &Discovery| d.apps["kit"].manifest.install_dir.clone().unwrap();
-    assert_eq!(
-        PathBuf::from(dir_of(&before)),
-        old.base.join("apps").join("kit").join("1.0.0")
-    );
+    assert_eq!(PathBuf::from(dir_of(&before)), kit);
     assert_eq!(dir_of(&discover(&old, true)), "%TRAYBAY_APPS%/kit/1.0.0");
     assert_eq!(
         in_old(&old, "%TRAYBAY_TOOLS%\\t"),
@@ -239,6 +239,12 @@ fn installed_apps_are_in_the_old_folder_until_the_move_is_done() {
     );
     assert_eq!(in_old(&old, "C:/Apps/kit"), None);
     assert_eq!(in_old(&old, "%LOCALAPPDATA%/kit"), None);
+    // Once the move has taken it (the journal not yet done), the
+    // placeholder is Traybay's for it, while what is left stays old.
+    std::fs::remove_dir_all(old.base.join("apps")).unwrap();
+    assert_eq!(dir_of(&discover(&old, false)), "%TRAYBAY_APPS%/kit/1.0.0");
+    assert_eq!(in_old(&old, "%TRAYBAY_APPS%/kit/1.0.0"), None);
+    assert!(in_old(&old, "%TRAYBAY_TOOLS%/t").is_some());
 }
 
 static POWERSHELL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

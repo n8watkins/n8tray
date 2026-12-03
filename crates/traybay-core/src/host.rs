@@ -485,18 +485,29 @@ struct Moving {
 /// How long step 4 waits for running apps to be recognized.
 const MOVE_ADOPT_WAIT: StdDuration = StdDuration::from_secs(30);
 
-/// Whether a process in `table` runs an executable inside `dir`.
-fn runs_from(table: &ProcessTable, dir: &std::path::Path) -> bool {
+/// The processes in `table` that run an executable inside one of `dirs`,
+/// with that executable. Reads each process's path once.
+fn processes_in(
+    table: &ProcessTable,
+    dirs: &[std::path::PathBuf],
+) -> Vec<(u32, std::path::PathBuf)> {
     let norm = |p: &std::path::Path| {
         p.to_string_lossy()
             .replace('/', "\\")
             .trim_end_matches('\\')
             .to_lowercase()
     };
-    let dir = format!("{}\\", norm(dir));
-    table.iter().any(|p| {
-        traybay_platform::process::exe_path(p.pid).is_some_and(|exe| norm(&exe).starts_with(&dir))
-    })
+    let dirs: Vec<String> = dirs.iter().map(|d| format!("{}\\", norm(d))).collect();
+    table
+        .iter()
+        .filter_map(|p| {
+            let exe = traybay_platform::process::exe_path(p.pid)?;
+            let text = norm(&exe);
+            dirs.iter()
+                .any(|d| text.starts_with(d.as_str()))
+                .then_some((p.pid, exe))
+        })
+        .collect()
 }
 
 #[derive(Default)]
@@ -879,39 +890,60 @@ impl Host {
                     return;
                 }
                 let old = old_folders.base.clone();
+                let old_dirs = [old.join("apps"), old.join("tools")];
+                // The apps whose folder is still in the old place (an app
+                // renamed by an earlier try resolves to Traybay's already).
                 let installed: Vec<String> = self
                     .apps
                     .iter()
                     .filter(|(_, a)| a.found.contract == Contract::Bridged)
                     .filter(|(_, a)| {
-                        resolve::install_dir(a.manifest(), &self.options.folders).is_ok_and(|d| {
-                            d.starts_with(old.join("apps")) || d.starts_with(old.join("tools"))
-                        })
+                        resolve::install_dir(a.manifest(), &self.options.folders)
+                            .is_ok_and(|d| old_dirs.iter().any(|o| d.starts_with(o)))
                     })
                     .map(|(id, _)| id.clone())
                     .collect();
-                // An app whose process runs from its folder but is not yet
-                // known as running (its first status still to come) is
-                // waited for, up to MOVE_ADOPT_WAIT.
-                let ready_at = *self
-                    .moving
-                    .as_mut()
-                    .map(|m| m.ready_at.get_or_insert_with(Instant::now))
-                    .expect("checked above");
-                let unrecognized = installed.iter().any(|id| {
-                    let app = &self.apps[id];
-                    !app.running(&self.table)
-                        && resolve::install_dir(app.manifest(), &self.options.folders)
-                            .is_ok_and(|d| runs_from(&self.table, &d))
-                });
-                if unrecognized && ready_at.elapsed() < MOVE_ADOPT_WAIT {
-                    return;
-                }
+                let ready_at = {
+                    let moving = self.moving.as_mut().expect("checked above");
+                    // Kept from the first look, so `auto_start` does not
+                    // start one of them from the old folder meanwhile.
+                    moving.installed = installed.clone();
+                    *moving.ready_at.get_or_insert_with(Instant::now)
+                };
                 let running: Vec<String> = installed
                     .iter()
-                    .filter(|id| self.apps[*id].running(&self.table))
+                    .filter(|id| {
+                        let app = &self.apps[*id];
+                        app.root.is_some() && app.running(&self.table)
+                    })
                     .cloned()
                     .collect();
+                // Every process from the old folders must be one of those
+                // apps', which the step stops. Another one (an app whose
+                // first status is still to come, or a program the host does
+                // not know, which it never stops, D12) is waited for up to
+                // MOVE_ADOPT_WAIT; if it is still there, the step stops
+                // nothing and waits for the next start, since the rename
+                // could only fail.
+                let stopped: std::collections::HashSet<u32> = running
+                    .iter()
+                    .flat_map(|id| self.apps[id].owned_pids())
+                    .collect();
+                let strays: Vec<(u32, std::path::PathBuf)> = processes_in(&self.table, &old_dirs)
+                    .into_iter()
+                    .filter(|(pid, _)| !stopped.contains(pid))
+                    .collect();
+                if let Some((pid, exe)) = strays.first() {
+                    if ready_at.elapsed() < MOVE_ADOPT_WAIT {
+                        return;
+                    }
+                    let error = format!(
+                        "{} (pid {pid}) still runs from the old folder, and it is not an app Traybay can stop",
+                        exe.display()
+                    );
+                    self.move_held(&error, now);
+                    return;
+                }
                 let restart = match crate::migrate::data::record_running(
                     &self.options.folders,
                     &running,
@@ -932,7 +964,6 @@ impl Host {
                     let _ = self.stop_app(id, false, now);
                 }
                 if let Some(moving) = self.moving.as_mut() {
-                    moving.installed = installed;
                     moving.stopped = restart;
                     moving.deadline = Some(Instant::now() + grace + MOVE_STOP_EXTRA);
                     moving.phase = MovePhase::Stopping;
@@ -1037,6 +1068,20 @@ impl Host {
         for id in &moving.stopped {
             self.start_again(id, now);
         }
+    }
+
+    /// Step 4 cannot happen this time: a process the host will not stop
+    /// still runs from the old folders. Nothing is stopped; Details says
+    /// why, and the next start tries again. The apps an earlier try stopped
+    /// before its process ended (the journal) start again where they are.
+    fn move_held(&mut self, error: &str, now: DateTime<Utc>) {
+        let earlier = crate::migrate::data::journal(&self.options.folders)
+            .map(|j| j.running)
+            .unwrap_or_default();
+        if let Some(moving) = self.moving.as_mut() {
+            moving.stopped = earlier;
+        }
+        self.move_failed(error, now);
     }
 
     fn start_again(&mut self, id: &str, now: DateTime<Utc>) {
@@ -2798,5 +2843,30 @@ mod tests {
             std::fs::canonicalize(&plain).unwrap(),
             std::fs::canonicalize(&verbatim).unwrap()
         );
+    }
+
+    /// Step 4's look at what runs from the old folders: this test's own
+    /// process is found by its folder, in any letter case, and a folder
+    /// nothing runs from has nothing.
+    #[test]
+    fn the_processes_running_from_a_folder() {
+        let table = Processes::new().snapshot().map(ProcessTable::new).unwrap();
+        let exe = traybay_platform::process::exe_path(std::process::id()).unwrap();
+        let dir = exe.parent().unwrap().to_path_buf();
+        let empty = tempfile::tempdir().unwrap();
+        let found = processes_in(&table, &[empty.path().to_path_buf(), dir.clone()]);
+        assert!(
+            found.iter().any(|(pid, _)| *pid == std::process::id()),
+            "{found:?}"
+        );
+        if cfg!(windows) {
+            let upper = std::path::PathBuf::from(dir.display().to_string().to_uppercase());
+            assert!(
+                processes_in(&table, &[upper])
+                    .iter()
+                    .any(|(pid, _)| *pid == std::process::id())
+            );
+        }
+        assert!(processes_in(&table, &[empty.path().to_path_buf()]).is_empty());
     }
 }
