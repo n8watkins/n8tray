@@ -31,6 +31,13 @@
 #      way; a contract 3 app (traybay-fake-module) dropped into
 #      Traybay\modules is hosted natively (the new lease lists it, the old one
 #      does not).
+#   H. With -HeldTools a program the host does not know (a copy of the fake
+#      module started by hand, in no manifest) runs from N8 Tray's `tools`
+#      folder through the update. Traybay may not stop it (D12), so its first
+#      start stops nothing: after the wait for apps to be recognized, Details
+#      names the program, migration.json stays at move, "moved" keeps its
+#      process in the old `apps`, and both old folders stay. Once the program
+#      is gone, the next start moves both folders and the checks of 3 follow.
 #   4. An old copy (R0's exe, kept from before the update) started while
 #      Traybay runs finds the old host lock held and exits; started while
 #      Traybay is not running, it hosts the contract 2 apps, and the next
@@ -66,6 +73,7 @@
 #     -R0Setup <N8 Tray 0.7.0 setup> -R0Version 0.7.0 -R1Setup <Traybay setup> -R1Version 0.8.0 `
 #     -FakeV2 <traybay-fake-module-v2.exe> -FakeV3 <traybay-fake-module.exe> -Out bridge
 #   powershell ... bridge.ps1 -RealHome [-Crash copy|move|done] ... -Out bridge-real
+#   powershell ... bridge.ps1 -HeldTools ... -Out bridge-held
 #   (R1's signature is the file next to it, <setup>.sig)
 param(
   [Parameter(Mandatory)] [string]$R0Setup,
@@ -79,6 +87,8 @@ param(
   [string]$NativeDriver = "",
   [switch]$RealHome,
   [ValidateSet("", "none", "copy", "move", "done")] [string]$Crash = "",
+  # A program Traybay does not know runs from the old tools folder (step H).
+  [switch]$HeldTools,
   [string]$Out = "bridge",
   [string]$Work = (Join-Path $env:RUNNER_TEMP "bridge-run"),
   [int]$Port = 8766
@@ -88,6 +98,7 @@ if ($Crash -eq "none") { $Crash = "" }
 $tauri = $R0Kind -eq "tauri"
 if ($tauri -and -not $NativeDriver) { throw "-R0Kind tauri needs -NativeDriver (msedgedriver for the Tauri window)" }
 if ($tauri -and $Crash) { throw "the crash runs are R0's" }
+if ($HeldTools -and ($tauri -or $Crash)) { throw "-HeldTools runs from R0, without -Crash" }
 if ($env:CI -ne "true" -or -not $env:GITHUB_ACTIONS -or $env:RUNNER_ENVIRONMENT -ne "github-hosted") { throw "This test installs N8 Tray and Traybay under their real names: GitHub-hosted runners only (CI=true, GITHUB_ACTIONS, RUNNER_ENVIRONMENT=github-hosted)." }
 
 # Every variable either build reads; one set for the user or the machine would
@@ -148,15 +159,19 @@ $fake2Path = Join-Path $Work "ext\fake2\fakeapp2.exe"
 $fake3Path = Join-Path $Work "ext\fake3\fakeapp3.exe"
 $movedOldPath = Join-Path $oldHome "apps\moved\fakemoved.exe"
 $movedNewPath = Join-Path $newHome "apps\moved\fakemoved.exe"
+# -HeldTools: the program in the old `tools` that no manifest names.
+$holderOldPath = Join-Path $oldHome "tools\kit\holder.exe"
+$holderNewPath = Join-Path $newHome "tools\kit\holder.exe"
 # R0's exe, kept before the update replaces it: step 4 starts it again.
 $r0Copy = Join-Path $Work "r0\n8tray.exe"
 $repo = (Resolve-Path (Join-Path $PSScriptRoot "..\..\..")).Path
-$results = [ordered]@{ passed = $false; mode = $(if ($RealHome) { "real home" } else { "test home" }); crash = $(if ($Crash) { $Crash } else { "none" }); steps = [ordered]@{}; notes = @() }
+$results = [ordered]@{ passed = $false; mode = $(if ($RealHome) { "real home" } else { "test home" }); crash = $(if ($Crash) { $Crash } else { "none" }); heldTools = [bool]$HeldTools; steps = [ordered]@{}; notes = @() }
 $server = $null
 $script:ownsInstall = $false
 $script:setUserEnv = @()
 $script:heldOpen = $null
 $script:oldCopyProc = $null
+$script:holder = $null
 
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
@@ -709,6 +724,15 @@ try {
   $p = Start-Old $oldExe @("--exit")
   $p.WaitForExit(30000) | Out-Null
   Wait-Until { $r0.HasExited } 45 "R0 exits" | Out-Null
+  if ($HeldTools) {
+    # Started by hand, named by no manifest: no host knows it as an app's.
+    New-Item -ItemType Directory -Force (Split-Path -Parent $holderOldPath) | Out-Null
+    Copy-Item -LiteralPath $FakeV2 $holderOldPath -Force
+    $script:holder = Start-Process -FilePath $holderOldPath -WindowStyle Hidden -PassThru -ArgumentList @(
+      "--id", "holder", "--status", "file", "--interval-seconds", "1", "--run-dir", (Join-Path $Work "holder-run"), "--exit-after-seconds", "7200")
+    Wait-Until { @(App-Processes $holderOldPath).Count -eq 1 } 30 "the program in the old tools folder runs" | Out-Null
+    Note "H. $holderOldPath runs (pid $($script:holder.Id)), named by no manifest"
+  }
   Set-Setting $oldHome "apps.moved.autoStart" "false"
   $script:settingsBaseline = Settings-Leaves $oldHome
   foreach ($k in "/bridgeProbe/kept", "/bridgeProbe/list", "/apps/moved/autoStart", "/startup/launchAtSignIn") {
@@ -759,7 +783,45 @@ try {
     autoStartDefault = $true
   }
   Write-Utf8 (Join-Path $newHome "modules\fake3.json") ($fake3 | ConvertTo-Json -Depth 6)
+
+  # ---- H. A program Traybay may not stop holds the old tools folder ----------------------
+  if ($HeldTools) {
+    $why = "is not an app Traybay can stop"
+    $problem = Wait-Until {
+      $s = Status $newHome
+      if ($s) { @($s.problems | Where-Object { $_.message -match [regex]::Escape($why) }) | Select-Object -First 1 }
+    } 150 "H Details says a program Traybay cannot stop holds the old folders"
+    if ($problem.message -notmatch "holder\.exe") { Fail "H the Details line does not name the program: $($problem.message)" }
+    $j = Read-Json (Join-Path $newHome "migration.json")
+    if (-not $j -or $j.step -ne "move") { Fail "H migration.json says $(if ($j) { $j.step } else { 'nothing' }), not move" }
+    foreach ($folder in "apps", "tools") {
+      if (-not (Test-Path -LiteralPath (Join-Path $oldHome $folder))) { Fail "H the old $folder folder was moved while a program still ran from tools" }
+    }
+    $log = New-Log
+    if ($log -match "stopped to move its folder") { Fail "H Traybay stopped an app although the move could not happen" }
+    $m = @(App-Processes $movedOldPath)
+    if ($m.Count -ne 1 -or $m[0].ProcessId -ne $script:pids.moved) { Fail "H moved does not keep its process $($script:pids.moved) in the old apps folder: $(@($m | ForEach-Object { $_.ProcessId }) -join ', ')" }
+    $f2 = @(App-Processes $fake2Path)
+    if ($f2.Count -ne 1 -or $f2[0].ProcessId -ne $script:pids.fake2) { Fail "H fake2 does not keep its process $($script:pids.fake2)" }
+    foreach ($id in "fake2", "moved") { Wait-Until { App-Running $id } 60 "H Traybay sees $id running" | Out-Null }
+    Copy-Logs "held"
+    $results.steps["H-held"] = "Details: $($problem.message); journal: move; moved kept pid $($script:pids.moved) in $movedOldPath; nothing stopped"
+    Note "ok   H the move waits: $($problem.message)"
+
+    # The program goes; the next start moves both folders.
+    Stop-Traybay
+    Stop-Process -Id $script:holder.Id -Force
+    Wait-Until { @(App-Processes $holderOldPath).Count -eq 0 } 30 "the program in the old tools folder is gone" | Out-Null
+    $startsBefore = Traybay-Starts
+    Start-Process -FilePath $exe | Out-Null
+    Wait-Until { (Traybay-Starts) -gt $startsBefore } 60 "Traybay starts again after the program left" | Out-Null
+  }
+
   $tray = Check-Renamed "3-renamed"
+  if ($HeldTools) {
+    if (-not (Test-Path -LiteralPath $holderNewPath) -or (Test-Path -LiteralPath (Join-Path $oldHome "tools"))) { Fail "H the old tools folder did not move to $(Split-Path -Parent (Split-Path -Parent $holderNewPath))" }
+    $results.steps["3-renamed"].tools = "the old tools folder moved to $(Split-Path -Parent (Split-Path -Parent $holderNewPath)) once the program was gone"
+  }
 
   # ---- R1. The sign-in value follows the setting --------------------------------------
   if ($RealHome) {
@@ -828,7 +890,7 @@ try {
   Stop-Window
   if ($script:heldOpen) { $script:heldOpen.Dispose() }
   foreach ($c in @(Tray-Copies) + @(Old-Copies)) { Stop-Process -Id $c.ProcessId -Force -ErrorAction SilentlyContinue }
-  foreach ($path in $fake2Path, $fake3Path, $movedOldPath, $movedNewPath) { foreach ($c in App-Processes $path) { Stop-Process -Id $c.ProcessId -Force -ErrorAction SilentlyContinue } }
+  foreach ($path in $fake2Path, $fake3Path, $movedOldPath, $movedNewPath, $holderOldPath, $holderNewPath) { foreach ($c in App-Processes $path) { Stop-Process -Id $c.ProcessId -Force -ErrorAction SilentlyContinue } }
   if ($server) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
   # Only the installs this run made: a refusal at the start leaves what was there.
   if ($script:ownsInstall) {

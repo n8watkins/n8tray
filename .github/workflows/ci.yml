@@ -872,8 +872,13 @@ jobs:
   # Each run starts from R0, or from the Tauri app 0.6.0 (`from: tauri`),
   # which updates through Install in its window (WebDriver) and the stepping
   # stone feed latest.json straight to R1.
+  #
+  # `held: true` (-HeldTools): a program no manifest names runs from R0's
+  # tools folder, which Traybay may not stop (D12): its first start stops
+  # nothing and says so in Details, and the next start, once the program is
+  # gone, completes the move.
   bridge-test-home:
-    name: Bridge, test home (Windows${{ matrix.from == 'tauri' && ', from 0.6.0' || '' }})
+    name: Bridge, test home (Windows${{ matrix.from == 'tauri' && ', from 0.6.0' || '' }}${{ matrix.held && ', a program holds tools' || '' }})
     needs: [bridge-scope, bridge-build]
     if: needs.bridge-scope.outputs.run == 'true'
     runs-on: windows-latest
@@ -882,6 +887,10 @@ jobs:
       fail-fast: false
       matrix:
         from: [r0, tauri]
+        held: [false]
+        include:
+          - from: r0
+            held: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -907,9 +916,11 @@ jobs:
           R0_VERSION: ${{ needs.bridge-build.outputs.r0 }}
           TAURI_VERSION: ${{ needs.bridge-build.outputs.tauri }}
           R1_VERSION: ${{ needs.bridge-build.outputs.r1 }}
+          HELD: ${{ matrix.held }}
         run: |
           $s = Join-Path $env:RUNNER_TEMP 'bridge-setups'
           $old = if ($env:FROM -eq 'tauri') { @('-R0Setup', "$s\tauri-setup.exe", '-R0Version', $env:TAURI_VERSION, '-R0Kind', 'tauri', '-NativeDriver', $env:NATIVE_DRIVER) } else { @('-R0Setup', "$s\r0-setup.exe", '-R0Version', $env:R0_VERSION) }
+          if ($env:HELD -eq 'true') { $old += '-HeldTools' }
           powershell -NoProfile -ExecutionPolicy Bypass -File native\tests\bridge\bridge.ps1 @old `
             -R1Setup "$s\r1-setup.exe" -R1Version $env:R1_VERSION `
             -FakeV2 "$s\traybay-fake-module-v2.exe" -FakeV3 "$s\traybay-fake-module.exe" -Out bridge
@@ -927,7 +938,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: bridge-windows-${{ matrix.from }}
+          name: bridge-windows-${{ matrix.from }}${{ matrix.held && '-held' || '' }}
           path: bridge/
           retention-days: 7
           if-no-files-found: ignore
