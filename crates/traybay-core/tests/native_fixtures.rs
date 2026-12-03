@@ -58,11 +58,7 @@ fn pins_agree(name: &str, s: &HostSnapshot) {
 fn tooltip_agrees(name: &str, s: &HostSnapshot) {
     let hub: Vec<_> = s.apps.iter().filter(|a| pins::in_hub(a)).collect();
     let counts = pins::counts(&hub);
-    let mut notes = Vec::new();
-    if s.legacy_tray {
-        notes.push(traybay_core::host::WATCHING_NOTE.to_string());
-    }
-    notes.push(s.memory.text.clone());
+    let notes = vec![s.memory.text.clone()];
     assert_eq!(
         s.memory.text,
         format!("N8 {} in all", traybay_core::util::mb_text(s.memory.n8_mb)),
@@ -123,7 +119,6 @@ fn every_fixture_loads_and_round_trips() {
             "trouble.json",
             "updateFailed.json",
             "updating.json",
-            "watching.json"
         ],
         "the fixture set changed; update this list and the interface fixtures together"
     );

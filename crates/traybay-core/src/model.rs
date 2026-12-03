@@ -65,8 +65,6 @@ pub struct HostSnapshot {
     pub tray: TrayUsage,
     /// The tray's hover text, at most 127 characters.
     pub tooltip: String,
-    /// The PowerShell Traybay runs: this host only watches until it is replaced.
-    pub legacy_tray: bool,
     pub settings: SettingsView,
     pub update: UpdateView,
 }

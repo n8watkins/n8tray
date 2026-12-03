@@ -6,12 +6,12 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use traybay_core::host::Command;
-use traybay_core::settings::Channel;
-use traybay_core::update::{self, Install};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_updater::UpdaterExt;
 use tracing::info;
+use traybay_core::host::Command;
+use traybay_core::settings::Channel;
+use traybay_core::update::{self, Install};
 
 use crate::state::AppState;
 

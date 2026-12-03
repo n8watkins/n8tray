@@ -54,8 +54,4 @@ pressure: LevelName, apps: Array<AppView>, problems: Array<ProblemView>, tray: T
 /**
  * The tray's hover text, at most 127 characters.
  */
-tooltip: string, 
-/**
- * The PowerShell Traybay runs: this host only watches until it is replaced.
- */
-legacyTray: boolean, settings: SettingsView, update: UpdateView, };
+tooltip: string, settings: SettingsView, update: UpdateView, };

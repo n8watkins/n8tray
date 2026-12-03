@@ -1,9 +1,6 @@
 //! The host's settings: one JSON file, the single source of truth for what
 //! the user chose. Written atomically as UTF-8 without a BOM; a file that does
 //! not parse is reported and never overwritten (the PowerShell tray's rules).
-//!
-//! The PowerShell tray's `config\settings.json` (schema 5 and earlier) is
-//! imported once, after a backup, by [`import_powershell`].
 
 use std::collections::BTreeMap;
 use std::io;
@@ -318,133 +315,9 @@ pub fn save(path: &Path, settings: &Settings) -> io::Result<()> {
     write_atomic(path, text.as_bytes())
 }
 
-/// What an import did, for the log.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Imported {
-    pub settings: Settings,
-    pub notes: Vec<String>,
-}
-
-/// The PowerShell tray's module ids that changed with contract 2.
-fn contract2_id(powershell_id: &str) -> &str {
-    match powershell_id {
-        "n8voice" => "voicedock",
-        other => other,
-    }
-}
-
-/// Converts the PowerShell tray's settings (schema 5 and earlier) into these
-/// settings, on top of `base`. Sections that do not apply are left out, with
-/// a note.
-pub fn import_powershell(text: &str, base: Settings) -> Result<Imported, String> {
-    let value = traybay_contract::parse_json(text).map_err(|e| e.to_string())?;
-    let object = value
-        .as_object()
-        .ok_or("the settings file is not a JSON object")?;
-    let schema = object
-        .get("schemaVersion")
-        .and_then(Value::as_u64)
-        .unwrap_or(1);
-    if schema > 5 {
-        return Err(format!(
-            "schemaVersion {schema} is newer than the import knows (5)"
-        ));
-    }
-    let mut settings = base;
-    let mut notes = vec![format!(
-        "imported PowerShell tray settings, schema {schema}"
-    )];
-
-    if let Some(on) = object
-        .get("startup")
-        .and_then(|s| s.get("launchOnWindowsStartup"))
-        .and_then(Value::as_bool)
-    {
-        settings.startup.launch_at_sign_in = on;
-    }
-    let memory = object.get("memory");
-    if let Some(v) = memory
-        .and_then(|m| m.get("windowsAmberBelowGiB"))
-        .and_then(Value::as_f64)
-    {
-        settings.memory.attention_below_gib = v;
-    }
-    if let Some(v) = memory
-        .and_then(|m| m.get("windowsRedBelowGiB"))
-        .and_then(Value::as_f64)
-    {
-        settings.memory.problem_below_gib = v;
-    }
-    for module in object
-        .get("modules")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        let Some(id) = module.get("id").and_then(Value::as_str) else {
-            continue;
-        };
-        let new_id = contract2_id(id);
-        if new_id != id {
-            notes.push(format!("module {id} is now {new_id}"));
-        }
-        let app = settings.app_mut(new_id);
-        if let Some(enabled) = module.get("enabled").and_then(Value::as_bool) {
-            app.enabled = enabled;
-        }
-        if let Some(auto) = module.get("autoStart").and_then(Value::as_bool) {
-            app.auto_start = Some(auto);
-        }
-    }
-    if object.contains_key("wslMemory") {
-        notes.push(
-            "the wslMemory section does not apply: Traybay does not show the PC's memory".into(),
-        );
-    }
-    if object.contains_key("ui") {
-        notes.push("the ui section (WinForms sizes) does not apply to the new tray".into());
-    }
-    Ok(Imported { settings, notes })
-}
-
-/// Imports the PowerShell tray's settings into `target`: backs up `target`
-/// if it exists, then writes the result.
-pub fn import_powershell_file(source: &Path, target: &Path) -> io::Result<Imported> {
-    let text = std::fs::read_to_string(source)?;
-    let base = load(target);
-    if let Some(error) = base.error {
-        return Err(io::Error::other(format!(
-            "{} has an error ({error}); fix it first",
-            target.display()
-        )));
-    }
-    let imported = import_powershell(&text, base.settings).map_err(io::Error::other)?;
-    if target.exists() {
-        let stamp = chrono::Utc::now().format("%Y%m%d-%H%M%S");
-        std::fs::copy(
-            target,
-            target.with_extension(format!("pre-import-{stamp}.json")),
-        )?;
-    }
-    save(target, &imported.settings)?;
-    Ok(imported)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const POWERSHELL_SCHEMA_5: &str = r#"{
-      "schemaVersion": 5,
-      "startup": { "launchOnWindowsStartup": true },
-      "memory": { "windowsAmberBelowGiB": 3.5, "windowsRedBelowGiB": 1.25 },
-      "ui": { "menuWidth": 230 },
-      "modules": [
-        { "id": "n8hotkeys", "manifest": ".\\n8hotkeys\\modular.json", "enabled": true, "autoStart": true },
-        { "id": "n8voice", "manifest": ".\\n8voice\\modular.json", "enabled": false, "autoStart": false }
-      ],
-      "wslMemory": { "distro": "Ubuntu-24.04", "greenAboveGiB": 4, "redBelowGiB": 1.5 }
-    }"#;
 
     /// A 0.6.0 settings file, with the low-memory notification turned on and
     /// the WSL Memory built-in's app settings: it loads without an error,
@@ -513,31 +386,6 @@ mod tests {
         let value: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(value["memory"]["attentionBelowGiB"], 3.0);
         assert_eq!(value["memory"]["problemBelowGiB"], 1.5);
-    }
-
-    #[test]
-    fn imports_the_powershell_settings() {
-        let text = format!("\u{feff}{POWERSHELL_SCHEMA_5}");
-        let imported = import_powershell(&text, Settings::default()).unwrap();
-        let s = &imported.settings;
-        assert!(s.startup.launch_at_sign_in);
-        assert_eq!(s.memory.attention_below_gib, 3.5);
-        assert_eq!(s.memory.problem_below_gib, 1.25);
-        assert_eq!(s.app("n8hotkeys").auto_start, Some(true));
-        assert!(!s.app("voicedock").enabled, "n8voice is voicedock now");
-        assert!(!s.apps.contains_key("n8voice"));
-        assert!(
-            !s.other.contains_key("wslMemory"),
-            "Traybay shows no PC memory"
-        );
-        assert!(imported.notes.iter().any(|n| n.contains("wslMemory")));
-        assert!(!s.other.contains_key("ui"));
-        assert!(imported.notes.iter().any(|n| n.contains("n8voice")));
-    }
-
-    #[test]
-    fn refuses_a_newer_powershell_schema() {
-        assert!(import_powershell(r#"{"schemaVersion": 6}"#, Settings::default()).is_err());
     }
 
     #[test]
@@ -792,27 +640,5 @@ mod tests {
         assert_eq!(loaded.settings, Settings::default());
         assert!(loaded.save().is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ broken");
-    }
-
-    #[test]
-    fn import_backs_up_the_existing_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let source = dir.path().join("ps.json");
-        let target = dir.path().join("settings.json");
-        std::fs::write(&source, POWERSHELL_SCHEMA_5).unwrap();
-        save(&target, &Settings::default()).unwrap();
-        import_powershell_file(&source, &target).unwrap();
-        assert!(load(&target).settings.startup.launch_at_sign_in);
-        let backups = std::fs::read_dir(dir.path())
-            .unwrap()
-            .filter(|e| {
-                e.as_ref()
-                    .unwrap()
-                    .file_name()
-                    .to_string_lossy()
-                    .contains("pre-import")
-            })
-            .count();
-        assert_eq!(backups, 1);
     }
 }

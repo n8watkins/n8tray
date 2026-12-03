@@ -2,9 +2,9 @@
 //! forwards an intent to the host or opens something the snapshot names; the
 //! window can never pass a path, a URL or a command line.
 
+use tauri::{AppHandle, State};
 use traybay_core::host::Command;
 use traybay_core::model::HostSnapshot;
-use tauri::{AppHandle, State};
 
 use crate::state::AppState;
 

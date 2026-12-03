@@ -16,11 +16,11 @@ mod updater;
 
 use std::time::{Duration, Instant};
 
+use tauri::{Emitter, Manager, RunEvent};
+use tracing::{error, info, warn};
 use traybay_core::folders::Folders;
 use traybay_core::host::{self, Event, Options};
 use traybay_platform::autostart;
-use tauri::{Emitter, Manager, RunEvent};
-use tracing::{error, info, warn};
 
 use crate::state::AppState;
 
@@ -100,8 +100,10 @@ fn main() {
     }));
 
     if let Some(source) = &args.import_settings {
-        match traybay_core::settings::import_powershell_file(source.as_ref(), &folders.settings_file)
-        {
+        match traybay_core::settings::import_powershell_file(
+            source.as_ref(),
+            &folders.settings_file,
+        ) {
             Ok(imported) => {
                 for note in imported.notes {
                     info!("Import: {note}");

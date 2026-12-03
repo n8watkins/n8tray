@@ -1177,7 +1177,6 @@
     }
   },
   "tooltip": "Traybay: Needs attention\nRunning: Lead Scraper, N8 Hotkeys, VoiceDock\nN8 1.9 GB in all",
-  "legacyTray": false,
   "settings": {
     "launchAtSignIn": true,
     "signInForeign": false,

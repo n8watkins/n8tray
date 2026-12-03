@@ -1182,7 +1182,6 @@
     }
   },
   "tooltip": "Traybay: Needs attention\nRunning: Lead Scraper, VoiceDock · 1 more running\nN8 768 MB in all",
-  "legacyTray": false,
   "settings": {
     "launchAtSignIn": true,
     "signInForeign": false,

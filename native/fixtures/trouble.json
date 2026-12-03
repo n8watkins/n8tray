@@ -675,7 +675,6 @@
     }
   },
   "tooltip": "Traybay: Problem\nRunning: N8 Hotkeys\nN8 1.9 GB in all",
-  "legacyTray": false,
   "settings": {
     "launchAtSignIn": true,
     "signInForeign": false,

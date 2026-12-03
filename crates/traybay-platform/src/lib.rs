@@ -12,7 +12,6 @@
 //! - [`gpu`]: per-process GPU memory and engine use (Windows counters).
 //! - [`autostart`]: start at sign-in (the Run key, an XDG autostart entry or
 //!   a LaunchAgent).
-//! - [`legacy`]: whether the PowerShell Traybay runs.
 //! - [`folders`]: a folder only the current user can read.
 //! - [`toast`]: a desktop notification (Windows).
 //! - [`theme`]: whether the taskbar is light or dark, and when it changes.
@@ -30,7 +29,6 @@ pub mod contrast;
 pub mod folders;
 pub mod gpu;
 pub mod install;
-pub mod legacy;
 pub mod locale;
 pub mod memory;
 pub mod process;

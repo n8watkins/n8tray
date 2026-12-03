@@ -1,24 +1,43 @@
 //! Discovery: every `*.json` in the modules folder becomes an app (spec 3,
 //! plan 4.1). A manifest that cannot be used is reported, never dropped
 //! silently: the hub shows it as a problem row.
+//!
+//! Contract 2 manifests in the old modules folder are read by the contract 2
+//! bridge (`crate::legacy`), which reuses [`discover_with`] and
+//! [`from_value`].
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 
-use traybay_contract::manifest::{Manifest, StatusSource};
-use traybay_contract::validate::{Kind, validate_as};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use serde_json::Value;
+use traybay_contract::manifest::{Manifest, StatusSource};
+use traybay_contract::validate::{Kind, validate_as};
+
+/// Which contract an app speaks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Contract {
+    /// Contract 3, Traybay's own: the app's files are in Traybay's folders.
+    #[default]
+    Current,
+    /// Contract 2, hosted through the contract 2 bridge (`crate::legacy`)
+    /// until the app has its contract 3 release: its manifest, token and
+    /// status are in the old folders and its control plane is the old one.
+    Bridged,
+}
 
 /// A manifest the host can use.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Discovered {
+    /// The manifest as contract 3 reads it (a contract 2 manifest with its
+    /// names changed, `crate::legacy::translate`).
     pub manifest: Manifest,
     pub file: PathBuf,
     /// Things worth knowing that do not stop the app, such as fields this
     /// host does not know (spec section 10: ignored at run time).
     pub notes: Vec<String>,
+    pub contract: Contract,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,12 +46,15 @@ pub enum ProblemKind {
     Invalid,
     /// A contract major newer than this host's.
     NewerContract,
-    /// A contract 1 `modular.json`: the PowerShell tray's format.
-    ContractOne,
+    /// An earlier contract's manifest in Traybay's modules folder.
+    OlderContract,
     /// A `builtin` manifest in the modules folder, which only the host ships.
     Builtin,
     /// Another manifest with the same id won.
     Duplicate,
+    /// Not a manifest: the move from N8 Tray's folder has to wait or failed
+    /// (`crate::migrate`).
+    Migration,
 }
 
 /// A manifest the host cannot use, and why.
@@ -52,6 +74,12 @@ pub struct Discovery {
 
 /// Reads every manifest in `dir`. A missing folder has no apps.
 pub fn discover(dir: &Path) -> Discovery {
+    discover_with(dir, read_manifest)
+}
+
+/// Reads every `*.json` in `dir` with `read`, keeping the newer of two
+/// manifests for one id.
+pub fn discover_with(dir: &Path, read: fn(&Path) -> Result<Discovered, Problem>) -> Discovery {
     let mut files: Vec<PathBuf> = match std::fs::read_dir(dir) {
         Ok(entries) => entries
             .filter_map(Result::ok)
@@ -71,7 +99,7 @@ pub fn discover(dir: &Path) -> Discovery {
 
     let mut discovery = Discovery::default();
     for file in files {
-        match read_manifest(&file) {
+        match read(&file) {
             Err(problem) => discovery.problems.push(problem),
             Ok(found) => {
                 let id = found.manifest.id.clone();
@@ -125,41 +153,83 @@ fn is_unknown_field(issue: &traybay_contract::Issue) -> bool {
             .contains("Additional properties are not allowed")
 }
 
-pub fn read_manifest(file: &Path) -> Result<Discovered, Problem> {
-    let problem = |kind, id: Option<String>, message: String| Problem {
+fn problem(file: &Path, kind: ProblemKind, id: Option<String>, message: String) -> Problem {
+    Problem {
         file: file.to_path_buf(),
         id,
         kind,
         message,
-    };
+    }
+}
+
+/// The manifest's JSON, or why it cannot be read.
+pub(crate) fn read_value(file: &Path) -> Result<Value, Problem> {
     let text = std::fs::read_to_string(file).map_err(|e| {
         problem(
+            file,
             ProblemKind::Invalid,
             None,
             format!("Manifest unreadable: {e}"),
         )
     })?;
-    let value = traybay_contract::parse_json(&text).map_err(|e| {
+    traybay_contract::parse_json(&text).map_err(|e| {
         problem(
+            file,
             ProblemKind::Invalid,
             None,
             format!("Manifest invalid: not JSON ({e})"),
         )
-    })?;
-    let id = value.get("id").and_then(Value::as_str).map(str::to_string);
+    })
+}
+
+/// The `id` of a manifest's JSON, when it has one.
+pub(crate) fn id_of(value: &Value) -> Option<String> {
+    value.get("id").and_then(Value::as_str).map(str::to_string)
+}
+
+/// A manifest in Traybay's modules folder: contract 3.
+pub fn read_manifest(file: &Path) -> Result<Discovered, Problem> {
+    let value = read_value(file)?;
+    let id = id_of(&value);
     let contract = value.get("contract").and_then(Value::as_u64);
-    if value.get("schemaVersion").is_some() || contract == Some(1) {
+    if value.get("schemaVersion").is_some() {
         return Err(problem(
-            ProblemKind::ContractOne,
+            file,
+            ProblemKind::OlderContract,
             id,
-            "A contract 1 modular.json: the PowerShell Traybay reads it; this one needs a contract 2 manifest".into(),
+            "A contract 1 modular.json, which Traybay does not read; the app needs a contract 3 manifest".into(),
         ));
     }
-    if let Some(major) = contract.filter(|c| *c > u64::from(traybay_contract::CONTRACT)) {
+    if let Some(major) = contract.filter(|c| *c < u64::from(traybay_contract::CONTRACT)) {
         return Err(problem(
+            file,
+            ProblemKind::OlderContract,
+            id,
+            format!(
+                "A contract {major} manifest in Traybay's modules folder; the app needs a contract 3 manifest here"
+            ),
+        ));
+    }
+    from_value(file, value, Contract::Current)
+}
+
+/// A manifest from its JSON, checked against contract 3's schema and rules.
+pub(crate) fn from_value(
+    file: &Path,
+    value: Value,
+    contract: Contract,
+) -> Result<Discovered, Problem> {
+    let id = id_of(&value);
+    if let Some(major) = value
+        .get("contract")
+        .and_then(Value::as_u64)
+        .filter(|c| *c > u64::from(traybay_contract::CONTRACT))
+    {
+        return Err(problem(
+            file,
             ProblemKind::NewerContract,
             id,
-            format!("Needs a newer Traybay (contract {major})"),
+            format!("Needs a newer {} (contract {major})", crate::PRODUCT_NAME),
         ));
     }
     let file_name = file.file_name().and_then(|n| n.to_str());
@@ -167,6 +237,7 @@ pub fn read_manifest(file: &Path) -> Result<Discovered, Problem> {
     let (ignored, issues): (Vec<_>, Vec<_>) = report.issues.into_iter().partition(is_unknown_field);
     if let Some(first) = issues.first() {
         return Err(problem(
+            file,
             ProblemKind::Invalid,
             id,
             format!("Manifest invalid: {first}"),
@@ -174,6 +245,7 @@ pub fn read_manifest(file: &Path) -> Result<Discovered, Problem> {
     }
     let manifest: Manifest = serde_json::from_value(value).map_err(|e| {
         problem(
+            file,
             ProblemKind::Invalid,
             id.clone(),
             format!("Manifest invalid: {e}"),
@@ -181,9 +253,13 @@ pub fn read_manifest(file: &Path) -> Result<Discovered, Problem> {
     })?;
     if matches!(manifest.status, StatusSource::Builtin) {
         return Err(problem(
+            file,
             ProblemKind::Builtin,
             id,
-            "A builtin manifest in the modules folder: only Traybay ships those".into(),
+            format!(
+                "A builtin manifest in the modules folder: only {} ships those",
+                crate::PRODUCT_NAME
+            ),
         ));
     }
     let notes = ignored
@@ -194,6 +270,7 @@ pub fn read_manifest(file: &Path) -> Result<Discovered, Problem> {
         manifest,
         file: file.to_path_buf(),
         notes,
+        contract,
     })
 }
 
@@ -201,6 +278,11 @@ pub fn read_manifest(file: &Path) -> Result<Discovered, Problem> {
 /// watcher alive as long as changes matter.
 pub fn watch(dir: &Path, changed: Sender<()>) -> notify::Result<RecommendedWatcher> {
     std::fs::create_dir_all(dir).map_err(notify::Error::io)?;
+    watch_existing(dir, changed)
+}
+
+/// As [`watch`], for a folder that is not created when it is missing.
+pub fn watch_existing(dir: &Path, changed: Sender<()>) -> notify::Result<RecommendedWatcher> {
     let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
         if event.is_ok() {
             let _ = changed.send(());
@@ -230,11 +312,15 @@ mod tests {
         write("wrong-name.json", &manifest("other", "1.0.0"));
         write(
             "newer.json",
-            r#"{ "contract": 3, "id": "newer", "name": "N", "version": "1.0.0" }"#,
+            r#"{ "contract": 4, "id": "newer", "name": "N", "version": "1.0.0" }"#,
         );
         write(
             "old.json",
             r#"{ "schemaVersion": 2, "id": "old", "name": "Old" }"#,
+        );
+        write(
+            "older.json",
+            &manifest("older", "1.0.0").replace(r#""contract": 3"#, r#""contract": 2"#),
         );
         write(
             "system.json",
@@ -245,22 +331,25 @@ mod tests {
 
         let found = discover(dir.path());
         assert_eq!(found.apps.keys().collect::<Vec<_>>(), ["alpha"]);
+        assert_eq!(found.apps["alpha"].contract, Contract::Current);
         let kinds: Vec<_> = found.problems.iter().map(|p| p.kind).collect();
         assert_eq!(
             kinds,
             [
                 ProblemKind::Invalid,
                 ProblemKind::NewerContract,
-                ProblemKind::ContractOne,
+                ProblemKind::OlderContract,
+                ProblemKind::OlderContract,
                 ProblemKind::Builtin,
                 ProblemKind::Invalid,
             ]
         );
-        assert!(found.problems[4].message.contains("id-file-name"));
+        assert!(found.problems[5].message.contains("id-file-name"));
         assert_eq!(
             found.problems[1].message,
-            "Needs a newer Traybay (contract 3)"
+            "Needs a newer Traybay (contract 4)"
         );
+        assert!(found.problems[3].message.contains("contract 2"));
     }
 
     #[test]

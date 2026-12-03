@@ -20,9 +20,17 @@ pub struct Job {
     handle: Handle,
 }
 
+/// The prefix of the jobs this host makes (`Local\Traybay.App.<id>`).
+pub const PREFIX: &str = "Traybay";
+
 /// The job's name for an app: one per app id in the user's session.
 pub fn name(app_id: &str) -> String {
-    format!("Local\\Traybay.App.{app_id}")
+    name_in(PREFIX, app_id)
+}
+
+/// The job's name for an app under another prefix (`Local\<prefix>.App.<id>`).
+pub fn name_in(prefix: &str, app_id: &str) -> String {
+    format!("Local\\{prefix}.App.{app_id}")
 }
 
 impl Job {
@@ -37,8 +45,8 @@ impl Job {
     }
 
     /// Opens the app's job if it exists (after the host restarted).
-    pub fn open(app_id: &str) -> Option<Job> {
-        let name = wide(&name(app_id));
+    pub fn open(job_name: &str) -> Option<Job> {
+        let name = wide(job_name);
         let raw = unsafe { OpenJobObjectW(JOB_OBJECT_ALL_ACCESS, 0, name.as_ptr()) };
         Handle::new(raw).map(|handle| Job { handle })
     }

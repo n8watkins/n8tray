@@ -1,6 +1,6 @@
 [package]
 name = "traybay-platform"
-description = "Traybay's OS layer: process snapshots, Job Objects, system memory, GPU counters, autostart and the legacy tray check."
+description = "Traybay's OS layer: process snapshots, Job Objects, system memory, GPU counters, autostart, toasts, single instance and the window."
 version.workspace = true
 edition.workspace = true
 rust-version = "1.89"

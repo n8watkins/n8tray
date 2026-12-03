@@ -133,7 +133,10 @@ mod tests {
         use winreg::RegKey;
         use winreg::enums::HKEY_CURRENT_USER;
 
-        let path = TestKey(format!(r"Software\TraybayTests\Theme{}", std::process::id()));
+        let path = TestKey(format!(
+            r"Software\TraybayTests\Theme{}",
+            std::process::id()
+        ));
         let (key, _) = RegKey::predef(HKEY_CURRENT_USER)
             .create_subkey(&path.0)
             .unwrap();

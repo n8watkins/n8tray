@@ -16,6 +16,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration as StdDuration, Instant};
 
 use chrono::{DateTime, Duration, Utc};
+use tracing::{error, info, warn};
 use traybay_contract::action::{ActionResult, Outcome};
 use traybay_contract::manifest::{ActionKind, LifecycleFeature, StatusSource, StopKind};
 use traybay_platform::autostart::{self, Autostart, Location};
@@ -23,16 +24,16 @@ use traybay_platform::container::Container;
 use traybay_platform::gpu::{GpuSampler, GpuUse};
 use traybay_platform::process::Processes;
 use traybay_platform::spawn::{SpawnSpec, spawn};
-use traybay_platform::{folders as pfolders, legacy, memory, signal};
-use tracing::{error, info, warn};
+use traybay_platform::{folders as pfolders, memory, signal};
 
 use crate::PRODUCT_NAME;
 use crate::alerts::Budget;
 use crate::demand::{self, DemandState};
-use crate::discovery::{self, Problem};
+use crate::discovery::{self, Contract, Problem};
 use crate::folders::Folders;
 use crate::history::{self, History};
 use crate::lease::{HostLock, LeaseWriter};
+use crate::legacy;
 use crate::logging::Limiter;
 use crate::model::{
     HostSnapshot, LevelName, MemoryView, ProblemView, SettingsView, TrayUsage, UpdateView,
@@ -61,6 +62,12 @@ pub struct Options {
     pub sample_open: StdDuration,
     /// How often it measures while the window is closed.
     pub sample_closed: StdDuration,
+    /// Apps to start once, as if the user wanted them: those the move of the
+    /// data folder stopped (`crate::migrate`).
+    pub start_first: Vec<String>,
+    /// Lines for Details that are not about a manifest, such as a move of
+    /// the data folder that has to wait (`crate::migrate`).
+    pub notices: Vec<Problem>,
 }
 
 impl Options {
@@ -73,6 +80,8 @@ impl Options {
             tick: StdDuration::from_secs(1),
             sample_open: StdDuration::from_secs(3),
             sample_closed: StdDuration::from_secs(10),
+            start_first: Vec::new(),
+            notices: Vec::new(),
         }
     }
 }
@@ -327,8 +336,6 @@ struct Restart {
 
 /// The tray's hover note while a restarted host shows its failure.
 const FAILURE_NOTE: &str = "App monitor restarted after an error";
-/// The tooltip's note while the PowerShell Traybay manages the apps (D13).
-pub const WATCHING_NOTE: &str = "Watching only: the PowerShell Traybay manages apps";
 
 /// The plain reason a restarted host shows.
 fn failure_reason(at: DateTime<Utc>) -> String {
@@ -349,6 +356,7 @@ impl Poller {
     fn start(
         id: &str,
         url: &str,
+        protocol: status_io::Protocol,
         interval: StdDuration,
         timeout: StdDuration,
         run: std::path::PathBuf,
@@ -366,11 +374,12 @@ impl Poller {
                     if token.is_none() {
                         token = status_io::read_token(&run, &id);
                     }
-                    let mut seen = http.status(&url_owned, &id, token.as_deref(), timeout);
+                    let mut seen =
+                        http.status(&url_owned, &id, protocol, token.as_deref(), timeout);
                     if seen == Observation::Unauthorized {
                         // The app restarted with a new token (spec section 9).
                         token = status_io::read_token(&run, &id);
-                        seen = http.status(&url_owned, &id, token.as_deref(), timeout);
+                        seen = http.status(&url_owned, &id, protocol, token.as_deref(), timeout);
                     }
                     *latest_t.lock().unwrap() = seen;
                     let until = Instant::now() + interval;
@@ -432,15 +441,16 @@ struct Host {
     table: ProcessTable,
     table_at: Option<Instant>,
     lease: LeaseWriter,
+    /// The contract 2 bridge, while there is an old folder (`crate::legacy`).
+    bridge: Option<legacy::Bridge>,
     _watcher: Option<notify::RecommendedWatcher>,
+    _old_watcher: Option<notify::RecommendedWatcher>,
     rescan: Receiver<()>,
     rescan_due: Option<Instant>,
     done_tx: Sender<Done>,
     done_rx: Receiver<Done>,
     pid: u32,
     started_at: DateTime<Utc>,
-    legacy: bool,
-    legacy_checked: Option<Instant>,
     limiter: Limiter,
     last: Option<Arc<HostSnapshot>>,
     /// When the status file was written, and the states it had.
@@ -481,13 +491,28 @@ impl Host {
             .unwrap_or_else(Utc::now);
         let run = options.folders.run.clone().expect("checked in start");
         let (rescan_tx, rescan) = mpsc::channel();
-        let watcher = match discovery::watch(&options.folders.modules, rescan_tx) {
+        let watcher = match discovery::watch(&options.folders.modules, rescan_tx.clone()) {
             Ok(w) => Some(w),
             Err(e) => {
                 warn!("The modules folder is not watched ({e}); it is read again every minute");
                 None
             }
         };
+        let bridge = options
+            .folders
+            .bridge
+            .clone()
+            .filter(legacy::OldFolders::exists)
+            .map(|old| legacy::Bridge::new(old, pid, started_at));
+        let old_watcher = bridge
+            .as_ref()
+            .filter(|b| b.old.modules.is_dir())
+            .and_then(|b| discovery::watch_existing(&b.old.modules, rescan_tx).ok());
+        let mut intent: HashMap<String, bool> = options
+            .start_first
+            .iter()
+            .map(|id| (id.clone(), true))
+            .collect();
         let settings = settings::load(&options.folders.settings_file);
         if let Some(error) = &settings.error {
             warn!(
@@ -506,8 +531,13 @@ impl Host {
             options.folders.modules.display(),
             run.display()
         );
+        if let Some(restart) = &restart {
+            intent.extend(restart.intent.clone());
+        }
         Host {
             lease: LeaseWriter::new(&run, pid, started_at),
+            bridge,
+            _old_watcher: old_watcher,
             options,
             on_event,
             settings,
@@ -524,8 +554,6 @@ impl Host {
             done_rx,
             pid,
             started_at,
-            legacy: false,
-            legacy_checked: None,
             limiter: Limiter::default(),
             last: None,
             status_written: None,
@@ -540,7 +568,7 @@ impl Host {
             history: History::new(&history_dir, keep_days),
             push_pressure: Hysteresis::push(attention, problem),
             failed_at: restart.as_ref().map(|r| r.failed_at),
-            intent: restart.map(|r| r.intent).unwrap_or_default(),
+            intent,
         }
     }
 
@@ -573,8 +601,59 @@ impl Host {
         self.options.folders.run.clone().expect("checked in start")
     }
 
-    fn watch_only(&self) -> bool {
-        self.legacy
+    /// The runtime folder of an app on `contract`: Traybay's, or for a
+    /// contract 2 app the old one the bridge reads.
+    fn app_run_dir(&self, contract: Contract) -> std::path::PathBuf {
+        match (contract, &self.bridge) {
+            (Contract::Bridged, Some(bridge)) => bridge.old.run.clone(),
+            _ => self.run_dir(),
+        }
+    }
+
+    /// The contract 2 bridge's part of discovery: while it holds the old
+    /// host lock (taken again here if an old copy had it), the old modules
+    /// folder's apps join Traybay's; an id in both is Traybay's.
+    fn bridge_discover(&mut self, found: &mut discovery::Discovery) {
+        let Some(bridge) = self.bridge.as_mut() else {
+            return;
+        };
+        let was_active = bridge.active();
+        match bridge.try_lock() {
+            Ok(true) if !was_active => info!(
+                "The contract 2 bridge hosts the apps in {} (old lease {})",
+                bridge.old.modules.display(),
+                bridge.lease_path().display()
+            ),
+            Ok(true) => {}
+            Ok(false) => {
+                if bridge.old.exists() && self.limiter.due("bridge", "held", Utc::now()) {
+                    warn!(
+                        "An earlier N8 Tray holds {}; its contract 2 apps are not hosted here until it exits",
+                        bridge.old.run.join("host.lock").display()
+                    );
+                }
+                return;
+            }
+            Err(e) => {
+                if self.limiter.due("bridge", &e.to_string(), Utc::now()) {
+                    warn!("The contract 2 bridge could not take the old host lock: {e}");
+                }
+                return;
+            }
+        }
+        let bridged = legacy::discover(&bridge.old);
+        for (id, file) in legacy::merge(found, bridged) {
+            if self.limiter.due(
+                &format!("bridge:{id}"),
+                &file.display().to_string(),
+                Utc::now(),
+            ) {
+                info!(
+                    "{id}: the contract 3 manifest wins; the old one {} is ignored",
+                    file.display()
+                );
+            }
+        }
     }
 
     // ---- the tick -------------------------------------------------------
@@ -613,25 +692,32 @@ impl Host {
                 }
             }
         }
-        self.check_legacy();
         self.observe(now);
         if sampled {
             self.sample(now);
         }
         self.auto_start(now);
         self.supervise(now);
-        if !self.watch_only() {
-            let hosting = self.hosting();
-            if let Err(e) = self.lease.tick(now, &hosting) {
-                if self.limiter.due("lease", &e.to_string(), now) {
-                    warn!(
-                        "Could not write the host lease {}: {e}",
-                        self.lease.path().display()
-                    );
-                }
-            } else {
-                self.limiter.clear("lease");
+        let hosting = self.hosting(Contract::Current);
+        if let Err(e) = self.lease.tick(now, &hosting) {
+            if self.limiter.due("lease", &e.to_string(), now) {
+                warn!(
+                    "Could not write the host lease {}: {e}",
+                    self.lease.path().display()
+                );
             }
+        } else {
+            self.limiter.clear("lease");
+        }
+        let bridged = self.hosting(Contract::Bridged);
+        if let Some(bridge) = self.bridge.as_mut()
+            && let Err(e) = bridge.tick(now, &bridged)
+            && self.limiter.due("old lease", &e.to_string(), now)
+        {
+            warn!(
+                "Could not write the old host lease {}: {e}",
+                bridge.lease_path().display()
+            );
         }
         self.maybe_check_updates(now);
         self.publish(now);
@@ -639,7 +725,9 @@ impl Host {
 
     /// Reads the modules folder again and brings the apps in line with it.
     fn reconcile(&mut self) {
-        let found = discovery::discover(&self.options.folders.modules);
+        let mut found = discovery::discover(&self.options.folders.modules);
+        self.bridge_discover(&mut found);
+        found.problems.extend(self.options.notices.iter().cloned());
         for problem in &found.problems {
             let key = format!("problem:{}", problem.file.display());
             if self.limiter.due(&key, &problem.message, Utc::now()) {
@@ -672,14 +760,23 @@ impl Host {
                 }
             }
             let app = &self.apps[&id];
-            match &app.manifest().status {
-                StatusSource::Http { url, .. } => {
+            let contract = app.found.contract;
+            match app.manifest().status.origin() {
+                Some(origin) => {
+                    let url = contract.protocol().status_url(origin);
                     let interval =
                         StdDuration::from_secs(app.manifest().status.interval_seconds() as u64);
                     let timeout =
                         StdDuration::from_millis(app.manifest().status.timeout_ms() as u64);
-                    if self.pollers.get(&id).is_none_or(|p| &p.url != url) {
-                        let poller = Poller::start(&id, url, interval, timeout, self.run_dir());
+                    if self.pollers.get(&id).is_none_or(|p| p.url != url) {
+                        let poller = Poller::start(
+                            &id,
+                            &url,
+                            contract.protocol(),
+                            interval,
+                            timeout,
+                            self.app_run_dir(contract),
+                        );
                         self.pollers.insert(id.clone(), poller);
                     }
                 }
@@ -690,39 +787,27 @@ impl Host {
         }
     }
 
-    fn check_legacy(&mut self) {
-        if self.options.folders.isolated {
-            return;
-        }
-        if self
-            .legacy_checked
-            .is_some_and(|t| t.elapsed() < StdDuration::from_secs(5))
-        {
-            return;
-        }
-        self.legacy_checked = Some(Instant::now());
-        let running = legacy::legacy_tray_running();
-        if running != self.legacy {
-            self.legacy = running;
-            if running {
-                warn!("The PowerShell Traybay runs: this host only watches until it is replaced");
-            } else {
-                info!("The PowerShell Traybay is gone: this host takes over");
-            }
-        }
-    }
-
     /// Reads every app's status and follows its root process.
     fn observe(&mut self, now: DateTime<Utc>) {
-        let run = self.run_dir();
+        let runs = (
+            self.app_run_dir(Contract::Current),
+            self.app_run_dir(Contract::Bridged),
+        );
         let table = &self.table;
         for (id, app) in self.apps.iter_mut() {
+            let contract = app.found.contract;
+            let run = match contract {
+                Contract::Current => &runs.0,
+                Contract::Bridged => &runs.1,
+            };
             let observation = match &app.manifest().status {
-                StatusSource::File { .. } => {
-                    status_io::read_status_file(&run, id, now, |pid, started| {
-                        table.is_alive(pid, started)
-                    })
-                }
+                StatusSource::File { .. } => status_io::read_status_file(
+                    run,
+                    id,
+                    contract.protocol(),
+                    now,
+                    |pid, started| table.is_alive(pid, started),
+                ),
                 StatusSource::Http { .. } => self
                     .pollers
                     .get(id)
@@ -750,7 +835,7 @@ impl Host {
             // it), its program by location, or its interpreter running its
             // script.
             if app.root.is_none() && app.container.is_none() && app.status().is_some() {
-                app.container = Container::open(id);
+                app.container = app.open_container();
             }
             let in_container = app
                 .container
@@ -769,7 +854,7 @@ impl Host {
                         .as_ref()
                         .is_some_and(|((kind, script), dir)| runs_script(pid, *kind, dir, script))
             });
-            if crashed && app.wanted && !self.legacy {
+            if crashed && app.wanted {
                 app.crashed(now);
                 match (&app.gave_up, app.restart_at) {
                     (Some(why), _) => warn!("{id}: exited; not restarted again: {why}"),
@@ -815,9 +900,6 @@ impl Host {
     /// Apps set to start with Traybay are started once, when first found:
     /// at host start, or when installed while the host runs.
     fn auto_start(&mut self, now: DateTime<Utc>) {
-        if self.watch_only() {
-            return;
-        }
         let ids: Vec<String> = self
             .apps
             .iter()
@@ -979,7 +1061,7 @@ impl Host {
 
             // Memory pressure, to apps that take it, on every change and when they start.
             if app.manifest().has_feature(LifecycleFeature::Pressure) && app.status().is_some() {
-                if app.pressure_due(push, now) && !self.legacy {
+                if app.pressure_due(push, now) {
                     app.pressure_pushed(push);
                     pushes.push((id.clone(), push));
                 }
@@ -995,7 +1077,6 @@ impl Host {
                 .and_then(|l| l.demand.clone())
                 && app.wanted
                 && user.enabled
-                && !self.legacy
             {
                 let present = rule.processes.iter().any(|p| self.table.has_program(p));
                 let after = Duration::minutes(rule.stop_after_minutes.unwrap_or(10) as i64);
@@ -1071,13 +1152,24 @@ impl Host {
             LevelName::Attention => traybay_contract::action::PressureLevel::Attention,
             _ => traybay_contract::action::PressureLevel::Ok,
         };
-        let (run, tx, app) = (self.run_dir(), self.done_tx.clone(), id.to_string());
+        let contract = self.apps[id].found.contract;
+        let (run, tx, app) = (
+            self.app_run_dir(contract),
+            self.done_tx.clone(),
+            id.to_string(),
+        );
         let _ = std::thread::Builder::new()
             .name(format!("traybay-pressure-{id}"))
             .spawn(move || {
                 let accepted = status_io::read_token(&run, &app).is_some_and(|token| {
                     Http::new()
-                        .pressure(&origin, &token, pressure, StdDuration::from_secs(2))
+                        .pressure(
+                            &origin,
+                            contract.protocol(),
+                            &token,
+                            pressure,
+                            StdDuration::from_secs(2),
+                        )
                         .is_ok()
                 });
                 if accepted {
@@ -1149,7 +1241,7 @@ impl Host {
             {
                 app.restart_at = None;
                 let settings = self.settings.settings.app(&id);
-                if app.wanted && settings.enabled && !app.running(&self.table) && !self.legacy {
+                if app.wanted && settings.enabled && !app.running(&self.table) {
                     info!("{id}: restarting after it exited");
                     if let Err(e) = self.start_app(&id, now) {
                         warn!("{id}: could not restart: {e}");
@@ -1178,7 +1270,15 @@ impl Host {
                 }
             }
             let mut env = Vec::new();
-            if folders.isolated {
+            if app.found.contract == Contract::Bridged {
+                // A contract 2 app finds the old folders by itself in the
+                // real home; in a test home it is told where they are.
+                if folders.isolated
+                    && let Some(old) = &folders.bridge
+                {
+                    env.extend(legacy::spawn_env(old));
+                }
+            } else if folders.isolated {
                 if let Some(run) = &folders.run {
                     env.push(("TRAYBAY_RUN_DIR".to_string(), run.display().to_string()));
                 }
@@ -1218,7 +1318,10 @@ impl Host {
     /// Asks the app to stop the way its manifest says (spec 3.4).
     fn stop_app(&mut self, id: &str, then_start: bool, now: DateTime<Utc>) -> Outcome {
         let folders = self.options.folders.clone();
-        let run = self.run_dir();
+        let Some(contract) = self.apps.get(id).map(|a| a.found.contract) else {
+            return Outcome::Failed;
+        };
+        let run = self.app_run_dir(contract);
         let tx = self.done_tx.clone();
         let Some(app) = self.apps.get_mut(id) else {
             return Outcome::Failed;
@@ -1234,7 +1337,14 @@ impl Host {
                     (Some(origin), Some(token)) => {
                         spawn_worker(tx, id, "stop.request", move || {
                             Http::new()
-                                .action(&origin, &token, "stop", None, StdDuration::from_secs(10))
+                                .action(
+                                    &origin,
+                                    contract.protocol(),
+                                    &token,
+                                    "stop",
+                                    None,
+                                    StdDuration::from_secs(10),
+                                )
                                 .map_err(|e| e.to_string())
                         });
                     }
@@ -1283,12 +1393,6 @@ impl Host {
                 app.record(action, Outcome::Refused, Some(why.to_string()), now);
             }
         };
-        if self.legacy {
-            return refuse(
-                self,
-                "the PowerShell Traybay runs; it owns the apps until it is replaced",
-            );
-        }
         if !settings.enabled && action != "stop" {
             return refuse(self, "it is turned off in Traybay");
         }
@@ -1380,7 +1484,9 @@ impl Host {
         component: Option<String>,
         now: DateTime<Utc>,
     ) {
-        let run = self.run_dir();
+        let contract = self.apps[id].found.contract;
+        let protocol = contract.protocol();
+        let run = self.app_run_dir(contract);
         let folders = self.options.folders.clone();
         let tx = self.done_tx.clone();
         let app = self.apps.get_mut(id).unwrap();
@@ -1455,6 +1561,7 @@ impl Host {
                         .ok_or("the app has no token file")?;
                     match http.action(
                         &origin,
+                        protocol,
                         &token,
                         &action_owned,
                         component.as_deref(),
@@ -1465,6 +1572,7 @@ impl Host {
                                 .ok_or("the app has no token file")?;
                             http.action(
                                 &origin,
+                                protocol,
                                 &token,
                                 &action_owned,
                                 component.as_deref(),
@@ -1757,12 +1865,13 @@ impl Host {
     // ---- the snapshot -----------------------------------------------------
 
     /// The apps the lease lists: shown in Traybay, turned on, for this OS.
-    fn hosting(&self) -> Vec<String> {
+    /// The apps on `contract` that the lease of that contract lists.
+    fn hosting(&self, contract: Contract) -> Vec<String> {
         self.apps
             .values()
             .filter(|a| {
                 let s = self.settings.settings.app(a.id());
-                s.enabled && !s.own_icon && a.supported()
+                a.found.contract == contract && s.enabled && !s.own_icon && a.supported()
             })
             .map(|a| a.id().to_string())
             .collect()
@@ -1825,7 +1934,6 @@ impl Host {
                 settings: self.settings.settings.app(app.id()),
                 now,
                 table: &self.table,
-                watch_only: self.watch_only(),
                 gpu: &self.gpu,
                 history: self.history.view(app.id(), now),
             };
@@ -1894,9 +2002,6 @@ impl Host {
                 a.level == level && matches!(level, LevelName::Attention | LevelName::Problem)
             })
             .map(|a| format!("{}: {}", a.name, a.summary));
-        // Watching while the PowerShell tray manages the apps is how the two
-        // trays share the PC, not a fault: the window says so in one line
-        // (`legacy_tray`), and the level stays the apps'.
         if !self.problems.is_empty() && level < LevelName::Attention {
             level = LevelName::Attention;
             reason = Some(format!(
@@ -1923,9 +2028,6 @@ impl Host {
         // The tooltip drops notes from the end when the list needs room, so
         // N8's memory goes last: it is the first to give way (D34).
         let mut notes = Vec::new();
-        if self.legacy {
-            notes.push(WATCHING_NOTE.to_string());
-        }
         if failed_at.is_some() {
             notes.push(FAILURE_NOTE.into());
         }
@@ -1984,7 +2086,6 @@ impl Host {
             apps,
             tray,
             tooltip,
-            legacy_tray: self.legacy,
             settings: SettingsView {
                 launch_at_sign_in: settings.startup.launch_at_sign_in,
                 sign_in_foreign: self.sign_in_foreign,

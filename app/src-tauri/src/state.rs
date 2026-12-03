@@ -2,9 +2,9 @@
 
 use std::sync::{Arc, Mutex};
 
+use tauri::{AppHandle, Manager};
 use traybay_core::host::{Command, HostHandle};
 use traybay_core::model::HostSnapshot;
-use tauri::{AppHandle, Manager};
 
 #[derive(Default)]
 pub struct AppState {

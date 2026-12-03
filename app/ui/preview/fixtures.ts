@@ -218,7 +218,6 @@ export const busy: HostSnapshot = {
   tray: tray(true),
   // As the host writes it (crates/traybay-core/tests/native_fixtures.rs checks every fixture's).
   tooltip: "N8 Tray: Needs attention\nRunning: Lead Scraper, N8 Hotkeys, VoiceDock\nN8 1.9 GB in all",
-  legacyTray: false,
   settings,
   update: { channel: "stable", available: null, url: null, checkedAt: null, error: null, install: "idle", progress: null, installError: null },
 };
@@ -264,7 +263,6 @@ export const trouble: HostSnapshot = {
   ],
   problems: [{ file: "broken.json", id: "broken", message: "Manifest invalid: /status: \"type\" is required" }],
   tooltip: "N8 Tray: Problem\nRunning: N8 Hotkeys\nN8 1.9 GB in all",
-  legacyTray: false,
   update: { channel: "stable", available: "0.3.0", url: "https://github.com/n8watkins/n8tray/releases/tag/v0.3.0", checkedAt: null, error: null, install: "idle", progress: null, installError: null },
 };
 
@@ -316,7 +314,6 @@ export const watching: HostSnapshot = {
   ],
   tray: { ...tray(true), rssMb: 18.2, privateMb: 17.4, windowMb: 287.9, windowPrivateMb: 98.0 },
   tooltip: "N8 Tray: Needs attention\nRunning: N8 Hotkeys\nWatching only: the PowerShell N8 Tray manages apps\nN8 117 MB in all",
-  legacyTray: true,
 };
 
 /**

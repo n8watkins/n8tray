@@ -6,15 +6,15 @@
 
 use std::collections::HashMap;
 
-use traybay_core::host::Command;
-use traybay_core::model::{ActionKindView, AppView, HostSnapshot, LevelName};
-use traybay_platform::theme::{self, Taskbar};
 use tauri::menu::{
     CheckMenuItem, IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu,
 };
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, Wry};
 use tracing::{info, warn};
+use traybay_core::host::Command;
+use traybay_core::model::{ActionKindView, AppView, HostSnapshot, LevelName};
+use traybay_platform::theme::{self, Taskbar};
 
 use crate::state::AppState;
 

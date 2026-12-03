@@ -6,13 +6,13 @@
 
 use std::time::{Duration, Instant};
 
-use traybay_core::host::Command;
-use traybay_core::placement::{self, Rect};
 use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder, WindowEvent,
 };
 use tracing::{info, warn};
+use traybay_core::host::Command;
+use traybay_core::placement::{self, Rect};
 
 use crate::state::AppState;
 

@@ -25,9 +25,12 @@ pub struct Folders {
     /// The host's own status, rewritten every 10 s and on every level change.
     pub status_file: PathBuf,
     /// True when the folders are not the user's real ones (an override is
-    /// set): the host then ignores the PowerShell tray, which only ever uses
-    /// the real runtime folder.
+    /// set): tests, or a build tried next to the installed one.
     pub isolated: bool,
+    /// The old N8 Tray folders the contract 2 bridge reads (`crate::legacy`):
+    /// the user's own with the real folders, `TRAYBAY_BRIDGE_HOME` in tests,
+    /// none otherwise.
+    pub bridge: Option<crate::legacy::OldFolders>,
 }
 
 impl Folders {
@@ -43,6 +46,7 @@ impl Folders {
             settings_file: base.join("settings.json"),
             status_file: base.join("status.json"),
             isolated: true,
+            bridge: None,
         }
     }
 
@@ -65,6 +69,7 @@ impl Folders {
             folders.modules = modules;
             folders.isolated = true;
         }
+        folders.bridge = crate::legacy::OldFolders::from_env(folders.isolated);
         Some(folders)
     }
 
@@ -86,6 +91,7 @@ impl Folders {
                 settings_file: base.join("settings.json"),
                 status_file: base.join("status.json"),
                 isolated: false,
+                bridge: None,
             })
         } else {
             let xdg = |name: &str, default: &str| {
@@ -108,6 +114,7 @@ impl Folders {
                 settings_file: config.join("settings.json"),
                 status_file: state.join("status.json"),
                 isolated: false,
+                bridge: None,
             })
         }
     }

@@ -1,8 +1,8 @@
 //! The host's side of the lease (spec section 8): `host.json` every 5 s,
 //! atomically, never deleted; and `host.lock`, so one host runs at a time.
 //!
-//! The document is the one the PowerShell tray writes since 0.26.0, so every
-//! app that reads that lease today reads this one.
+//! The contract 2 bridge (`crate::legacy`) writes contract 2's lease with
+//! the same writer, in the old runtime folder.
 
 use std::fs::File;
 use std::io;
@@ -17,16 +17,46 @@ pub struct LeaseWriter {
     path: PathBuf,
     pid: u32,
     started_at: DateTime<Utc>,
+    contract: u32,
+    host: &'static str,
+    version: &'static str,
     last: Option<DateTime<Utc>>,
     last_hosting: Vec<String>,
 }
 
+/// The name this host's lease gives it.
+pub const HOST: &str = "traybay";
+
 impl LeaseWriter {
+    /// The contract 3 lease.
     pub fn new(run_dir: &Path, pid: u32, started_at: DateTime<Utc>) -> LeaseWriter {
+        LeaseWriter::with_names(
+            run_dir,
+            pid,
+            started_at,
+            traybay_contract::CONTRACT,
+            HOST,
+            crate::VERSION,
+        )
+    }
+
+    /// A lease with another contract's number and host name (the contract 2
+    /// bridge's old lease, `crate::legacy`).
+    pub fn with_names(
+        run_dir: &Path,
+        pid: u32,
+        started_at: DateTime<Utc>,
+        contract: u32,
+        host: &'static str,
+        version: &'static str,
+    ) -> LeaseWriter {
         LeaseWriter {
             path: run_dir.join(FILE_NAME),
             pid,
             started_at,
+            contract,
+            host,
+            version,
             last: None,
             last_hosting: Vec::new(),
         }
@@ -39,9 +69,9 @@ impl LeaseWriter {
     /// The lease as it would be written now.
     pub fn lease(&self, now: DateTime<Utc>, hosting: &[String]) -> Lease {
         Lease {
-            contract: traybay_contract::CONTRACT,
-            host: "traybay".into(),
-            version: crate::VERSION.into(),
+            contract: self.contract,
+            host: self.host.into(),
+            version: self.version.into(),
             pid: self.pid,
             pid_started_at: self.started_at,
             heartbeat: now,

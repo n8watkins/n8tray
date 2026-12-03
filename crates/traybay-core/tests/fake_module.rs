@@ -9,11 +9,11 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use serde_json::json;
+use tempfile::TempDir;
 use traybay_core::folders::Folders;
 use traybay_core::host::{self, Command as HostCommand, Event, HostHandle, Options};
 use traybay_core::model::{AppView, HostSnapshot, LevelName};
-use serde_json::json;
-use tempfile::TempDir;
 
 /// CI runners can be slow; nothing here normally takes more than a few seconds.
 const DEADLINE: Duration = Duration::from_secs(60);
@@ -436,7 +436,7 @@ fn counts_hidden_children_and_restarts_after_a_crash() {
         a.state == "ready"
             && a.processes
                 .iter()
-                .filter(|p| p.verdict == "unreported" && p.name.starts_with("traybay-fake-mod"))
+                .filter(|p| p.verdict == "unreported" && p.name.starts_with("traybay-fake-mo"))
                 .count()
                 == 2
     });

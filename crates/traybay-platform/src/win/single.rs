@@ -330,7 +330,10 @@ mod tests {
             TauriCopy::Exited
         );
         app.join().unwrap();
-        assert_eq!(HEARD.lock().unwrap().as_deref(), Some("|traybay.exe|--exit"));
+        assert_eq!(
+            HEARD.lock().unwrap().as_deref(),
+            Some("|traybay.exe|--exit")
+        );
     }
 
     #[test]

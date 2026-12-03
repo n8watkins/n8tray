@@ -121,8 +121,6 @@ pub struct Context<'a> {
     pub settings: AppSettings,
     pub now: DateTime<Utc>,
     pub table: &'a ProcessTable,
-    /// The PowerShell tray runs: watch only.
-    pub watch_only: bool,
     /// GPU use per process, where the OS has counters.
     pub gpu: &'a HashMap<u32, GpuUse>,
     pub history: Option<HistoryView>,
@@ -176,6 +174,16 @@ impl AppRuntime {
 
     pub fn id(&self) -> &str {
         &self.found.manifest.id
+    }
+
+    /// The app's Job Object, if it exists: by its name, or for a contract 2
+    /// app that kept running across the update, by the old name the contract
+    /// 2 bridge knows (`crate::legacy`).
+    pub fn open_container(&self) -> Option<Container> {
+        Container::open(self.id()).or_else(|| match self.found.contract {
+            crate::discovery::Contract::Bridged => crate::legacy::open_container(self.id()),
+            crate::discovery::Contract::Current => None,
+        })
     }
 
     pub fn supported(&self) -> bool {
@@ -269,7 +277,7 @@ impl AppRuntime {
                 launched_at: table.taken_at,
             });
             if self.container.is_none() {
-                self.container = Container::open(self.id());
+                self.container = self.open_container();
             }
             return false;
         }
@@ -395,7 +403,7 @@ impl AppRuntime {
         if !settings.enabled {
             level = LevelName::Off;
         }
-        let can_run = m.run.is_some() && settings.enabled && self.supported() && !ctx.watch_only;
+        let can_run = m.run.is_some() && settings.enabled && self.supported();
 
         let mut actions = Vec::new();
         if m.run.is_some() {
@@ -422,7 +430,7 @@ impl AppRuntime {
                 id: "restart".into(),
                 label: "Restart".into(),
                 kind: ActionKindView::Restart,
-                enabled: (can_run || declared_restart && !ctx.watch_only) && running && !busy,
+                enabled: (can_run || declared_restart) && running && !busy,
                 per_component: false,
                 confirm: false,
             });
@@ -436,7 +444,7 @@ impl AppRuntime {
                 id: action.id.clone(),
                 label: action.label.clone(),
                 kind: ActionKindView::App,
-                enabled: settings.enabled && reachable && !busy && !ctx.watch_only,
+                enabled: settings.enabled && reachable && !busy,
                 per_component: action.per_component(),
                 confirm: action.confirm == Some(true),
             });
@@ -953,6 +961,7 @@ mod tests {
             manifest,
             file: PathBuf::from("a.json"),
             notes: vec![],
+            contract: Default::default(),
         })
     }
 
@@ -1071,7 +1080,6 @@ mod tests {
             settings,
             now: Utc::now(),
             table: &table,
-            watch_only: false,
             gpu: &gpu,
             history: None,
         };
