@@ -95,6 +95,19 @@ pub fn journal(folders: &Folders) -> Option<Journal> {
     serde_json::from_str(&text).ok()
 }
 
+/// The host has the apps the move stopped ([`Outcome::Migrated`]'s
+/// `restart`): the journal forgets them, so later starts do not start them
+/// again. Until this is written, every start hands them over again.
+pub fn handed_over(folders: &Folders) -> io::Result<()> {
+    match journal(folders) {
+        Some(mut j) if j.step == Step::Done && !j.running.is_empty() => {
+            j.running.clear();
+            write_journal(folders, &j)
+        }
+        _ => Ok(()),
+    }
+}
+
 fn write_journal(folders: &Folders, journal: &Journal) -> io::Result<()> {
     let mut text = serde_json::to_string_pretty(journal).map_err(io::Error::other)?;
     text.push('\n');
@@ -123,7 +136,16 @@ fn run_inner(
     after: &mut dyn FnMut(Step) -> bool,
 ) -> io::Result<Outcome> {
     let mut journal = match journal(folders) {
-        Some(j) if j.step == Step::Done => return Ok(Outcome::AlreadyDone),
+        Some(j) if j.step == Step::Done && j.running.is_empty() => return Ok(Outcome::AlreadyDone),
+        // Done, but the apps it stopped were never handed to a host (the
+        // process ended in between): they are started now.
+        Some(j) if j.step == Step::Done => {
+            info!(
+                "The move is done; starting the apps it stopped again: {}",
+                j.running.join(", ")
+            );
+            return Ok(Outcome::Migrated { restart: j.running });
+        }
         Some(j) => j,
         None if !old.exists() => return Ok(Outcome::Nothing),
         None => Journal {
@@ -442,6 +464,39 @@ fn stop(installed: &[Installed]) {
             }
         }
     }
+    // Ending a process is asynchronous on Windows: its exe stays mapped, and
+    // its folder cannot be renamed, until it is really gone.
+    let end = Instant::now() + EXIT_WAIT;
+    while Instant::now() < end && installed.iter().any(|a| !processes_in(&a.dir).is_empty()) {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// How long an ended process gets to be gone, and how long a rename is tried
+/// again while something else (a virus scanner reading the exe that just
+/// ran) still holds a file in the folder.
+const EXIT_WAIT: Duration = Duration::from_secs(5);
+const RENAME_RETRY: Duration = Duration::from_secs(10);
+
+/// `std::fs::rename`, tried again for [`RENAME_RETRY`] when Windows refuses
+/// it for a file in use (access denied, sharing violation).
+fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    let end = Instant::now() + RENAME_RETRY;
+    loop {
+        match std::fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(e) if in_use(&e) && Instant::now() < end => {
+                std::thread::sleep(Duration::from_millis(250));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Access denied (5) or a sharing violation (32): what Windows says while a
+/// file in the folder is still open or mapped.
+fn in_use(e: &io::Error) -> bool {
+    cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32))
 }
 
 /// Renames `from` to `to` (same volume). A `to` that exists gets each entry
@@ -454,7 +509,7 @@ fn move_folder(from: &Path, to: &Path) -> io::Result<()> {
         std::fs::create_dir_all(parent)?;
     }
     if !to.exists() {
-        std::fs::rename(from, to)?;
+        rename(from, to)?;
         info!("Moved {} to {}", from.display(), to.display());
         return Ok(());
     }
@@ -470,7 +525,7 @@ fn move_folder(from: &Path, to: &Path) -> io::Result<()> {
             );
             continue;
         }
-        std::fs::rename(entry.path(), &target)?;
+        rename(&entry.path(), &target)?;
     }
     if std::fs::read_dir(from)?.next().is_none() {
         std::fs::remove_dir(from)?;
@@ -634,6 +689,68 @@ mod tests {
         );
         check_moved(&h);
         assert!(h.folders.tools.join("kit/k.exe").is_file());
+    }
+
+    /// A crash after the journal says done but before a host took the apps
+    /// the move stopped: the next start still hands them over, and once
+    /// handed over they are not started again.
+    #[test]
+    fn apps_stopped_by_the_move_are_started_even_after_a_crash_at_done() {
+        for crash in [Step::Move, Step::Done] {
+            let h = homes();
+            assert_eq!(
+                run(&h.old, &h.folders, &mut |step| step != Step::Copy),
+                Outcome::Interrupted(Step::Copy)
+            );
+            let mut j = journal(&h.folders).unwrap();
+            j.running = vec!["fake".into()];
+            write_journal(&h.folders, &j).unwrap();
+            assert_eq!(
+                run(&h.old, &h.folders, &mut |step| step != crash),
+                Outcome::Interrupted(crash),
+                "{crash:?}"
+            );
+            let restart = Outcome::Migrated {
+                restart: vec!["fake".into()],
+            };
+            assert_eq!(run(&h.old, &h.folders, &mut |_| true), restart, "{crash:?}");
+            // Not handed over yet (another crash): still listed.
+            assert_eq!(run(&h.old, &h.folders, &mut |_| true), restart, "{crash:?}");
+            handed_over(&h.folders).unwrap();
+            assert_eq!(
+                run(&h.old, &h.folders, &mut |_| true),
+                Outcome::AlreadyDone,
+                "{crash:?}"
+            );
+            check_moved(&h);
+        }
+    }
+
+    /// A file in the folder still open for a moment (an app's exe right after
+    /// it was ended, a scanner reading it): Windows refuses the rename, and
+    /// the move tries again instead of failing (the Bridge job's test home
+    /// run failed here with "Access is denied").
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_still_in_use_for_a_moment_is_moved_once_free() {
+        let h = homes();
+        let held = std::fs::File::open(h.old.base.join("apps/fake/1.0.0/fake.exe")).unwrap();
+        std::fs::create_dir_all(h.folders.base()).unwrap();
+        let blocked = std::fs::rename(h.old.base.join("apps"), h.folders.base().join("probe"));
+        assert!(
+            blocked.as_ref().is_err_and(in_use),
+            "the open file must block the rename, or this test proves nothing"
+        );
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(1));
+            drop(held);
+        });
+        assert_eq!(
+            run(&h.old, &h.folders, &mut |_| true),
+            Outcome::Migrated { restart: vec![] }
+        );
+        release.join().unwrap();
+        check_moved(&h);
     }
 
     #[test]
