@@ -64,7 +64,7 @@ New-Item -ItemType Directory -Force $Work, $Out | Out-Null
 $out = (Resolve-Path $Out).Path
 $feedDir = Join-Path $Work "feed"
 New-Item -ItemType Directory -Force $feedDir | Out-Null
-$installDir = Join-Path $env:LOCALAPPDATA $Product
+$installDir = Join-Path $env:LOCALAPPDATA "Programs\$Product"
 $exe = Join-Path $installDir "traybay.exe"
 $uninstallKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$Product"
 $feedUrl = "http://127.0.0.1:$Port/latest.json"

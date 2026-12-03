@@ -785,3 +785,37 @@ Renaming the contract's folders, environment variables, placeholders and control
   Both are old-name code with an end: lane 4b-2 moves the host to `traybay-contract` and puts contract 2 reading in `traybay-core/src/legacy/`, and R2 deletes what is left; they carry no new features.
   The host's own names (crates, `n8tray.exe`, `N8TRAY_HOME`, folders, installer) are not touched in this lane.
 - **Between this lane and 4b-2 the host is still a contract 2 host.** An app already on contract 3 is not hosted by a build from this commit; that is why the two lanes merge back to back with no release between them.
+
+## D49. The rename: N8 Tray is Traybay, with a contract 2 bridge and a one-time move (2026-12-02)
+
+Lane `rename` (`docs/NATIVE-SWITCH.md`, section 7, lane 4b-2; release R1, 0.8.0), the second half of the rename after D48.
+The owner's word: "go ahead and move the name over to tray bay now"; his rule: "Everything should be renamed. Nothing should be n8tray. n8 tray is dead."
+
+- **The names.** The host crates are `traybay-core`, `traybay-platform` and `traybay-native`; the exe is `traybay.exe`; the product name is "Traybay" everywhere the shell and the host show one (`PRODUCT_NAME`); the data folder is `%LOCALAPPDATA%\Traybay`; the install folder is `%LOCALAPPDATA%\Programs\Traybay`, so the program and the data never share a name or an uninstall; the Installed-apps entry and the Start menu shortcut are "Traybay", with the AppUserModelID `dev.n8builds.traybay`; the sign-in value is `Traybay`; the single-instance name is `Traybay-<hash of the runtime folder>`; threads and log files are `traybay-*`; every environment variable is `TRAYBAY_*`, with no fallback to the old names; the host's own row and history id is `traybay`; the installer and its files are `Traybay_<version>_x64-setup.exe` and so on.
+- **The host speaks contract 3** through `traybay-contract`; the frozen contract 2 crate is deleted.
+- **The PowerShell tray's support is deleted** as the plan's table says: the `Local\N8Tray_SingleInstance` check and the watch-only mode it drove (D13), the contract 1 `modular.json` problem kind, and `--import-settings`.
+  The window's "watching" note, its fixture and its golden images went with it; the gallery keeps a sample note so the banner's link stays tested.
+- **The contract 2 bridge** is `crates/traybay-core/src/legacy/`, as section 5 describes, with one call site per concern in the host.
+  A contract 2 manifest is read by changing its names to contract 3's (`contract`, the placeholders, the status URL's path; `$schema` dropped) and checking the result with contract 3's schema and rules, which D48 makes exact: no second copy of the contract crate.
+  The bridge's tests run contract 2's own examples and fixtures (`spec/v2/`) through that translation and require the same verdicts and rule codes.
+  Each app carries its contract (`discovery::Contract`), which picks its runtime folder, its status documents' `contract` and its control plane (`/n8/v2/...` or `/traybay/v3/...`, `status_io::Protocol`).
+  The bridge reads `N8Tray\modules` only while it holds `N8Tray\run\host.lock` (taken at start and again at each rescan), so an old copy that still runs keeps its own apps and nothing is hosted twice; the old lease lists only contract 2 apps, the new one only contract 3 apps; an id in both folders is the contract 3 app's, logged once.
+  Job Objects of apps that kept running across the update are opened by their old names (`Container::open_in`); an app started again gets a job under the new name.
+  In a home of its own the bridge is off unless `TRAYBAY_BRIDGE_HOME` names an old folder (tests).
+- **The contract 2 fake module** stays as `crates/traybay-fake-module-v2`, standing on `traybay-contract`'s lease logic with contract 2's runtime folder, for the bridge's tests and the Bridge job; it goes with the bridge (R2).
+- **The move** is `crates/traybay-core/src/migrate/`, run by every start in the real home before the host starts (it does nothing once done):
+  an old copy is asked to exit through its single-instance names (the native shell's `N8TrayNative-<hash>`, computed from the old runtime folder exactly as it was, and the Tauri app's); the data folder moves as section 5's five steps say, journaled in `Traybay\migration.json`; the sign-in value `N8 Tray` goes when it starts our old exe, and is left and logged otherwise; the WebView folders and the old install folder (when only our files are left in it) are deleted on a thread of their own.
+  Every step can run again after a crash: the copy overwrites from the originals, the move of `apps` and `tools` renames what is left and the journal lists the apps to start again, which the host starts once (`Options::start_first`).
+  Today's log may already be open when the old day is copied: the old day is then appended once, under a marked line.
+  When an old copy will not exit, Traybay starts without moving anything and says so in Details (`Options::notices`), and tries again at the next start.
+  Test builds end the process after a chosen step (`TRAYBAY_TEST_MIGRATION_CRASH`), for the Bridge job's crash runs.
+  Step 4 stops the apps running from the old `apps` and `tools` by asking them to close and ending what is left after 10 s, not through each manifest's own stop: no such app exists on the owner's PC, and a folder with a running exe in it cannot be renamed.
+- **The installer** installs into `Programs\Traybay`, then removes the N8 Tray install it replaces (in any mode, not only `/UPDATE`): its running copy from its own folder (the Restart Manager, as for ours, never failing the install), its files, the Start menu and desktop shortcuts that start its exe (Traybay's are created in their place, even in an update), its jump lists, and its Installed-apps and publisher keys.
+  A test build names a test product as the one it replaces, so it never removes a real install.
+- **The feeds.** Traybay reads `traybay-windows.json` and `traybay-beta-windows.json` at `n8watkins/traybay` only.
+  App release writes `traybay-windows.json` and the same feed as `latest.json`, the stepping stone every install from before the rename reads, until R3 freezes it; `rc.yml` now replaces `traybay-beta-windows.json`, and `beta.json` is never touched again (it names the last candidate before the rename, which reads the new feed first).
+  The repository guards of App release, Release candidate and release-kit's workflows name `n8watkins/traybay`, so nothing is published before the repository is renamed.
+- **The name check.** `scripts/check-text.mjs` fails on the old name in any spelling, in a tracked file's text or path, outside an allowlist in the script that names each place and the release that removes it.
+- **The Tauri app** (`app/`) keeps its own names and builds against the renamed host until lane 5 deletes it; it is on the allowlist.
+- **Not built in this lane:** the Bridge job's rename runs (R0 to R1 with a contract 2 and a contract 3 fake module, a crash after each step, an old copy started after the move) and the rework of its existing runs (the rollback to the Tauri app and the by-hand 0.6.0 run no longer apply after the rename: a rollback after R1 is a Traybay fix release, section 5).
+  They are the next lane; until it lands, the Bridge jobs of this branch do not pass.

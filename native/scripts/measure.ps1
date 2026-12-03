@@ -278,7 +278,7 @@ try {
   Log "machine: CPU $($report.machine.cpuPercent)%, $($report.machine.freeGb) of $($report.machine.totalGb) GB free"
   # Today's tray, read only: the installed Traybay's own process, if it runs.
   # By its folder: the measured build is an traybay.exe too since the switch.
-  $installed = Get-Process -Name traybay -ErrorAction SilentlyContinue | Where-Object { $_.Path -like (Join-Path $env:LOCALAPPDATA "Traybay\*") } | Select-Object -First 1
+  $installed = Get-Process -Name traybay -ErrorAction SilentlyContinue | Where-Object { $_.Path -like (Join-Path $env:LOCALAPPDATA "Programs\Traybay\*") } | Select-Object -First 1
   if ($installed) {
     $report.baseline = [ordered]@{ pid = $installed.Id; path = $installed.Path; privateWorkingSetMb = [math]::Round((Private-WorkingSet $installed.Id "traybay") / 1MB, 2); privateBytesMb = [math]::Round($installed.PrivateMemorySize64 / 1MB, 2); modules = @($installed.Modules).Count }
     Log "installed traybay.exe now: $($report.baseline.privateWorkingSetMb) MB private WS, $($report.baseline.privateBytesMb) MB private bytes, $($report.baseline.modules) modules"

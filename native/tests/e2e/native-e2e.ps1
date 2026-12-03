@@ -183,7 +183,7 @@ $realFolder = Join-Path $env:LOCALAPPDATA "Traybay"
 function Real-Fingerprint {
   $files = if (Test-Path $realFolder) { Get-ChildItem $realFolder -Recurse -File -ErrorAction SilentlyContinue | Sort-Object FullName | ForEach-Object { "$($_.FullName)|$($_.Length)|$($_.LastWriteTimeUtc.Ticks)" } } else { @() }
   $runKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
-  $entries = try { Get-ItemProperty $runKey -ErrorAction Stop | Get-Member -MemberType NoteProperty | Where-Object { $_.Name -like "N8*" -or $_.Name -like "n8*" } | ForEach-Object { "$($_.Name)=$((Get-ItemProperty $runKey).($_.Name))" } } catch { @() }
+  $entries = try { Get-ItemProperty $runKey -ErrorAction Stop | Get-Member -MemberType NoteProperty | Where-Object { $_.Name -like "Traybay*" } | ForEach-Object { "$($_.Name)=$((Get-ItemProperty $runKey).($_.Name))" } } catch { @() }
   [ordered]@{ folderExists = (Test-Path $realFolder); files = @($files); signIn = @($entries) }
 }
 
