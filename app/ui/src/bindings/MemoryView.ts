@@ -7,7 +7,7 @@ export type MemoryView = {
  */
 n8Mb: number, 
 /**
- * "N8 310 MB in all" (GB from 1000 MB), for the tooltip, the tray menu's
+ * "310 MB in all" (GB from 1000 MB), for the tooltip, the tray menu's
  * status line and Copy status.
  */
 text: string, };

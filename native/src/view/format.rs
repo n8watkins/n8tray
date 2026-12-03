@@ -123,7 +123,7 @@ pub fn percent(value: Option<f64>) -> String {
     }
 }
 
-/// The title bar's summary next to the level pill: N8's memory in all
+/// The title bar's summary next to the level pill: Traybay's memory in all
 /// ("1.9 GB", the owner's choice of 2026-11-29, as "3/4" confused him), the
 /// same with nothing pinned. Its words in full are `title_summary_label`,
 /// the tooltip and what a screen reader says.
@@ -139,8 +139,8 @@ pub fn words(text: &str) -> slint::ModelRc<slint::SharedString> {
 }
 
 /// What a screen reader says for the summary: the words in full, as the
-/// tray's status line has them ("3 of 4 running · N8 1.9 GB in all",
-/// "Nothing pinned · N8 1.9 GB in all"), never "3 slash 4".
+/// tray's status line has them ("3 of 4 running · 1.9 GB in all",
+/// "Nothing pinned · 1.9 GB in all"), never "3 slash 4".
 pub fn title_summary_label(s: &HostSnapshot) -> String {
     format!("{} · {}", s.pinned_text, s.memory.text)
 }
@@ -1067,10 +1067,10 @@ mod tests {
         assert_eq!(title_summary(312.0), "312 MB");
         let s = fixture("pinned");
         assert_eq!(title_summary(s.memory.n8_mb), "768 MB");
-        assert_eq!(title_summary_label(&s), "1 of 1 running · N8 768 MB in all");
+        assert_eq!(title_summary_label(&s), "1 of 1 running · 768 MB in all");
         let s = fixture("busy");
         assert_eq!(title_summary(s.memory.n8_mb), "1.9 GB");
-        assert_eq!(title_summary_label(&s), "3 of 4 running · N8 1.9 GB in all");
+        assert_eq!(title_summary_label(&s), "3 of 4 running · 1.9 GB in all");
     }
 
     #[test]

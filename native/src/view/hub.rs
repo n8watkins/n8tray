@@ -457,18 +457,18 @@ mod tests {
         w.draw().unwrap();
         let tip = w.ui.global::<Tip>();
         assert!(tip.get_shown(), "the tooltip shows");
-        assert_eq!(tip.get_text(), "3 of 4 running · N8 1.9 GB in all");
+        assert_eq!(tip.get_text(), "3 of 4 running · 1.9 GB in all");
         // New figures while it is up: its words follow.
         let mut snapshot = w.snapshot.clone();
         snapshot.pinned_running = 4;
         snapshot.pinned_text = "4 of 4 running".into();
         snapshot.memory.n8_mb = 2_150.0;
-        snapshot.memory.text = "N8 2.1 GB in all".into();
+        snapshot.memory.text = "2.1 GB in all".into();
         w.router.fill(&w.ui, &snapshot);
         w.draw().unwrap();
         assert_eq!(w.ui.hub().get_summary(), "2.1 GB");
         assert!(tip.get_shown());
-        assert_eq!(tip.get_text(), "4 of 4 running · N8 2.1 GB in all");
+        assert_eq!(tip.get_text(), "4 of 4 running · 2.1 GB in all");
         // A click opens Status details, as before.
         let went = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let log = went.clone();

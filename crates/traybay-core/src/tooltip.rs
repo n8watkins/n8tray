@@ -1,6 +1,6 @@
 //! The tray icon's hover text. The shell shows at most 127 characters; the
-//! status line comes first (cut at 63), the notes (N8's memory, "Watching
-//! only") come before a long list of apps, and the list gets the room that is
+//! status line comes first (cut at 63), the notes (Traybay's memory in all)
+//! come before a long list of apps, and the list gets the room that is
 //! left (the PowerShell tray's rules).
 
 pub const LIMIT: usize = 127;
@@ -20,7 +20,7 @@ fn cut(text: &str, max: usize) -> String {
 /// `status` such as "Traybay: Healthy", `running` the names of running apps in
 /// the main view, `more_running` how many apps outside it run (the snapshot's
 /// `more.running`, said only as "N more running", D32), `notes` lines such as
-/// "N8 310 MB in all".
+/// "310 MB in all".
 pub fn format(status: &str, running: &[String], more_running: usize, notes: &[String]) -> String {
     let status = cut(status, STATUS_LIMIT);
     let mut notes: Vec<String> = notes.to_vec();
@@ -66,16 +66,16 @@ mod tests {
             "Traybay: Healthy",
             &["N8 Hotkeys".into(), "VoiceDock".into()],
             0,
-            &["N8 667 MB in all".into()],
+            &["667 MB in all".into()],
         );
         assert_eq!(
             text,
-            "Traybay: Healthy\nRunning: N8 Hotkeys, VoiceDock\nN8 667 MB in all"
+            "Traybay: Healthy\nRunning: N8 Hotkeys, VoiceDock\n667 MB in all"
         );
         let many: Vec<String> = (0..30).map(|i| format!("App number {i}")).collect();
         let long_status = "Traybay: Problem: ".to_string() + &"x".repeat(100);
         let notes = [
-            "N8 1.9 GB in all".to_string(),
+            "1.9 GB in all".to_string(),
             "App monitor restarted after an error".to_string(),
         ];
         let text = format(&long_status, &many, 0, &notes);
@@ -84,14 +84,14 @@ mod tests {
         assert!(text.contains("Running: App number 0"));
     }
 
-    /// The host puts N8's memory last, so it gives way before another note.
+    /// The host puts the memory in all last, so it gives way before another note.
     #[test]
     fn the_memory_line_gives_way_first() {
         let status = format!("Traybay: Problem: {}", "x".repeat(22));
         assert_eq!(status.chars().count(), 40);
         let notes = [
             "App monitor restarted after an error, see the log for details".to_string(),
-            "N8 117 MB in all".to_string(),
+            "117 MB in all".to_string(),
         ];
         let text = format(&status, &["N8 Hotkeys".into()], 0, &notes);
         assert!(text.chars().count() <= LIMIT, "{}", text.chars().count());
@@ -110,14 +110,14 @@ mod tests {
 
     #[test]
     fn unpinned_apps_are_counted_not_named() {
-        let notes = ["N8 310 MB in all".to_string()];
+        let notes = ["310 MB in all".to_string()];
         assert_eq!(
             format("Traybay: Healthy", &["N8 Hotkeys".into()], 2, &notes),
-            "Traybay: Healthy\nRunning: N8 Hotkeys · 2 more running\nN8 310 MB in all"
+            "Traybay: Healthy\nRunning: N8 Hotkeys · 2 more running\n310 MB in all"
         );
         assert_eq!(
             format("Traybay: Healthy", &[], 1, &notes),
-            "Traybay: Healthy\n1 more running\nN8 310 MB in all"
+            "Traybay: Healthy\n1 more running\n310 MB in all"
         );
 
         // The `pinned` interface fixture's tooltip.
@@ -126,9 +126,9 @@ mod tests {
                 "Traybay: Needs attention",
                 &["Lead Scraper".into(), "VoiceDock".into()],
                 1,
-                &["N8 768 MB in all".into()]
+                &["768 MB in all".into()]
             ),
-            "Traybay: Needs attention\nRunning: Lead Scraper, VoiceDock · 1 more running\nN8 768 MB in all"
+            "Traybay: Needs attention\nRunning: Lead Scraper, VoiceDock · 1 more running\n768 MB in all"
         );
 
         // A long list is cut, the count is not.

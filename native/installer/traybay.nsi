@@ -1,12 +1,12 @@
 ; Traybay's installer (NSIS 3, per-user, no administrator rights).
 ;
 ; It installs Traybay into %LOCALAPPDATA%\Programs\Traybay, with its Installed-apps entry, its Start
-; menu shortcut and the AppUserModelID dev.n8builds.traybay, and it replaces an N8 Tray install (the
-; same app under its old name, the native 0.7.x or the Tauri 0.6.x) as an ordinary update: N8 Tray's
-; updater runs it, and its migration section (below) removes N8 Tray's entry, shortcuts and files
-; (docs/NATIVE-SWITCH.md, "The install itself, on Windows"). The first start of traybay.exe does the
-; rest (traybay-core's migrate module). Its shape and flags follow what Tauri's NSIS template did for
-; N8 Tray, so N8 Tray's updaters can run it:
+; menu shortcut and the AppUserModelID dev.n8builds.traybay, and it replaces the install of the same
+; app under its old name (the native 0.7.x or the Tauri 0.6.x) as an ordinary update: the old app's
+; updater runs it, and the migration section (below, the only place that names the old app) removes
+; the old entry, shortcuts and files (docs/NATIVE-SWITCH.md, "The install itself, on Windows"). The
+; first start of traybay.exe does the rest (traybay-core's migrate module). Its shape and flags follow
+; what Tauri's NSIS template did for the old app, so the old updaters can run it:
 ;
 ;   /P        passive: progress only, no questions
 ;   /S        silent: no window at all (NSIS's own flag)
@@ -27,16 +27,16 @@
 ;   EXE_SRC       the built exe (native\target\release\traybay.exe); it is installed as MAIN_BINARY.exe
 ;   ICON_FILE     the icon of the installer and of the uninstaller
 ;   OUT_FILE      path of the installer to write
-;   OLD_PRODUCT_NAME, OLD_MAIN_BINARY, OLD_BUNDLE_ID: the install this one replaces ("N8 Tray",
-;                 "n8tray", "com.n8watkins.n8tray"); a test build passes test names here too
+;   OLD_PRODUCT_NAME, OLD_MAIN_BINARY, OLD_BUNDLE_ID: the install this one replaces (defaults in the
+;                 migration section); a test build passes test names here too
 ;
 ; The shortcut macros follow Tauri's NSIS template (Apache-2.0 or MIT); closing the running app does
 ; not (see "closing the running app" below).
 ;
-; Never touched, by the installer and the uninstaller alike: %LOCALAPPDATA%\Traybay and
-; %LOCALAPPDATA%\N8Tray (the host's own folders: settings, history, hosted apps; the first start
-; moves the old one's files) and every process except the traybay.exe of this folder and the old
-; n8tray.exe of N8 Tray's install folder.
+; Never touched, by the installer and the uninstaller alike: %LOCALAPPDATA%\Traybay and the old
+; app's data folder (the host's own folders: settings, history, hosted apps; the first start moves
+; the old one's files) and every process except the traybay.exe of this folder and the old app's
+; exe in its install folder.
 
 !ifndef PRODUCT_NAME
   !define PRODUCT_NAME "Traybay"
@@ -65,22 +65,9 @@
 !ifndef ICON_FILE
   !error "pass /DICON_FILE=<path to the icon>"
 !endif
-; The install this one replaces (removed in R3 with the rest of the migration).
-!ifndef OLD_PRODUCT_NAME
-  !define OLD_PRODUCT_NAME "N8 Tray"
-!endif
-!ifndef OLD_MAIN_BINARY
-  !define OLD_MAIN_BINARY "n8tray"
-!endif
-!ifndef OLD_BUNDLE_ID
-  !define OLD_BUNDLE_ID "com.n8watkins.n8tray"
-!endif
-!define OLD_UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${OLD_PRODUCT_NAME}"
-
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT_NAME}"
 !define MANUKEY "Software\${MANUFACTURER}"
 !define MANUPRODUCTKEY "${MANUKEY}\${PRODUCT_NAME}"
-!define OLD_MANUPRODUCTKEY "${MANUKEY}\${OLD_PRODUCT_NAME}"
 !define RUNKEY "Software\Microsoft\Windows\CurrentVersion\Run"
 ; The installed size in kB. As in Tauri's template, the sum written is the uninstaller's size plus
 ; this, the exe's size (build-installer.ps1 passes /DESTIMATEDSIZE).
@@ -119,9 +106,9 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 Var PassiveMode
 Var UpdateMode
 Var NoShortcutMode
-; The exe whose running copies CloseOurCopies closes: ours, or N8 Tray's old one.
+; The exe whose running copies CloseOurCopies closes: ours, or the old app's.
 Var CloseExe
-; N8 Tray's install that this install replaces (the migration section below), and which of its
+; The old install that this install replaces (the migration section below), and which of its
 ; shortcuts the user had: Traybay's take their place.
 Var OldDir
 Var HadOldStartMenu
@@ -526,7 +513,7 @@ Function .onInit
 
   ; Without /D=dir: the folder an earlier install of Traybay recorded, else the per-user default,
   ; the per-user program folder Windows suggests (so the program and the data folder
-  ; %LOCALAPPDATA%\Traybay never share a name). N8 Tray's folder is never reused.
+  ; %LOCALAPPDATA%\Traybay never share a name). The old app's folder is never reused.
   ${If} $INSTDIR == "${PLACEHOLDER_INSTALL_DIR}"
     StrCpy $INSTDIR "$LOCALAPPDATA\Programs\${PRODUCT_NAME}"
     ReadRegStr $4 HKCU "${MANUPRODUCTKEY}" ""
@@ -550,7 +537,7 @@ FunctionEnd
 
 Function CreateOrUpdateStartMenuShortcut
   ; An update keeps the shortcuts as they are, so a shortcut the user removed stays removed; an
-  ; update from N8 Tray puts Traybay's where N8 Tray's was.
+  ; update from the old app puts Traybay's where the old one's was.
   ${If} $NoShortcutMode = 1
     Return
   ${EndIf}
@@ -583,6 +570,19 @@ FunctionEnd
 ; start, which deletes the folder when only N8 Tray's files are left in it. N8 Tray's data folder
 ; (%LOCALAPPDATA%\N8Tray) and its sign-in value are the first start's too, never this.
 ; Nothing here can fail the install: Traybay is in place already, and the log says what was left.
+
+; The install this one replaces.
+!ifndef OLD_PRODUCT_NAME
+  !define OLD_PRODUCT_NAME "N8 Tray"
+!endif
+!ifndef OLD_MAIN_BINARY
+  !define OLD_MAIN_BINARY "n8tray"
+!endif
+!ifndef OLD_BUNDLE_ID
+  !define OLD_BUNDLE_ID "com.n8watkins.n8tray"
+!endif
+!define OLD_UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${OLD_PRODUCT_NAME}"
+!define OLD_MANUPRODUCTKEY "${MANUKEY}\${OLD_PRODUCT_NAME}"
 
 ; Sets $OldDir to N8 Tray's install folder ("" when there is none).
 Function FindOldInstall
@@ -668,6 +668,8 @@ Function RemoveOldInstall
   Push "${OLD_PRODUCT_NAME}'s Installed-apps entry and shortcuts are removed"
   Call SetupLog
 FunctionEnd
+
+; ---- end of the move (removed in R3) ---------------------------------------------------------
 
 Section Install
   SetOutPath $INSTDIR
@@ -759,7 +761,7 @@ Section Install
     Call CreateOrUpdateDesktopShortcut
   ${EndIf}
 
-  ; Traybay is in place: N8 Tray's install goes.
+  ; Traybay is in place: the old app's install goes.
   Call RemoveOldInstall
 
   ${If} $PassiveMode = 1

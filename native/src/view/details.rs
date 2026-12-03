@@ -144,7 +144,7 @@ pub fn overall(s: &HostSnapshot) -> Vec<KeyValue> {
         ),
         kv("Apps", format!("{} of {} running", s.running, s.total)),
         kv("Pressure sent", format::level_words(s.pressure).into()),
-        kv("N8 in all", format::memory(Some(s.memory.n8_mb))),
+        kv("Memory in all", format::memory(Some(s.memory.n8_mb))),
         kv(
             "This app",
             format!(
@@ -349,7 +349,7 @@ mod tests {
         );
         assert_eq!(rows[1], ("Apps".into(), "1 of 3 running".into()));
         assert_eq!(rows[2].0, "Pressure sent");
-        assert_eq!(rows[3], ("N8 in all".into(), "1.9 GB".into()));
+        assert_eq!(rows[3], ("Memory in all".into(), "1.9 GB".into()));
         assert_eq!(rows[4].0, "This app");
         assert!(rows[4].1.contains(" in use, "), "{}", rows[4].1);
         assert!(rows[4].1.contains(" private"), "{}", rows[4].1);

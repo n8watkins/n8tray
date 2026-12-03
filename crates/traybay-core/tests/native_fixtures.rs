@@ -61,7 +61,7 @@ fn tooltip_agrees(name: &str, s: &HostSnapshot) {
     let notes = vec![s.memory.text.clone()];
     assert_eq!(
         s.memory.text,
-        format!("N8 {} in all", traybay_core::util::mb_text(s.memory.n8_mb)),
+        format!("{} in all", traybay_core::util::mb_text(s.memory.n8_mb)),
         "{name}: memory.text"
     );
     let expected = traybay_core::tooltip::format(

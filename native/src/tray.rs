@@ -90,7 +90,7 @@ fn memory_text(mb: Option<f64>) -> String {
     }
 }
 
-/// The menu's first line: "Traybay: Healthy · 310 MB in all", N8's own memory
+/// The menu's first line: "Traybay: Healthy · 310 MB in all", Traybay's own memory
 /// (the tray and its apps), never the PC's (D34). Today's app says the same.
 fn status_line(headline: &str, n8_mb: f64) -> String {
     format!(

@@ -11,7 +11,7 @@
   "more": null,
   "memory": {
     "n8Mb": 780,
-    "text": "N8 780 MB in all"
+    "text": "780 MB in all"
   },
   "pressure": "ok",
   "apps": [
@@ -903,7 +903,7 @@
       ]
     }
   },
-  "tooltip": "Traybay: Healthy\nRunning: N8 Hotkeys, VoiceDock\nN8 780 MB in all",
+  "tooltip": "Traybay: Healthy\nRunning: N8 Hotkeys, VoiceDock\n780 MB in all",
   "settings": {
     "launchAtSignIn": true,
     "signInForeign": false,

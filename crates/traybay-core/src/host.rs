@@ -2289,7 +2289,7 @@ impl Host {
             + hosted.iter().filter_map(|a| a.memory_mb).sum::<f64>();
         let memory = MemoryView {
             n8_mb: round1(n8_mb),
-            text: format!("N8 {} in all", crate::util::mb_text(n8_mb)),
+            text: format!("{} in all", crate::util::mb_text(n8_mb)),
         };
 
         // The apps' level only: the PC's free memory never raises it (D34).

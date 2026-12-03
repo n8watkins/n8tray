@@ -961,10 +961,9 @@ fn small_figures_read_right() {
     assert!(n8 > 0.0 && n8 < 1000.0, "{n8}");
     let text = &snapshot.memory.text;
     let said: f64 = text
-        .strip_prefix("N8 ")
-        .and_then(|t| t.strip_suffix(" MB in all"))
+        .strip_suffix(" MB in all")
         .and_then(|n| n.parse().ok())
-        .unwrap_or_else(|| panic!("the N8 figure in MB: {text}"));
+        .unwrap_or_else(|| panic!("the memory figure in MB: {text}"));
     assert!((said - n8).abs() <= 1.0, "{text} for {n8} MB");
     // N8's own memory is the tooltip's note; the PC's memory is not (D34).
     assert!(

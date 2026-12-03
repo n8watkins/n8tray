@@ -417,7 +417,7 @@ jobs:
           path: native/target/release/traybay.exe
           if-no-files-found: error
       # The native installer (native/installer): built with NSIS and compared
-      # with a real N8 Tray 0.6.0 install (the release's installer, checked
+      # with a real 0.6.0 install (the release's installer, checked
       # against its SHA256SUMS), then its flags are tried under a test name.
       # The installer is built and run here only; App release builds the one
       # users get (D47).
@@ -438,7 +438,7 @@ jobs:
           $nsisVersion = & $nsis /VERSION
           if ($nsisVersion -ne 'v3.11') { throw "NSIS is $nsisVersion, not v3.11" }
           Write-Host "NSIS $nsisVersion at $nsis"
-          $dl = Join-Path $env:RUNNER_TEMP 'n8tray-0.6.0'
+          $dl = Join-Path $env:RUNNER_TEMP 'release-0.6.0'
           New-Item -ItemType Directory -Force -Path $dl | Out-Null
           gh release download v0.6.0 --repo ${{ github.repository }} --dir $dl --pattern 'N8Tray_0.6.0_x64-setup.exe' --pattern 'N8Tray_0.6.0_SHA256SUMS.txt'
           $setup = Join-Path $dl 'N8Tray_0.6.0_x64-setup.exe'
@@ -657,8 +657,8 @@ jobs:
           fi
 
   # The rename's update (docs/NATIVE-SWITCH.md, section 5; D49;
-  # native/tests/bridge/bridge.ps1): N8 Tray 0.7.0 (R0, the native shell built
-  # from the switch's merge commit, still named N8 Tray and on contract 2),
+  # native/tests/bridge/bridge.ps1): 0.7.0 (R0, the native shell built from
+  # the switch's merge commit, still under the old name and on contract 2),
   # installed as a user has it and hosting two contract 2 apps, updates
   # through its own updater to Traybay from this commit (R1). Then the
   # install is Traybay's alone, the data folder has moved (journaled), the
@@ -782,7 +782,7 @@ jobs:
       # shell's own crates' entries in native/Cargo.lock: a plain resolve
       # writes those (as job Native does), and --locked then still refuses any
       # other change.
-      - name: R0, the native N8 Tray from the switch, trusting the throwaway key
+      - name: R0, the native shell from the switch, trusting the throwaway key
         working-directory: bridge-old
         shell: bash
         run: |
@@ -834,7 +834,7 @@ jobs:
           if ((& $nsis /VERSION) -ne 'v3.11') { throw "NSIS is not v3.11" }
           "MAKENSIS=$nsis" | Out-File -Append $env:GITHUB_ENV
       # Both under their real names: R0's with R0's own installer script, R1's
-      # with this commit's, which then removes the real N8 Tray install (a
+      # with this commit's, which then removes R0's real install (a
       # test name would make it look for a test product). R1 is signed as App
       # release signs; R0 is installed directly and needs no signature.
       - name: R0's and R1's setups
@@ -863,7 +863,7 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
-  # The test home run: R0 in N8TRAY_HOME updates to Traybay in TRAYBAY_HOME,
+  # The test home run: R0 in its own test home updates to Traybay in TRAYBAY_HOME,
   # whose bridge reads R0's folder (TRAYBAY_BRIDGE_HOME); the user's own
   # folders and sign-in values stay untouched (native/tests/bridge/bridge.ps1).
   #
