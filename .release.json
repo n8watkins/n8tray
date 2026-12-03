@@ -10,15 +10,11 @@
     },
     {
       "path": "Cargo.lock",
-      "pattern": "^name = \"traybay-contract\"\\nversion = \"(.*)\"$"
-    },
-    {
-      "path": "Cargo.lock",
       "pattern": "^name = \"traybay-conformance\"\\nversion = \"(.*)\"$"
     },
     {
       "path": "Cargo.lock",
-      "pattern": "^name = \"traybay-fake-module\"\\nversion = \"(.*)\"$"
+      "pattern": "^name = \"traybay-fake-module-v2\"\\nversion = \"(.*)\"$"
     },
     {
       "path": "Cargo.lock",

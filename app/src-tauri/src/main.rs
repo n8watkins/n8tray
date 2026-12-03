@@ -41,8 +41,6 @@ struct Args {
     /// Install would, once started (the macOS and Linux update tests).
     #[cfg(feature = "e2e")]
     install_update: bool,
-    /// Import the PowerShell N8 Tray's settings file, then exit.
-    import_settings: Option<String>,
 }
 
 fn parse_args() -> Args {
@@ -57,7 +55,6 @@ fn parse_args() -> Args {
             #[cfg(feature = "e2e")]
             "--install-update" => args.install_update = true,
             "--restart-after" => args.restart_after = it.next().and_then(|p| p.parse().ok()),
-            "--import-settings" => args.import_settings = it.next(),
             _ => {}
         }
     }
@@ -98,25 +95,6 @@ fn main() {
         );
         default_hook(info);
     }));
-
-    if let Some(source) = &args.import_settings {
-        match traybay_core::settings::import_powershell_file(
-            source.as_ref(),
-            &folders.settings_file,
-        ) {
-            Ok(imported) => {
-                for note in imported.notes {
-                    info!("Import: {note}");
-                }
-                info!("Imported {source} into {}", folders.settings_file.display());
-            }
-            Err(e) => {
-                error!("Could not import {source}: {e}");
-                std::process::exit(1);
-            }
-        }
-        return;
-    }
 
     if let Some(pid) = args.restart_after {
         wait_for_exit(pid, Duration::from_secs(15));
