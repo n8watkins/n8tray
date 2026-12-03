@@ -803,7 +803,9 @@ The owner's word: "go ahead and move the name over to tray bay now"; his rule: "
   Each app carries its contract (`discovery::Contract`), which picks its runtime folder, its status documents' `contract` and its control plane (`/n8/v2/...` or `/traybay/v3/...`, `status_io::Protocol`).
   The bridge reads `N8Tray\modules` only while it holds `N8Tray\run\host.lock` (handed on by the move, which held it, without being let go; taken again at each rescan, and tried every 20 s while an old copy holds it), so an old copy that still runs keeps its own apps and nothing is hosted twice; the old lease lists only contract 2 apps, the new one only contract 3 apps; an id in both folders is the contract 3 app's, logged once.
   Until the move is done, `%N8TRAY_APPS%` and `%N8TRAY_TOOLS%` in an old manifest name the old folders, where those apps still are; from then on Traybay's.
-  Job Objects of apps that kept running across the update are opened by their old names (`Container::open_in`); an app started again gets a job under the new name.
+  Job Objects of contract 2 apps are looked up by their old names (`Container::open_in`); an app started again gets a job under the new name.
+  After an update the old names are gone, though: Windows drops a job's name with its last handle, and the old host has exited before Traybay starts (seen in the Bridge job's runs).
+  So Traybay never force-stops a contract 2 app the old host started (D12): it stops it only its own way (its HTTP stop or stop command, or a close request), and the move's step 4 waits for the next start when such an app does not stop.
   In a home of its own the bridge is off unless `TRAYBAY_BRIDGE_HOME` names an old folder (tests); the real home never reads that variable.
   A modules folder that cannot be watched is read again every minute.
 - **The contract 2 fake module** stays as `crates/traybay-fake-module-v2`, standing on `traybay-contract`'s lease logic with contract 2's runtime folder, for the bridge's tests and the Bridge job; it goes with the bridge (R2).
