@@ -14,7 +14,7 @@
 
   -Makensis  path to makensis.exe (default: one on PATH, NSIS's own folder, or the one Tauri downloaded)
   -Version   semver x.y.z, with a prerelease or build part such as 0.7.0-rc.1 (default: the root workspace version in Cargo.toml)
-  -Icon      the icon file (default: the Tauri app's, which the installed Traybay 0.6.0 uses)
+  -Icon      the icon file (default: the Tauri app's, which N8 Tray 0.6.0 used too)
 #>
 param(
     [Parameter(Mandatory = $true)][string]$Exe,
@@ -62,10 +62,14 @@ if (-not (Test-Path -LiteralPath $Icon)) { throw "icon not found: $Icon" }
 $name = "Traybay"
 $bundleId = "dev.n8builds.traybay"
 $outName = "Traybay_${Version}_x64-setup.exe"
+# The install it replaces: the real one's old name (traybay.nsi's defaults), or for a test build
+# a test name, so a test install never removes a real one.
+$oldArgs = @()
 if ($TestName) {
     $name = $TestName
     $bundleId = "test." + ($TestName -replace '[^A-Za-z0-9]', '').ToLowerInvariant()
     $outName = ($TestName -replace '[^A-Za-z0-9]', '') + "_${Version}_x64-setup.exe"
+    $oldArgs = @("/DOLD_PRODUCT_NAME=$TestName Old", "/DOLD_BUNDLE_ID=$bundleId.old")
 }
 $outFile = Join-Path $Out $outName
 if (Test-Path -LiteralPath $outFile) { Remove-Item -LiteralPath $outFile }
@@ -79,9 +83,8 @@ $nsisArgs = @(
     "/DESTIMATEDSIZE=$sizeKb",
     "/DEXE_SRC=$Exe",
     "/DICON_FILE=$Icon",
-    "/DOUT_FILE=$outFile",
-    (Join-Path $PSScriptRoot "traybay.nsi")
-)
+    "/DOUT_FILE=$outFile"
+) + $oldArgs + @((Join-Path $PSScriptRoot "traybay.nsi"))
 # Test installers only: the switches CI uses to reach failure paths (traybay.nsi, TEST_HOOKS).
 if ($TestName) { $nsisArgs = @("/DTEST_HOOKS") + $nsisArgs }
 & $Makensis @nsisArgs
