@@ -552,8 +552,10 @@ function Check-Renamed($stage) {
   if (-not $script:hadOldDesktop -and $desk) { Fail "$stage Traybay made a desktop shortcut N8 Tray did not have" }
   $r.desktop = if ($desk) { "Traybay's in place of N8 Tray's" } else { "none, as before" }
 
-  # The move.
-  $j = Read-Json (Join-Path $newHome "migration.json")
+  # The move. Its last step, the apps' folders, is the host's, after their
+  # stop and grace: it ends some seconds after the start.
+  $j = $null
+  try { $j = Wait-Until { $x = Read-Json (Join-Path $newHome "migration.json"); if ($x -and $x.step -eq "done") { $x } } 120 "$stage migration.json says done" } catch { $j = Read-Json (Join-Path $newHome "migration.json") }
   if (-not $j -or $j.step -ne "done" -or $j.from -ne $oldHome) { Fail "$stage migration.json is $(if ($j) { $j | ConvertTo-Json -Compress } else { 'missing' })" }
   $r.journal = "migration.json: step done, from $($j.from), finished $($j.finished)"
   $lost = @(Settings-Lost $script:settingsBaseline $newHome)
@@ -648,10 +650,14 @@ try {
     run = [ordered]@{ program = "fakeapp2.exe"; args = @("--id", "fake2", "--status", "file", "--interval-seconds", "1") + $v2RunArgs + @("--exit-after-seconds", "7200"); stop = [ordered]@{ type = "terminate"; graceSeconds = 5 } }
     autoStartDefault = $true
   }
+  # Served over HTTP with the control plane's own stop: Traybay may not end
+  # an app it did not start (D12; R0's Job Object is gone once R0 exits), so
+  # the move stops it the way its manifest says, through the bridge.
+  $movedPort = 47321
   $moved = [ordered]@{
     contract = 2; id = "moved"; name = "Bridge app the host installed"; version = "1.0.0"; group = "Test"; installDir = "%N8TRAY_APPS%/moved"
-    status = [ordered]@{ type = "file"; intervalSeconds = 1 }
-    run = [ordered]@{ program = "fakemoved.exe"; args = @("--id", "moved", "--status", "file", "--interval-seconds", "1") + $v2RunArgs + @("--exit-after-seconds", "7200"); stop = [ordered]@{ type = "terminate"; graceSeconds = 5 } }
+    status = [ordered]@{ type = "http"; url = "http://127.0.0.1:$movedPort/n8/v2/status"; intervalSeconds = 1 }
+    run = [ordered]@{ program = "fakemoved.exe"; args = @("--id", "moved", "--status", "http", "--port", "$movedPort", "--interval-seconds", "1") + $v2RunArgs + @("--exit-after-seconds", "7200"); stop = [ordered]@{ type = "http"; graceSeconds = 5 } }
     autoStartDefault = $false
   }
   Write-Utf8 (Join-Path $oldHome "modules\fake2.json") ($fake2 | ConvertTo-Json -Depth 6)
