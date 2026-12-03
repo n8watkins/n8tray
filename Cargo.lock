@@ -5253,6 +5253,7 @@ dependencies = [
  "traybay-platform",
  "ts-rs",
  "ureq",
+ "winreg",
 ]
 
 [[package]]

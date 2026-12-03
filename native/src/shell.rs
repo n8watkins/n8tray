@@ -87,6 +87,15 @@ pub fn start_host(
     // stopped, started again; and why it has to wait, if it does.
     options.start_first = migrated.start_first.clone();
     options.notices = migrated.notices.clone();
+    // Step 4 of the move (the apps' folders) is the host's, with the old
+    // host lock the move held; test builds end the process after it as
+    // they do after the earlier steps.
+    options.move_pending = migrated.move_pending;
+    options.old_lock = migrated.old_lock.clone();
+    let hook = crate::update::migration_crash_hook();
+    options.migration_hook = Some(std::sync::Arc::new(move |step| {
+        let _ = hook(step);
+    }));
     // The sign-in entry follows the setting, as the Tauri app's does: the
     // same value, `"<this exe>" --autostart`, so the entry 0.6.x wrote for
     // the same install folder is already ours (D47). A home of its own

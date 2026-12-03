@@ -55,6 +55,21 @@ pub fn is_running(name: &str) -> bool {
     imp::is_running(name)
 }
 
+/// Whether a named mutex (its full name, such as `Local\<name>`) exists in
+/// this session, made by any program; one this process may not open counts
+/// as there. Elsewhere than Windows there is none.
+pub fn mutex_exists(name: &str) -> bool {
+    #[cfg(windows)]
+    {
+        crate::win::system::mutex_exists(name)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = name;
+        false
+    }
+}
+
 /// What [`tauri_copy_exit`] found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TauriCopy {

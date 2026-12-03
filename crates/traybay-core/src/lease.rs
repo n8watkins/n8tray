@@ -112,6 +112,7 @@ impl LeaseWriter {
 }
 
 /// `host.lock` in the runtime folder, held for the host's whole run.
+#[derive(Debug)]
 pub struct HostLock {
     _file: File,
 }

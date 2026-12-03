@@ -209,16 +209,7 @@ fn main() {
     // a stop posted to it is carried out.
     LOOP_WILL_RUN.store(true, Ordering::SeqCst);
     match shell::start_host(&folders, &migrated) {
-        Ok(host) => {
-            shell::with(|s| s.set_host(host));
-            // The host now has the apps the move stopped: the journal
-            // forgets them (until then every start hands them over again).
-            if !migrated.start_first.is_empty()
-                && let Err(e) = traybay_core::migrate::data::handed_over(&folders)
-            {
-                warn!("The move's journal could not be updated: {e}");
-            }
-        }
+        Ok(host) => shell::with(|s| s.set_host(host)),
         Err(e) => {
             error!("{PRODUCT_NAME} cannot start: {e}");
             exit_now(1);

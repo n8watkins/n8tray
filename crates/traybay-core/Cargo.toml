@@ -26,3 +26,6 @@ ureq = { version = "3.5.1", default-features = false, features = ["rustls"] }
 
 [dev-dependencies]
 tempfile = "3.27.0"
+
+[target.'cfg(windows)'.dev-dependencies]
+winreg = "0.56.0" # the old sign-in value's tests (migrate::install)

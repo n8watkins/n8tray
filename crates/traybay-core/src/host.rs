@@ -68,6 +68,33 @@ pub struct Options {
     /// Lines for Details that are not about a manifest, such as a move of
     /// the data folder that has to wait (`crate::migrate`).
     pub notices: Vec<Problem>,
+    /// The move's step 4 is this host's: the old `apps` and `tools` folders
+    /// still have to move (`crate::migrate::data::Outcome::MovePending`).
+    pub move_pending: bool,
+    /// The old host lock the move held, handed to the bridge.
+    pub old_lock: OldLock,
+    /// Called after the move's steps this host does (test builds end the
+    /// process there, `TRAYBAY_TEST_MIGRATION_CRASH`).
+    pub migration_hook: Option<Arc<dyn Fn(crate::migrate::data::Step) + Send + Sync>>,
+}
+
+/// The old host lock on its way from the move to the bridge: taken once.
+#[derive(Debug, Clone, Default)]
+pub struct OldLock(Arc<std::sync::Mutex<Option<crate::lease::HostLock>>>);
+
+impl OldLock {
+    pub fn new(lock: Option<crate::lease::HostLock>) -> OldLock {
+        OldLock(Arc::new(std::sync::Mutex::new(lock)))
+    }
+
+    /// Whether it still holds the lock (not yet taken by a bridge).
+    pub fn is_held(&self) -> bool {
+        self.0.lock().is_ok_and(|l| l.is_some())
+    }
+
+    fn take(&self) -> Option<crate::lease::HostLock> {
+        self.0.lock().ok().and_then(|mut l| l.take())
+    }
 }
 
 impl Options {
@@ -82,6 +109,9 @@ impl Options {
             sample_closed: StdDuration::from_secs(10),
             start_first: Vec::new(),
             notices: Vec::new(),
+            move_pending: false,
+            old_lock: OldLock::default(),
+            migration_hook: None,
         }
     }
 }
@@ -228,6 +258,12 @@ pub fn start(
 }
 
 /// Failures within this time count together; this many and the host stops.
+/// How often the modules folders are read again when they cannot be watched.
+const UNWATCHED_RESCAN: StdDuration = StdDuration::from_secs(60);
+/// How often the bridge tries the old host lock again while an old copy (or
+/// the PowerShell tray) holds it.
+const BRIDGE_RETRY: StdDuration = StdDuration::from_secs(20);
+
 const FAILURE_WINDOW: StdDuration = StdDuration::from_secs(10 * 60);
 const FAILURES_BEFORE_GIVING_UP: usize = 3;
 /// How long a restarted host keeps showing that it failed.
@@ -430,6 +466,34 @@ struct UpdateState {
     install: update::Install,
 }
 
+/// The move's step 4 as this host does it ([`Host::advance_move`]).
+#[derive(Default)]
+struct Moving {
+    phase: MovePhase,
+    /// The apps installed in the old `apps` and `tools`, and of those the
+    /// ones this host stopped, to start again.
+    installed: Vec<String>,
+    stopped: Vec<String>,
+    /// When the stops have had their grace and the rename goes ahead anyway.
+    deadline: Option<Instant>,
+}
+
+#[derive(Default)]
+enum MovePhase {
+    /// Waiting for the bridge to hold the old lock and read the old folder.
+    #[default]
+    Start,
+    /// The apps are stopping the way their manifests say.
+    Stopping,
+    /// The folders are being renamed, off this thread.
+    Renaming(Receiver<std::io::Result<()>>),
+}
+
+/// How long the move waits beyond the apps' own grace periods before it
+/// tries the rename anyway (a process the host did not start keeps the
+/// folder in use, and the rename then fails and is tried at the next start).
+const MOVE_STOP_EXTRA: StdDuration = StdDuration::from_secs(15);
+
 struct Host {
     options: Options,
     on_event: Rc<dyn Fn(Event)>,
@@ -443,10 +507,19 @@ struct Host {
     lease: LeaseWriter,
     /// The contract 2 bridge, while there is an old folder (`crate::legacy`).
     bridge: Option<legacy::Bridge>,
+    /// The move's step 4, while this host does it (`crate::migrate::data`).
+    moving: Option<Moving>,
+    /// The apps the move stopped that this host was given to start
+    /// (`Options::start_first`); once each has been started, the journal
+    /// forgets them (`data::handed_over`).
+    handover: std::collections::HashSet<String>,
     _watcher: Option<notify::RecommendedWatcher>,
     _old_watcher: Option<notify::RecommendedWatcher>,
+    rescan_tx: Sender<()>,
     rescan: Receiver<()>,
     rescan_due: Option<Instant>,
+    /// When the modules folders were last read.
+    scanned_at: Instant,
     done_tx: Sender<Done>,
     done_rx: Receiver<Done>,
     pid: u32,
@@ -498,16 +571,23 @@ impl Host {
                 None
             }
         };
+        let moved = crate::migrate::data::is_done(&options.folders);
         let bridge = options
             .folders
             .bridge
             .clone()
             .filter(legacy::OldFolders::exists)
-            .map(|old| legacy::Bridge::new(old, pid, started_at));
+            .map(|old| {
+                let mut bridge =
+                    legacy::Bridge::new(old, pid, started_at).with_lock(options.old_lock.take());
+                bridge.moved = moved;
+                bridge
+            });
+        let moving = (options.move_pending && bridge.is_some()).then(Moving::default);
         let old_watcher = bridge
             .as_ref()
             .filter(|b| b.old.modules.is_dir())
-            .and_then(|b| discovery::watch_existing(&b.old.modules, rescan_tx).ok());
+            .and_then(|b| discovery::watch_existing(&b.old.modules, rescan_tx.clone()).ok());
         let mut intent: HashMap<String, bool> = options
             .start_first
             .iter()
@@ -534,9 +614,12 @@ impl Host {
         if let Some(restart) = &restart {
             intent.extend(restart.intent.clone());
         }
+        let handover = options.start_first.iter().cloned().collect();
         Host {
             lease: LeaseWriter::new(&run, pid, started_at),
             bridge,
+            moving,
+            handover,
             _old_watcher: old_watcher,
             options,
             on_event,
@@ -548,8 +631,10 @@ impl Host {
             table,
             table_at: Some(Instant::now()),
             _watcher: watcher,
+            rescan_tx,
             rescan,
             rescan_due: Some(Instant::now()),
+            scanned_at: Instant::now(),
             done_tx,
             done_rx,
             pid,
@@ -619,11 +704,19 @@ impl Host {
         };
         let was_active = bridge.active();
         match bridge.try_lock() {
-            Ok(true) if !was_active => info!(
-                "The contract 2 bridge hosts the apps in {} (old lease {})",
-                bridge.old.modules.display(),
-                bridge.lease_path().display()
-            ),
+            Ok(true) if !was_active => {
+                info!(
+                    "The contract 2 bridge hosts the apps in {} (old lease {})",
+                    bridge.old.modules.display(),
+                    bridge.lease_path().display()
+                );
+                // An old modules folder that was not there (or not watched)
+                // when the host started is watched from now on.
+                if self._old_watcher.is_none() && bridge.old.modules.is_dir() {
+                    self._old_watcher =
+                        discovery::watch_existing(&bridge.old.modules, self.rescan_tx.clone()).ok();
+                }
+            }
             Ok(true) => {}
             Ok(false) => {
                 if bridge.old.exists() && self.limiter.due("bridge", "held", Utc::now()) {
@@ -638,7 +731,7 @@ impl Host {
                 return;
             }
         }
-        let bridged = legacy::discover(&bridge.old);
+        let bridged = legacy::discover(&bridge.old, bridge.moved);
         for (id, file) in legacy::merge(found, bridged) {
             if self.limiter.due(
                 &format!("bridge:{id}"),
@@ -662,6 +755,22 @@ impl Host {
         }
         while self.rescan.try_recv().is_ok() {
             self.rescan_due = Some(Instant::now() + StdDuration::from_millis(300));
+        }
+        // No watcher: the folders are read again every minute. A bridge
+        // waiting for an old copy's lock tries it again more often.
+        let waiting = self
+            .bridge
+            .as_ref()
+            .is_some_and(|b| !b.active() && b.old.exists());
+        let period = if waiting {
+            Some(BRIDGE_RETRY)
+        } else if self._watcher.is_none() {
+            Some(UNWATCHED_RESCAN)
+        } else {
+            None
+        };
+        if self.rescan_due.is_none() && period.is_some_and(|p| self.scanned_at.elapsed() >= p) {
+            self.rescan_due = Some(Instant::now());
         }
         if self.rescan_due.is_some_and(|due| Instant::now() >= due) {
             self.rescan_due = None;
@@ -693,6 +802,7 @@ impl Host {
         if sampled {
             self.sample(now);
         }
+        self.advance_move(now);
         self.auto_start(now);
         self.supervise(now);
         let hosting = self.hosting(Contract::Current);
@@ -720,8 +830,195 @@ impl Host {
         self.publish(now);
     }
 
+    // ---- the move's step 4 ------------------------------------------------
+
+    /// Step 4 of the move from N8 Tray (`crate::migrate::data`): the apps
+    /// the old host installed in its `apps` and `tools` folders are stopped
+    /// the way their manifests say (only what this host started or adopted
+    /// as theirs, D12), the folders are renamed into Traybay's off this
+    /// thread, and the apps that ran are started again from there. A rename
+    /// that fails (something this host may not end still uses a folder)
+    /// starts them again where they were and leaves the move to the next
+    /// start.
+    fn advance_move(&mut self, now: DateTime<Utc>) {
+        let Some(moving) = self.moving.as_ref() else {
+            return;
+        };
+        let Some(bridge) = self.bridge.as_ref() else {
+            self.moving = None;
+            return;
+        };
+        let old_folders = bridge.old.clone();
+        let active = bridge.active();
+        match &moving.phase {
+            MovePhase::Start => {
+                // The old folder's apps are known once the bridge holds the
+                // old lock and has read them.
+                if !active || self.rescan_due.is_some() {
+                    return;
+                }
+                let old = old_folders.base.clone();
+                let installed: Vec<String> = self
+                    .apps
+                    .iter()
+                    .filter(|(_, a)| a.found.contract == Contract::Bridged)
+                    .filter(|(_, a)| {
+                        resolve::install_dir(a.manifest(), &self.options.folders).is_ok_and(|d| {
+                            d.starts_with(old.join("apps")) || d.starts_with(old.join("tools"))
+                        })
+                    })
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                let running: Vec<String> = installed
+                    .iter()
+                    .filter(|id| self.apps[*id].running(&self.table))
+                    .cloned()
+                    .collect();
+                let restart = match crate::migrate::data::record_running(
+                    &self.options.folders,
+                    &running,
+                ) {
+                    Ok(list) => list,
+                    Err(e) => {
+                        warn!(
+                            "The move's journal could not be written: {e}; the move waits for the next start"
+                        );
+                        self.moving = None;
+                        return;
+                    }
+                };
+                let mut grace = StdDuration::ZERO;
+                for id in &running {
+                    info!("{id}: stopped to move its folder into Traybay's");
+                    grace = grace.max(self.apps[id].grace().to_std().unwrap_or_default());
+                    let _ = self.stop_app(id, false, now);
+                }
+                if let Some(moving) = self.moving.as_mut() {
+                    moving.installed = installed;
+                    moving.stopped = restart;
+                    moving.deadline = Some(Instant::now() + grace + MOVE_STOP_EXTRA);
+                    moving.phase = MovePhase::Stopping;
+                }
+            }
+            MovePhase::Stopping => {
+                let table = &self.table;
+                let still = moving.installed.iter().any(|id| {
+                    self.apps
+                        .get(id)
+                        .is_some_and(|a| a.stopping.is_some() || a.running(table))
+                });
+                if still && moving.deadline.is_some_and(|d| Instant::now() < d) {
+                    return;
+                }
+                let (tx, rx) = mpsc::channel();
+                let folders = self.options.folders.clone();
+                let spawned = std::thread::Builder::new()
+                    .name("traybay-move".into())
+                    .spawn(move || {
+                        let _ = tx.send(crate::migrate::data::move_folders(&old_folders, &folders));
+                    });
+                match spawned {
+                    Ok(_) => {
+                        if let Some(moving) = self.moving.as_mut() {
+                            moving.phase = MovePhase::Renaming(rx);
+                        }
+                    }
+                    Err(e) => self.move_failed(&e.to_string(), now),
+                }
+            }
+            MovePhase::Renaming(rx) => match rx.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => {}
+                Ok(Ok(())) => self.move_done(now),
+                Ok(Err(e)) => self.move_failed(&e.to_string(), now),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.move_failed("the move's thread ended", now)
+                }
+            },
+        }
+    }
+
+    /// Whether `id` is an app the move is about to move (or is moving): it
+    /// is not started from the old folder meanwhile.
+    fn held_by_move(&self, id: &str) -> bool {
+        self.moving
+            .as_ref()
+            .is_some_and(|m| m.installed.iter().any(|i| i == id))
+    }
+
+    /// The folders are Traybay's: the journal says done, the bridge reads
+    /// the old placeholders as Traybay's folders, and the apps that ran are
+    /// started from there.
+    fn move_done(&mut self, now: DateTime<Utc>) {
+        let moving = self.moving.take().unwrap_or_default();
+        let restart = match crate::migrate::data::finish_move(&self.options.folders) {
+            Ok(list) => list,
+            Err(e) => {
+                self.moving = Some(moving);
+                self.move_failed(&format!("the journal could not be written: {e}"), now);
+                return;
+            }
+        };
+        if let Some(hook) = &self.options.migration_hook {
+            hook(crate::migrate::data::Step::Move);
+            hook(crate::migrate::data::Step::Done);
+        }
+        if let Some(bridge) = self.bridge.as_mut() {
+            bridge.moved = true;
+        }
+        self.reconcile();
+        for id in &restart {
+            self.start_again(id, now);
+        }
+        if let Err(e) = crate::migrate::data::handed_over(&self.options.folders) {
+            warn!("The move's journal could not be updated: {e}");
+        }
+        // Apps that were not running get their start-with-Traybay setting
+        // from their new place.
+        for id in moving.installed {
+            if let Some(app) = self.apps.get_mut(&id)
+                && !restart.contains(&id)
+            {
+                app.auto_start_applied = false;
+            }
+        }
+    }
+
+    /// The rename failed: the apps it stopped start again where they are,
+    /// Details says so, and the next start tries again.
+    fn move_failed(&mut self, error: &str, now: DateTime<Utc>) {
+        let moving = self.moving.take().unwrap_or_default();
+        warn!(
+            "The move of the old apps folders stopped: {error}; Traybay tries again at the next start"
+        );
+        if let Some(bridge) = self.bridge.as_ref() {
+            self.options
+                .notices
+                .push(crate::migrate::not_moved(&bridge.old, error));
+        }
+        self.reconcile();
+        for id in &moving.stopped {
+            self.start_again(id, now);
+        }
+    }
+
+    fn start_again(&mut self, id: &str, now: DateTime<Utc>) {
+        let Some(app) = self.apps.get_mut(id) else {
+            warn!("{id}: not found after the move; not started again");
+            return;
+        };
+        app.wanted = true;
+        if app.running(&self.table) {
+            return;
+        }
+        info!("{id}: started again after the move");
+        if let Err(e) = self.start_app(id, now) {
+            warn!("{id}: could not start: {e}");
+        }
+    }
+
     /// Reads the modules folder again and brings the apps in line with it.
     fn reconcile(&mut self) {
+        self.scanned_at = Instant::now();
         let mut found = discovery::discover(&self.options.folders.modules);
         self.bridge_discover(&mut found);
         found.problems.extend(self.options.notices.iter().cloned());
@@ -900,7 +1197,7 @@ impl Host {
         let ids: Vec<String> = self
             .apps
             .iter()
-            .filter(|(_, a)| !a.auto_start_applied)
+            .filter(|(id, a)| !a.auto_start_applied && !self.held_by_move(id))
             .map(|(id, _)| id.clone())
             .collect();
         for id in ids {
@@ -913,6 +1210,15 @@ impl Host {
                 Some(wanted) => wanted && settings.enabled && app.supported(),
                 None => settings.enabled && app.supported() && app.auto_start(&settings),
             };
+            // The apps the move stopped before a crash: once this host has
+            // used that, the journal forgets them (`data::handed_over`).
+            if self.handover.remove(&id)
+                && self.handover.is_empty()
+                && let Err(e) = crate::migrate::data::handed_over(&self.options.folders)
+            {
+                warn!("The move's journal could not be updated: {e}");
+            }
+            let app = self.apps.get_mut(&id).unwrap();
             if !wanted {
                 continue;
             }

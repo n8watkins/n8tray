@@ -55,6 +55,17 @@ pub const OLD_CONTRACT_NOTE: &str = "Uses the old contract: update this app";
 /// The folder N8 Tray kept its files in, under `%LOCALAPPDATA%`.
 pub const OLD_FOLDER: &str = "N8Tray";
 
+/// The PowerShell N8 Tray's single-instance mutex (D13). While it exists the
+/// PowerShell tray hosts the old folder's apps, as an old copy holding the
+/// old host lock would: no move and no bridge hosting until it is gone. A
+/// safety net until R2 (no PowerShell tray is known to still start).
+pub const POWERSHELL_TRAY_MUTEX: &str = "Local\\N8Tray_SingleInstance";
+
+/// Whether the PowerShell N8 Tray runs in this session.
+pub fn powershell_tray_running() -> bool {
+    traybay_platform::single::mutex_exists(POWERSHELL_TRAY_MUTEX)
+}
+
 /// Points the bridge at an old N8 Tray home other than the user's, for tests
 /// (with `TRAYBAY_HOME`): its `modules` and `run` folders.
 pub const BRIDGE_HOME_ENV: &str = "TRAYBAY_BRIDGE_HOME";
@@ -89,14 +100,16 @@ impl OldFolders {
             .map(|d| OldFolders::under(&PathBuf::from(d).join(OLD_FOLDER)))
     }
 
-    /// The bridge's folders for these folders: `TRAYBAY_BRIDGE_HOME` when set,
-    /// else the user's when Traybay's folders are the user's own.
+    /// The bridge's folders for these folders: the user's when Traybay's
+    /// folders are the user's own; in a home of its own (tests) only
+    /// `TRAYBAY_BRIDGE_HOME`, which the real home never reads.
     pub fn from_env(isolated: bool) -> Option<OldFolders> {
-        match std::env::var_os(BRIDGE_HOME_ENV).filter(|v| !v.is_empty()) {
-            Some(home) => Some(OldFolders::under(Path::new(&home))),
-            None if !isolated => OldFolders::for_user(),
-            None => None,
+        if !isolated {
+            return OldFolders::for_user();
         }
+        std::env::var_os(BRIDGE_HOME_ENV)
+            .filter(|v| !v.is_empty())
+            .map(|home| OldFolders::under(Path::new(&home)))
     }
 
     /// Whether there is anything to bridge: the old folder exists.
@@ -165,9 +178,41 @@ pub fn read_manifest(file: &Path) -> Result<Discovered, Problem> {
     Ok(found)
 }
 
-/// Reads the old modules folder.
-pub fn discover(old: &OldFolders) -> Discovery {
-    discovery::discover_with(&old.modules, read_manifest)
+/// Reads the old modules folder. Until the move of the data folder is done
+/// (`moved` false), `%N8TRAY_APPS%` and `%N8TRAY_TOOLS%` in an `installDir`
+/// name the old folders, where those apps still are; from then on Traybay's.
+pub fn discover(old: &OldFolders, moved: bool) -> Discovery {
+    let mut found = discovery::discover_with(&old.modules, read_manifest);
+    if !moved {
+        for app in found.apps.values_mut() {
+            if let Some(dir) = app
+                .manifest
+                .install_dir
+                .as_deref()
+                .and_then(|d| in_old(old, d))
+            {
+                app.manifest.install_dir = Some(dir);
+            }
+        }
+    }
+    found
+}
+
+/// `installDir` (after [`translate`]) in the old `apps` or `tools`, as an
+/// absolute path; None for any other place. Uses the contract's own reading
+/// of placeholders.
+pub fn in_old(old: &OldFolders, install_dir: &str) -> Option<String> {
+    let (placeholder, rest) = traybay_contract::paths::split_placeholder(install_dir).ok()?;
+    let folder = match placeholder? {
+        "%TRAYBAY_APPS%" => "apps",
+        "%TRAYBAY_TOOLS%" => "tools",
+        _ => return None,
+    };
+    let mut path = old.base.join(folder);
+    for part in rest.split(['/', '\\']).filter(|p| !p.is_empty()) {
+        path.push(part);
+    }
+    Some(path.display().to_string())
 }
 
 /// The apps of both folders: when an id is in both, the contract 3 manifest
@@ -194,6 +239,12 @@ pub struct Bridge {
     pub old: OldFolders,
     lease: LeaseWriter,
     lock: Option<HostLock>,
+    /// Whether the PowerShell tray runs ([`powershell_tray_running`]; tests
+    /// pass their own).
+    powershell_tray: fn() -> bool,
+    /// Whether the move of the data folder is done: until then the apps the
+    /// old host installed are in the old folders ([`discover`]).
+    pub moved: bool,
 }
 
 impl Bridge {
@@ -209,14 +260,34 @@ impl Bridge {
             ),
             old,
             lock: None,
+            powershell_tray: powershell_tray_running,
+            moved: true,
         }
+    }
+
+    /// The bridge, already holding the old host lock the move held (so no
+    /// old copy can take it in between).
+    pub fn with_lock(mut self, lock: Option<HostLock>) -> Bridge {
+        self.lock = lock;
+        self
+    }
+
+    /// The bridge with its own PowerShell tray check (tests).
+    pub fn with_powershell_check(mut self, check: fn() -> bool) -> Bridge {
+        self.powershell_tray = check;
+        self
     }
 
     /// Takes the old host lock if it is free. Only while it is held does the
     /// bridge read the old folder and host its apps: an old copy that holds
-    /// it hosts them itself. Returns whether it is held. Never creates the
-    /// old folder.
+    /// it hosts them itself, and so does the PowerShell tray while it runs
+    /// (the lock is then let go). Returns whether it is held. Never creates
+    /// the old folder.
     pub fn try_lock(&mut self) -> std::io::Result<bool> {
+        if (self.powershell_tray)() {
+            self.lock = None;
+            return Ok(false);
+        }
         if self.lock.is_some() {
             return Ok(true);
         }
@@ -245,6 +316,12 @@ impl Bridge {
 
     /// What the log says while an old copy holds the old lock.
     pub fn held_message(&self) -> String {
+        if (self.powershell_tray)() {
+            return format!(
+                "The PowerShell N8 Tray runs ({POWERSHELL_TRAY_MUTEX}); its apps in {} are not hosted here until it exits",
+                self.old.modules.display()
+            );
+        }
         format!(
             "An earlier N8 Tray holds {}; its contract 2 apps are not hosted here until it exits",
             self.old.run.join("host.lock").display()

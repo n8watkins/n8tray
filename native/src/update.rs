@@ -551,7 +551,7 @@ pub fn test_fail_start(failed_before: u32) -> bool {
 /// after that step, as a crash would (exit code 99), so CI can check that the
 /// next start finishes the move. Other builds always go on, and do not
 /// contain the variable's name.
-pub fn migration_crash_hook() -> impl FnMut(traybay_core::migrate::data::Step) -> bool {
+pub fn migration_crash_hook() -> impl Fn(traybay_core::migrate::data::Step) -> bool + Send + Sync {
     #[cfg(feature = "test-updates")]
     let wanted = std::env::var("TRAYBAY_TEST_MIGRATION_CRASH").ok();
     move |step| {

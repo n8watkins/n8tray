@@ -124,7 +124,7 @@ fn reads_the_old_folder_and_the_new_one_wins() {
     std::fs::write(old.modules.join("moved.json"), manifest("moved", 3)).unwrap();
     std::fs::write(new_modules.join("hotkeys.json"), manifest("hotkeys", 3)).unwrap();
 
-    let bridged = discover(&old);
+    let bridged = discover(&old, true);
     assert_eq!(
         bridged.apps.keys().collect::<Vec<_>>(),
         ["hotkeys", "voicedock"]
@@ -214,6 +214,57 @@ fn the_bridge_holds_the_old_lock_and_writes_the_old_lease() {
     assert_eq!(lease["host"], "n8tray");
     assert_eq!(lease["hosting"], json!(["voicedock"]));
     assert_eq!(lease["pid"], 4242);
+}
+
+/// Until the move is done, the apps the old host installed are where it put
+/// them; after it, in Traybay's folders.
+#[test]
+fn installed_apps_are_in_the_old_folder_until_the_move_is_done() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = OldFolders::under(&dir.path().join("N8Tray"));
+    std::fs::create_dir_all(&old.modules).unwrap();
+    let mut m: Value = serde_json::from_str(&manifest("kit", 2)).unwrap();
+    m["installDir"] = json!("%N8TRAY_APPS%/kit/1.0.0");
+    std::fs::write(old.modules.join("kit.json"), m.to_string()).unwrap();
+    let before = discover(&old, false);
+    let dir_of = |d: &Discovery| d.apps["kit"].manifest.install_dir.clone().unwrap();
+    assert_eq!(
+        PathBuf::from(dir_of(&before)),
+        old.base.join("apps").join("kit").join("1.0.0")
+    );
+    assert_eq!(dir_of(&discover(&old, true)), "%TRAYBAY_APPS%/kit/1.0.0");
+    assert_eq!(
+        in_old(&old, "%TRAYBAY_TOOLS%\\t"),
+        Some(old.base.join("tools").join("t").display().to_string())
+    );
+    assert_eq!(in_old(&old, "C:/Apps/kit"), None);
+    assert_eq!(in_old(&old, "%LOCALAPPDATA%/kit"), None);
+}
+
+static POWERSHELL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// While the PowerShell tray runs, the bridge holds nothing and hosts
+/// nothing, as with an old copy holding the lock; when it is gone, the
+/// bridge takes the lock.
+#[test]
+fn the_powershell_tray_counts_as_an_old_host() {
+    use std::sync::atomic::Ordering;
+    let dir = tempfile::tempdir().unwrap();
+    let old = OldFolders::under(&dir.path().join("N8Tray"));
+    std::fs::create_dir_all(&old.base).unwrap();
+    let mut bridge = Bridge::new(old.clone(), 4242, Utc::now())
+        .with_powershell_check(|| POWERSHELL.load(Ordering::SeqCst));
+    POWERSHELL.store(true, Ordering::SeqCst);
+    assert!(!bridge.try_lock().unwrap());
+    assert!(bridge.held_message().contains(POWERSHELL_TRAY_MUTEX));
+    assert!(!bridge.tick(Utc::now(), &["x".into()]).unwrap());
+    POWERSHELL.store(false, Ordering::SeqCst);
+    assert!(bridge.try_lock().unwrap());
+    // It starts again while the bridge hosts: the lock is let go.
+    POWERSHELL.store(true, Ordering::SeqCst);
+    assert!(!bridge.try_lock().unwrap());
+    assert!(!bridge.active());
+    assert!(crate::lease::HostLock::acquire(&old.run).unwrap().is_some());
 }
 
 #[test]

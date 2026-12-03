@@ -91,6 +91,23 @@ pub struct Started {
     pub start_first: Vec<String>,
     /// Lines for Details (`Options::notices`).
     pub notices: Vec<Problem>,
+    /// Step 4 is the host's: the apps' folders still have to move
+    /// (`data::Outcome::MovePending`).
+    pub move_pending: bool,
+    /// The old host lock the move held, for the bridge to keep.
+    pub old_lock: crate::host::OldLock,
+}
+
+/// What [`first_start_with`] asks of the system; tests pass their own.
+pub struct Checks<'a> {
+    /// Step hook of [`data::run`] (`TRAYBAY_TEST_MIGRATION_CRASH`).
+    pub after: &'a mut dyn FnMut(data::Step) -> bool,
+    /// Asks old copies to exit; false when one still runs.
+    pub old_copies_gone: &'a mut dyn FnMut(&OldFolders) -> bool,
+    /// Whether the PowerShell tray runs (`legacy::powershell_tray_running`).
+    pub powershell_tray: &'a dyn Fn() -> bool,
+    /// Removes the old sign-in value ([`install::sign_in`]).
+    pub sign_in: &'a mut dyn FnMut(),
 }
 
 /// Runs the first-start migration for `folders` (every start; it does
@@ -100,38 +117,73 @@ pub fn first_start(
     wait: Duration,
     after: &mut dyn FnMut(data::Step) -> bool,
 ) -> Started {
+    let isolated = folders.isolated;
+    first_start_with(
+        folders,
+        Checks {
+            after,
+            old_copies_gone: &mut |old| ask_old_copies_to_exit(old, wait),
+            powershell_tray: &crate::legacy::powershell_tray_running,
+            sign_in: &mut || {
+                if !isolated {
+                    install::sign_in();
+                }
+            },
+        },
+    )
+}
+
+/// [`first_start`] with its checks given. The old sign-in value goes only
+/// once Traybay has the user's settings (no old folder, or the copy done):
+/// while an old copy or the PowerShell tray keeps the move waiting, Traybay
+/// runs on default settings, and removing the value then would leave
+/// nothing to start at sign-in.
+pub fn first_start_with(folders: &Folders, checks: Checks<'_>) -> Started {
+    let Checks {
+        after,
+        old_copies_gone,
+        powershell_tray,
+        sign_in,
+    } = checks;
     let mut started = Started::default();
     let Some(old) = folders.bridge.clone() else {
         return started;
     };
-    // An old copy is asked to exit first: one started by hand after the move
-    // may have written its sign-in value again.
-    let gone = !old.exists() || ask_old_copies_to_exit(&old, wait);
-    if !folders.isolated {
-        install::sign_in();
-    }
     if !old.exists() {
+        sign_in();
         return started;
     }
-    if !gone {
+    // An old copy is asked to exit first: one started by hand after the move
+    // may have written its sign-in value again.
+    if !old_copies_gone(&old) {
         started.notices.push(waiting(&old));
         return started;
     }
-    match data::run(&old, folders, after) {
-        data::Outcome::Migrated { restart } => started.start_first = restart,
+    if powershell_tray() {
+        info!(
+            "The PowerShell N8 Tray runs ({}); Traybay starts without moving its files and tries again at the next start",
+            crate::legacy::POWERSHELL_TRAY_MUTEX
+        );
+        started.notices.push(waiting(&old));
+        return started;
+    }
+    let (outcome, lock) = data::run_holding(&old, folders, after);
+    started.old_lock = crate::host::OldLock::new(lock);
+    match outcome {
+        data::Outcome::Migrated { restart } => {
+            started.start_first = restart;
+            sign_in();
+        }
+        data::Outcome::MovePending => {
+            started.move_pending = true;
+            sign_in();
+        }
+        data::Outcome::Nothing | data::Outcome::AlreadyDone => sign_in(),
         data::Outcome::Waiting => started.notices.push(waiting(&old)),
-        data::Outcome::Failed(e) => started.notices.push(Problem {
-            file: old.base.clone(),
-            id: None,
-            kind: ProblemKind::Migration,
-            message: format!(
-                "Your N8 Tray files were not all moved to Traybay ({e}); Traybay tries again at the next start"
-            ),
-        }),
+        data::Outcome::Failed(e) => started.notices.push(not_moved(&old, &e)),
         data::Outcome::Interrupted(step) => {
             info!("The move stopped after {step:?} (test)");
         }
-        data::Outcome::Nothing | data::Outcome::AlreadyDone => {}
     }
     started
 }
@@ -142,5 +194,88 @@ fn waiting(old: &OldFolders) -> Problem {
         id: None,
         kind: ProblemKind::Migration,
         message: "An earlier N8 Tray is still running, so your settings and history were not moved to Traybay yet: close it (right-click its tray icon, Exit), then start Traybay again".into(),
+    }
+}
+
+/// The line in Details when a step of the move failed.
+pub fn not_moved(old: &OldFolders, error: &str) -> Problem {
+    Problem {
+        file: old.base.clone(),
+        id: None,
+        kind: ProblemKind::Migration,
+        message: format!(
+            "Your N8 Tray files were not all moved to Traybay ({error}); Traybay tries again at the next start"
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lease::HostLock;
+
+    fn run(folders: &Folders, gone: bool, powershell: bool) -> (Started, u32) {
+        let mut signed = 0;
+        let started = first_start_with(
+            folders,
+            Checks {
+                after: &mut |_| true,
+                old_copies_gone: &mut |_| gone,
+                powershell_tray: &move || powershell,
+                sign_in: &mut || signed += 1,
+            },
+        );
+        (started, signed)
+    }
+
+    fn homes() -> (tempfile::TempDir, Folders, OldFolders) {
+        let dir = tempfile::tempdir().unwrap();
+        let old = OldFolders::under(&dir.path().join("N8Tray"));
+        std::fs::create_dir_all(&old.run).unwrap();
+        std::fs::write(
+            old.base.join("settings.json"),
+            r#"{ "startup": { "launchAtSignIn": true } }"#,
+        )
+        .unwrap();
+        let mut folders = Folders::under(&dir.path().join("Traybay"));
+        folders.bridge = Some(old.clone());
+        (dir, folders, old)
+    }
+
+    /// While the move waits (an old copy holds the lock, will not exit, or
+    /// the PowerShell tray runs), the old sign-in value stays: Traybay has
+    /// no settings yet. Once the copy is done, it goes.
+    #[test]
+    fn the_old_sign_in_value_goes_only_once_the_settings_are_here() {
+        let (_dir, folders, old) = homes();
+        let held = HostLock::acquire(&old.run).unwrap().unwrap();
+        let (started, signed) = run(&folders, true, false);
+        assert_eq!(signed, 0, "old lock held");
+        assert_eq!(started.notices.len(), 1);
+        drop(held);
+        assert_eq!(
+            run(&folders, false, false).1,
+            0,
+            "an old copy will not exit"
+        );
+        assert_eq!(run(&folders, true, true).1, 0, "the PowerShell tray runs");
+        assert!(!folders.settings_file.exists());
+        let (started, signed) = run(&folders, true, false);
+        assert_eq!(signed, 1);
+        assert!(started.notices.is_empty());
+        assert!(started.old_lock.is_held(), "the lock goes to the bridge");
+        assert!(folders.settings_file.exists());
+        drop(started);
+        // Later starts: done, and the value is checked again (an old copy
+        // started by hand may have written it back).
+        assert_eq!(run(&folders, true, false).1, 1);
+    }
+
+    #[test]
+    fn no_old_folder_still_removes_the_old_value() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut folders = Folders::under(&dir.path().join("Traybay"));
+        folders.bridge = Some(OldFolders::under(&dir.path().join("N8Tray")));
+        assert_eq!(run(&folders, true, false).1, 1);
     }
 }
