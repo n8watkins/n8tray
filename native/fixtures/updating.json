@@ -903,7 +903,7 @@
       ]
     }
   },
-  "tooltip": "N8 Tray: Healthy\nRunning: N8 Hotkeys, VoiceDock\nN8 780 MB in all",
+  "tooltip": "Traybay: Healthy\nRunning: N8 Hotkeys, VoiceDock\nN8 780 MB in all",
   "legacyTray": false,
   "settings": {
     "launchAtSignIn": true,
@@ -915,12 +915,12 @@
     "windowHeight": "short",
     "windowHeightPx": 400,
     "error": null,
-    "file": "C:\\Users\\someone\\AppData\\Local\\N8Tray\\settings.json"
+    "file": "C:\\Users\\someone\\AppData\\Local\\Traybay\\settings.json"
   },
   "update": {
     "channel": "stable",
     "available": "0.3.0",
-    "url": "https://github.com/n8watkins/n8tray/releases/tag/v0.3.0",
+    "url": "https://github.com/n8watkins/traybay/releases/tag/v0.3.0",
     "checkedAt": null,
     "error": null,
     "install": "downloading",

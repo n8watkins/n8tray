@@ -23,8 +23,8 @@
 #   publish  uploads to the "beta" release; the only job that can write. Skipped
 #            by a dry run, which therefore leaves nothing published.
 #
-# What lands on the beta release: N8Tray_<version>_x64-setup.exe, its .sig,
-# N8Tray_<version>_SHA256SUMS.txt and feed-<version>.json (names that carry the
+# What lands on the beta release: Traybay_<version>_x64-setup.exe, its .sig,
+# Traybay_<version>_SHA256SUMS.txt and feed-<version>.json (names that carry the
 # version, so a published candidate is never replaced; the last is the lasting
 # record of this candidate's feed) and beta.json, the feed every installed copy
 # reads, the only file that is ever replaced. It is replaced last: a copy of the
@@ -36,7 +36,7 @@
 # The signature carries the signed version in its trusted comment
 # (`tauri signer sign --app-version`), which the native updater (n8-update)
 # requires and the Tauri updater of 0.6.x accepts. Its `file:` field is
-# N8Tray_<version>_x64-setup.exe (the stable Tauri bundle's is "N8 Tray_..."),
+# Traybay_<version>_x64-setup.exe (the stable Tauri bundle's is "Traybay_..."),
 # so a file name prefix check in the updater must accept both (D45).
 #
 # Publishing runs only from main, and only for a commit that is on main: the
@@ -77,7 +77,7 @@ env:
 jobs:
   check:
     name: The inputs
-    if: github.repository == 'n8watkins/n8tray'
+    if: github.repository == 'n8watkins/traybay'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -196,7 +196,7 @@ jobs:
           mv Cargo.toml.new Cargo.toml
           grep -n '^version = ' Cargo.toml | head -1
           grep -qx "version = \"$VERSION\"" Cargo.toml
-          # Brings the lock's entries for N8 Tray's own crates up to date; every
+          # Brings the lock's entries for Traybay's own crates up to date; every
           # other dependency stays as committed (as the Native job does).
           cargo fetch --manifest-path native/Cargo.toml
       # Skia's prebuilt binaries come from GitHub's release downloads, which fail
@@ -216,9 +216,9 @@ jobs:
       - name: The release build has no update test input and no WebView
         shell: pwsh
         run: |
-          $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("native\target\release\n8tray.exe"))
-          foreach ($marker in "n8-update: loopback-http test feature compiled in", "N8TRAY_TEST_FAIL_STARTS", "WebView2Loader") {
-            if ($text.Contains($marker)) { throw "n8tray.exe contains '$marker'" }
+          $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("native\target\release\traybay.exe"))
+          foreach ($marker in "n8-update: loopback-http test feature compiled in", "TRAYBAY_TEST_FAIL_STARTS", "WebView2Loader") {
+            if ($text.Contains($marker)) { throw "traybay.exe contains '$marker'" }
           }
       - name: Build the installer
         shell: pwsh
@@ -232,9 +232,9 @@ jobs:
             $nsis = 'C:\Program Files (x86)\NSIS\makensis.exe'
           }
           powershell -NoProfile -ExecutionPolicy Bypass -File native\installer\build-installer.ps1 `
-            -Exe native\target\release\n8tray.exe -Out rc-unsigned -Version $env:VERSION -Makensis $nsis
+            -Exe native\target\release\traybay.exe -Out rc-unsigned -Version $env:VERSION -Makensis $nsis
           if ($LASTEXITCODE -ne 0) { throw "build-installer.ps1 failed" }
-          $setup = "rc-unsigned\N8Tray_$($env:VERSION)_x64-setup.exe"
+          $setup = "rc-unsigned\Traybay_$($env:VERSION)_x64-setup.exe"
           if (-not (Test-Path $setup)) { throw "$setup was not built"; }
           Get-ChildItem rc-unsigned | Format-Table Name, Length
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -283,12 +283,12 @@ jobs:
           fi
           # The key and its password reach the CLI through the environment only
           # (never the command line); nothing here prints either.
-          app/ui/node_modules/.bin/tauri signer sign --app-version "$VERSION" "rc-unsigned/N8Tray_${VERSION}_x64-setup.exe" > /dev/null
+          app/ui/node_modules/.bin/tauri signer sign --app-version "$VERSION" "rc-unsigned/Traybay_${VERSION}_x64-setup.exe" > /dev/null
       # The key is out of the picture from here on; this is what the apps do,
       # against the key built into the app (this checkout's tauri.conf.json).
       - name: The signature verifies against the app's key
         run: |
-          setup="rc-unsigned/N8Tray_${VERSION}_x64-setup.exe"
+          setup="rc-unsigned/Traybay_${VERSION}_x64-setup.exe"
           node scripts/verify-updater-signature.mjs --file "$setup" --sig "$setup.sig" \
             --pubkey-conf app/src-tauri/tauri.conf.json --version "$VERSION"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -325,10 +325,10 @@ jobs:
           app/ui/node_modules/.bin/tauri signer generate --ci -w "$RUNNER_TEMP/throwaway.key" > /dev/null
           jq -n --arg pubkey "$(cat "$RUNNER_TEMP/throwaway.key.pub")" '{plugins: {updater: {pubkey: $pubkey}}}' > rc-unsigned/pubkey-conf.json
           TAURI_SIGNING_PRIVATE_KEY="$(cat "$RUNNER_TEMP/throwaway.key")" TAURI_SIGNING_PRIVATE_KEY_PASSWORD="" \
-            app/ui/node_modules/.bin/tauri signer sign --app-version "$VERSION" "rc-unsigned/N8Tray_${VERSION}_x64-setup.exe" > /dev/null
+            app/ui/node_modules/.bin/tauri signer sign --app-version "$VERSION" "rc-unsigned/Traybay_${VERSION}_x64-setup.exe" > /dev/null
       - name: The signature verifies against the throwaway public key
         run: |
-          setup="rc-unsigned/N8Tray_${VERSION}_x64-setup.exe"
+          setup="rc-unsigned/Traybay_${VERSION}_x64-setup.exe"
           node scripts/verify-updater-signature.mjs --file "$setup" --sig "$setup.sig" \
             --pubkey-conf rc-unsigned/pubkey-conf.json --version "$VERSION"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -363,14 +363,14 @@ jobs:
           SHA: ${{ needs.check.outputs.sha }}
           REAL: ${{ needs.check.outputs.real }}
         run: |
-          setup="N8Tray_${VERSION}_x64-setup.exe"
+          setup="Traybay_${VERSION}_x64-setup.exe"
           # A real run checks against the key in this checkout's tauri.conf.json;
           # a dry run against the throwaway key's public half.
           conf=rc-in/pubkey-conf.json
           if [ "$REAL" = "true" ]; then conf=app/src-tauri/tauri.conf.json; fi
           mkdir rc-files rc-feed
           cp "rc-in/$setup" "rc-in/$setup.sig" rc-files/
-          (cd rc-files && sha256sum -- "$setup" > "N8Tray_${VERSION}_SHA256SUMS.txt" && cat "N8Tray_${VERSION}_SHA256SUMS.txt")
+          (cd rc-files && sha256sum -- "$setup" > "Traybay_${VERSION}_SHA256SUMS.txt" && cat "Traybay_${VERSION}_SHA256SUMS.txt")
           node scripts/verify-updater-signature.mjs --file "rc-files/$setup" --sig "rc-files/$setup.sig" \
             --pubkey-conf "$conf" --version "$VERSION"
           printf 'Release candidate %s of the native shell, built from commit %s.\n' "$VERSION" "$SHA" > notes.md

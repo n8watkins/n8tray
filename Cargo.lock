@@ -2607,8 +2607,6 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "gdk",
- "n8tray-core",
- "n8tray-platform",
  "serde",
  "serde_json",
  "tauri",
@@ -2619,63 +2617,8 @@ dependencies = [
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
-]
-
-[[package]]
-name = "n8tray-contract"
-version = "0.6.0"
-dependencies = [
- "chrono",
- "jsonschema",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "n8tray-core"
-version = "0.6.0"
-dependencies = [
- "chrono",
- "dunce",
- "globset",
- "n8tray-contract",
- "n8tray-platform",
- "notify",
- "semver",
- "serde",
- "serde_json",
- "tempfile",
- "tracing",
- "ts-rs",
- "ureq",
-]
-
-[[package]]
-name = "n8tray-fake-module"
-version = "0.6.0"
-dependencies = [
- "chrono",
- "clap",
- "getrandom 0.4.3",
- "n8tray-contract",
- "serde",
- "serde_json",
- "sysinfo",
- "tempfile",
- "tiny_http",
-]
-
-[[package]]
-name = "n8tray-platform"
-version = "0.6.0"
-dependencies = [
- "chrono",
- "libc",
- "sysinfo",
- "tempfile",
- "windows",
- "windows-sys 0.61.2",
- "winreg",
+ "traybay-core",
+ "traybay-platform",
 ]
 
 [[package]]
@@ -5291,6 +5234,53 @@ dependencies = [
  "jsonschema",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "traybay-core"
+version = "0.6.0"
+dependencies = [
+ "chrono",
+ "dunce",
+ "globset",
+ "notify",
+ "semver",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tracing",
+ "traybay-contract",
+ "traybay-platform",
+ "ts-rs",
+ "ureq",
+]
+
+[[package]]
+name = "traybay-fake-module-v2"
+version = "0.6.0"
+dependencies = [
+ "chrono",
+ "clap",
+ "getrandom 0.4.3",
+ "serde",
+ "serde_json",
+ "sysinfo",
+ "tempfile",
+ "tiny_http",
+ "traybay-contract",
+]
+
+[[package]]
+name = "traybay-platform"
+version = "0.6.0"
+dependencies = [
+ "chrono",
+ "libc",
+ "sysinfo",
+ "tempfile",
+ "windows",
+ "windows-sys 0.61.2",
+ "winreg",
 ]
 
 [[package]]

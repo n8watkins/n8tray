@@ -2,8 +2,8 @@
 
 export type MemoryView = { 
 /**
- * N8 Tray plus every hosted app, in MiB. The PC's own memory is not
- * N8 Tray's to show (D34).
+ * Traybay plus every hosted app, in MiB. The PC's own memory is not
+ * Traybay's to show (D34).
  */
 n8Mb: number, 
 /**

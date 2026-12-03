@@ -2,8 +2,8 @@
 
 use std::sync::{Arc, Mutex};
 
-use n8tray_core::host::{Command, HostHandle};
-use n8tray_core::model::HostSnapshot;
+use traybay_core::host::{Command, HostHandle};
+use traybay_core::model::HostSnapshot;
 use tauri::{AppHandle, Manager};
 
 #[derive(Default)]

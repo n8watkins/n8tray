@@ -216,7 +216,7 @@ export const busy: HostSnapshot = {
   apps: [leadscraper, hotkeys, voicedock, commentary],
   problems: [],
   tray: tray(true),
-  // As the host writes it (crates/n8tray-core/tests/native_fixtures.rs checks every fixture's).
+  // As the host writes it (crates/traybay-core/tests/native_fixtures.rs checks every fixture's).
   tooltip: "N8 Tray: Needs attention\nRunning: Lead Scraper, N8 Hotkeys, VoiceDock\nN8 1.9 GB in all",
   legacyTray: false,
   settings,

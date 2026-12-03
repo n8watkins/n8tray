@@ -3,8 +3,8 @@
 
 use std::sync::OnceLock;
 
-use n8tray_core::model::LevelName;
-use n8tray_platform::theme::Taskbar;
+use traybay_core::model::LevelName;
+use traybay_platform::theme::Taskbar;
 use tauri::image::Image;
 
 /// The n8builds logo (white n, blue 8), for a dark taskbar.

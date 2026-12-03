@@ -8,7 +8,7 @@
 use std::rc::Rc;
 use std::time::Instant;
 
-use n8tray_core::model::{ActionKindView, ActionView, AppView, LevelName};
+use traybay_core::model::{ActionKindView, ActionView, AppView, LevelName};
 use slint::{Model, ModelRc, VecModel};
 
 use super::action::action_ui;
@@ -118,7 +118,7 @@ pub const SHOTS: &[super::router::Shot] = &[
 /// suggestion off them too (900 MB): seven values.
 #[cfg(debug_assertions)]
 fn stage_wrap(stage: &mut super::router::Stage) {
-    use n8tray_core::model::{ActionKindView, ActionView};
+    use traybay_core::model::{ActionKindView, ActionView};
     let app = voicedock(stage);
     let action = |id: &str, label: &str, per_component: bool| ActionView {
         id: id.into(),
@@ -190,7 +190,7 @@ fn stage_full(stage: &mut super::router::Stage) {
         "Voices were moved to D:\\voices".into(),
         "Update the engine before the next session".into(),
     ];
-    app.gpu = Some(n8tray_core::model::GpuView {
+    app.gpu = Some(traybay_core::model::GpuView {
         mem_mb: Some(2048.0),
         percent: Some(37.0),
         source: "measured".into(),
@@ -419,7 +419,7 @@ pub fn memory_choices(app: &AppView) -> Vec<PanelMemoryChoice> {
     values
         .into_iter()
         .map(|mb| {
-            let text = n8tray_core::alerts::mb_text(mb as f64);
+            let text = traybay_core::alerts::mb_text(mb as f64);
             let suggested = app.suggested_warning_mb == Some(mb);
             PanelMemoryChoice {
                 mb: mb.min(i32::MAX as u32) as i32,
@@ -727,7 +727,7 @@ mod tests {
     #[test]
     fn gpu_and_notes_are_said_as_today() {
         let mut vd = app("busy", "voicedock");
-        vd.gpu = Some(n8tray_core::model::GpuView {
+        vd.gpu = Some(traybay_core::model::GpuView {
             mem_mb: Some(2048.0),
             percent: Some(37.0),
             source: "measured".into(),

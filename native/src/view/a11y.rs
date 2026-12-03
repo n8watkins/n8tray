@@ -232,10 +232,10 @@ fn the_panels_pinned_switch_has_a_name_and_a_state() {
     }
 }
 
-/// Prints the tree of every shot: `N8TRAY_A11Y_DUMP=1 cargo test a11y_dump -- --nocapture`.
+/// Prints the tree of every shot: `TRAYBAY_A11Y_DUMP=1 cargo test a11y_dump -- --nocapture`.
 #[test]
 fn a11y_dump() {
-    if std::env::var_os("N8TRAY_A11Y_DUMP").is_none() {
+    if std::env::var_os("TRAYBAY_A11Y_DUMP").is_none() {
         return;
     }
     for (name, view, shots) in VIEWS {
@@ -275,14 +275,14 @@ fn a11y_dump() {
 #[cfg(windows)]
 #[allow(
     unsafe_code,
-    reason = "a test client of UI Automation's COM interfaces; the product's OS calls are in n8tray-platform (D11)"
+    reason = "a test client of UI Automation's COM interfaces; the product's OS calls are in traybay-platform (D11)"
 )]
 mod uia {
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
 
     use i_slint_backend_testing::{AccessibleRole, ElementRoot};
-    use n8tray_core::model::HostSnapshot;
+    use traybay_core::model::HostSnapshot;
     use slint::ComponentHandle;
     use windows::Win32::System::Com::{
         CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
@@ -476,7 +476,7 @@ mod uia {
 
     #[test]
     fn the_live_ui_automation_tree_names_every_control() {
-        let owner = n8tray_platform::window::create_owner();
+        let owner = traybay_platform::window::create_owner();
         slint::BackendSelector::new()
             .backend_name("winit".into())
             .renderer_name("software".into())

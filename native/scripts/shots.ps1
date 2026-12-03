@@ -1,18 +1,18 @@
 # Takes tight screenshots of the native shell's window, one start per case.
 # Modelled on Pulse's scripts/shots.ps1. It sends no keys, makes no clicks,
-# never takes the focus (N8TRAY_NO_ACTIVATE), never touches the clipboard and
+# never takes the focus (TRAYBAY_NO_ACTIVATE), never touches the clipboard and
 # never captures the screen: the picture comes from PrintWindow on the window
 # handle of the process it started, and a blank result is an error, not a
 # reason to grab the screen. Every start gets a home of its own under -Out
-# (N8TRAY_HOME, so the installed N8 Tray's folder is never used) with three
+# (TRAYBAY_HOME, so the installed Traybay's folder is never used) with three
 # stand-in apps made from the conformance kit's fake module, so nothing
 # personal is ever shown. It stops only what it started: the tray by its
 # process id and the stand-in apps by where their exe is (inside -Out).
 #
-# -CasesFile is a JSON file: [{"name": "dark", "env": {"N8TRAY_THEME": "dark"}}, ...]
+# -CasesFile is a JSON file: [{"name": "dark", "env": {"TRAYBAY_THEME": "dark"}}, ...]
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File native\scripts\shots.ps1 `
-#     -Exe <native\target\release\n8tray.exe> -Fake <n8tray-fake-module.exe> -Icons spec\examples\icons `
+#     -Exe <native\target\release\traybay.exe> -Fake <traybay-fake-module.exe> -Icons spec\examples\icons `
 #     -Out <folder inside the agent scratch folder> -CasesFile <cases.json>
 param(
   [Parameter(Mandatory)] [string]$Exe,
@@ -28,7 +28,7 @@ $out = (Resolve-Path $Out).Path
 $exe = (Resolve-Path $Exe).Path
 $fakeExe = (Resolve-Path $Fake).Path
 $icons = (Resolve-Path $Icons).Path
-$copy = Join-Path $out "bin\n8tray-shot-copy.exe"
+$copy = Join-Path $out "bin\traybay-shot-copy.exe"
 New-Item -ItemType Directory -Force (Split-Path $copy) | Out-Null
 Copy-Item $exe $copy -Force
 
@@ -108,7 +108,7 @@ foreach ($case in $caseList) {
     $args = @("--id", $a.id, "--interval-seconds", "1", "--exit-after-seconds", "300", "--summary", $a.summary)
     if ($a.http) {
       $port = Free-Port
-      $status = @{ type = "http"; url = "http://127.0.0.1:$port/n8/v2/status"; intervalSeconds = 1; timeoutMs = 1000 }
+      $status = @{ type = "http"; url = "http://127.0.0.1:$port/traybay/v3/status"; intervalSeconds = 1; timeoutMs = 1000 }
       $args = @("--status", "http", "--port", "$port") + $args
       $stop = @{ type = "http"; graceSeconds = 5 }
     } else {
@@ -116,24 +116,24 @@ foreach ($case in $caseList) {
       $args = @("--status", "file") + $args
       $stop = @{ type = "terminate"; graceSeconds = 5 }
     }
-    $m = [ordered]@{ contract = 2; id = $a.id; name = $a.name; version = "1.0.0"; group = $a.group; icon = "icon.svg"; installDir = $dir; status = $status; run = @{ program = "app.exe"; args = $args; stop = $stop }; autoStartDefault = $true }
+    $m = [ordered]@{ contract = 3; id = $a.id; name = $a.name; version = "1.0.0"; group = $a.group; icon = "icon.svg"; installDir = $dir; status = $status; run = @{ program = "app.exe"; args = $args; stop = $stop }; autoStartDefault = $true }
     Utf8 (Join-Path $home8 "modules\$($a.id).json") ($m | ConvertTo-Json -Depth 6)
   }
   $keys = @()
   foreach ($prop in $case.env.PSObject.Properties) { Set-Item "env:$($prop.Name)" ([string]$prop.Value); $keys += $prop.Name }
-  $env:N8TRAY_HOME = $home8
-  $env:N8TRAY_NO_ACTIVATE = "1"
+  $env:TRAYBAY_HOME = $home8
+  $env:TRAYBAY_NO_ACTIVATE = "1"
   $proc = $null
   try {
     $proc = Start-Process $copy -ArgumentList "--show" -PassThru
   } finally {
-    foreach ($k in $keys + @("N8TRAY_HOME", "N8TRAY_NO_ACTIVATE")) { Remove-Item "env:$k" -ErrorAction SilentlyContinue }
+    foreach ($k in $keys + @("TRAYBAY_HOME", "TRAYBAY_NO_ACTIVATE")) { Remove-Item "env:$k" -ErrorAction SilentlyContinue }
   }
   try {
     $h = [IntPtr]::Zero
     $end = (Get-Date).AddSeconds(45)
     while ((Get-Date) -lt $end -and $h -eq [IntPtr]::Zero) {
-      $h = [W]::Find([uint32]$proc.Id, "N8 Tray")
+      $h = [W]::Find([uint32]$proc.Id, "Traybay")
       if ($h -eq [IntPtr]::Zero) { Start-Sleep -Milliseconds 200 }
     }
     if ($h -eq [IntPtr]::Zero) { Write-Output "no window for $name"; continue }

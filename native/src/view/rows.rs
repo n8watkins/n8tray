@@ -6,7 +6,7 @@
 
 use std::time::Instant;
 
-use n8tray_core::model::{ActionKindView, AppView, LevelName};
+use traybay_core::model::{ActionKindView, AppView, LevelName};
 use slint::{Image, Model, SharedString};
 
 use super::action::action_ui;

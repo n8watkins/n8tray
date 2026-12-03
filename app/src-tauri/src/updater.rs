@@ -6,9 +6,9 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use n8tray_core::host::Command;
-use n8tray_core::settings::Channel;
-use n8tray_core::update::{self, Install};
+use traybay_core::host::Command;
+use traybay_core::settings::Channel;
+use traybay_core::update::{self, Install};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_updater::UpdaterExt;
 use tracing::info;
@@ -91,7 +91,7 @@ async fn run(app: &AppHandle, feeds: Vec<String>, quiet_if_current: bool) -> Res
         if quiet_if_current {
             info!(
                 "No newer N8 Tray than {} in {feed}; nothing to install",
-                n8tray_core::VERSION
+                traybay_core::VERSION
             );
             // Back from the Downloading state reported at the start.
             report(app, Install::Idle);

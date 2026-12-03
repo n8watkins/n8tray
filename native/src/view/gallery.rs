@@ -1,8 +1,8 @@
 //! The widget gallery (`ui/gallery.slint`), only in debug and test builds:
 //!
-//! - `n8tray-native --gallery` opens it in a window, to look at every widget
+//! - `traybay-native --gallery` opens it in a window, to look at every widget
 //!   in every state (its Theme links switch light, dark and High Contrast);
-//! - `n8tray-native --gallery-png <folder> [--scale <n>]` renders each
+//! - `traybay-native --gallery-png <folder> [--scale <n>]` renders each
 //!   family (widgets, and each view on a fixture) in each theme to PNG
 //!   files, with the software renderer and no window at all;
 //! - its tests compare each family with its golden images in
@@ -13,7 +13,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::Instant;
 
-use n8tray_core::model::HostSnapshot;
+use traybay_core::model::HostSnapshot;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Platform, WindowAdapter};
 use slint::{ComponentHandle, ModelRc, PlatformError, Rgb8Pixel, SharedString, VecModel};
@@ -109,7 +109,7 @@ fn example_icons(snapshot: &mut HostSnapshot) {
 }
 
 /// Fills the gallery's drawings from the busy fixture (VoiceDock's, Lead
-/// Scraper's and N8 Hotkeys' sparklines, N8 Tray's own, VoiceDock's chart)
+/// Scraper's and N8 Hotkeys' sparklines, Traybay's own, VoiceDock's chart)
 /// and each view's page through the view's own `fill`.
 fn fill(ui: &Gallery) {
     let snapshot = busy();
@@ -351,9 +351,9 @@ fn show() -> Result<(), PlatformError> {
     let ui = Gallery::new()?;
     fill(&ui);
     let choice = theme::choose(
-        std::env::var("N8TRAY_THEME").ok().as_deref(),
+        std::env::var("TRAYBAY_THEME").ok().as_deref(),
         None,
-        n8tray_platform::contrast::high_contrast(),
+        traybay_platform::contrast::high_contrast(),
     );
     theme::apply(&ui.theme(), &choice);
     ui.run()
@@ -559,7 +559,7 @@ pub mod tests {
     //! channel), so anti-aliasing that differs between machines passes and a
     //! moved, resized or recoloured part fails. Each family has its own
     //! folder, `native/tests/goldens/<family>/<theme>.png`; refresh them with
-    //! `N8TRAY_UPDATE_GOLDENS=1 cargo test` (or `N8TRAY_UPDATE_GOLDENS=view-hub`
+    //! `TRAYBAY_UPDATE_GOLDENS=1 cargo test` (or `TRAYBAY_UPDATE_GOLDENS=view-hub`
     //! for one family). A failed comparison writes the picture and a
     //! difference image to `target/golden-diffs` (CI uploads them).
     use std::path::PathBuf;
@@ -602,7 +602,7 @@ pub mod tests {
     }
 
     fn diffs() -> PathBuf {
-        std::env::var_os("N8TRAY_GOLDEN_DIFFS")
+        std::env::var_os("TRAYBAY_GOLDEN_DIFFS")
             .map(PathBuf::from)
             .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("target/golden-diffs"))
     }
@@ -635,10 +635,10 @@ pub mod tests {
     }
 
     /// Compares one picture with its golden image at `path` (or writes it
-    /// there when `N8TRAY_UPDATE_GOLDENS` names its folder or is 1); says
+    /// there when `TRAYBAY_UPDATE_GOLDENS` names its folder or is 1); says
     /// what failed. `name` names the picture in the report and the diffs.
     fn check(name: &str, folder: &str, path: &Path, actual: &Picture) -> Option<String> {
-        let update = std::env::var("N8TRAY_UPDATE_GOLDENS").ok();
+        let update = std::env::var("TRAYBAY_UPDATE_GOLDENS").ok();
         if update.as_deref().is_some_and(|u| u == "1" || u == folder) {
             actual.write_png(path).unwrap();
             return None;
@@ -699,7 +699,7 @@ pub mod tests {
         }
         assert!(
             failures.is_empty(),
-            "{}\nThe pictures are in {}; if the change is meant, refresh with N8TRAY_UPDATE_GOLDENS=1 (or =<folder>)",
+            "{}\nThe pictures are in {}; if the change is meant, refresh with TRAYBAY_UPDATE_GOLDENS=1 (or =<folder>)",
             failures.join("\n"),
             diffs().display()
         );
@@ -957,7 +957,7 @@ pub mod tests {
     fn a_shots_stage_changes_only_its_own_copy() {
         fn stage(s: &mut Stage) {
             s.snapshot.apps[0].name = "A very long name for a staged app".into();
-            s.warnings.push(n8tray_core::model::WarningView {
+            s.warnings.push(traybay_core::model::WarningView {
                 at: "18:02".into(),
                 level: "warn".into(),
                 message: "VoiceDock did not answer".into(),
@@ -1016,7 +1016,7 @@ pub mod tests {
         assert!(apps.len() >= 3);
         let mut confirms = Confirms::default();
         let now = Instant::now();
-        let rows_of = |apps: &[n8tray_core::model::AppView], c: &Confirms| -> Vec<RowData> {
+        let rows_of = |apps: &[traybay_core::model::AppView], c: &Confirms| -> Vec<RowData> {
             apps.iter()
                 .map(|a| rows::row_data(a, slint::Image::default(), c, false, now))
                 .collect()
@@ -1095,7 +1095,7 @@ pub mod tests {
             .cloned()
             .collect();
         assert!(all.len() >= 3);
-        let rows_of = |apps: &[n8tray_core::model::AppView]| -> Vec<RowData> {
+        let rows_of = |apps: &[traybay_core::model::AppView]| -> Vec<RowData> {
             apps.iter()
                 .map(|a| {
                     rows::row_data(

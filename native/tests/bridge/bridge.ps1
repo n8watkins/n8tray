@@ -1,5 +1,5 @@
 # The update bridge on a Windows runner (CI's "Bridge (Windows)" job;
-# docs/NATIVE-SWITCH.md, "The update bridge"): a real N8 Tray 0.6.0, built
+# docs/NATIVE-SWITCH.md, "The update bridge"): a real Traybay 0.6.0, built
 # from its tag, updates to the native shell through its own Tauri updater, and
 # the native shell goes back to the Tauri app the same way. Every setup is
 # signed with one throwaway key that every build here trusts, and the feed is
@@ -7,7 +7,7 @@
 #
 #   0. 0.6.0 is installed (/S) and started once in its real folders, so it
 #      writes its sign-in entry as a user's copy does; then it runs in a test
-#      home (N8TRAY_HOME) with a fake app it starts and hosts.
+#      home (TRAYBAY_HOME) with a fake app it starts and hosts.
 #   1. Old to new: Install in 0.6.0's window (WebDriver) takes the native
 #      setup (Native1) through the Tauri updater.
 #   2. Safe mode: the native shell (a test build) fails its first two starts;
@@ -20,8 +20,8 @@
 #      runs it (no flags), every page it shows is recorded and answered with
 #      its default, then the same checks.
 #
-# After each step: one n8tray.exe runs from %LOCALAPPDATA%\N8 Tray and it is
-# the expected shell and version; Installed apps has exactly one N8 Tray entry
+# After each step: one traybay.exe runs from %LOCALAPPDATA%\Traybay and it is
+# the expected shell and version; Installed apps has exactly one Traybay entry
 # with that version, and the install (both registry keys, the shortcuts with
 # their AppUserModelID, the folder's files) equals 0.6.0's own; the fake app
 # kept its pid and is hosted again; the lease's longest gap during the step is
@@ -30,27 +30,27 @@
 #
 # With -RealHome (CI's "Bridge, real home (Windows)" job, lane switch, D47)
 # nothing runs in a test home: 0.6.0 and the native shell use the user's real
-# folders (%LOCALAPPDATA%\N8Tray), as on a user's PC, and only the feed is the
-# runner's (N8TRAY_UPDATE_FEED). It runs step 1 alone, then checks what only
+# folders (%LOCALAPPDATA%\Traybay), as on a user's PC, and only the feed is the
+# runner's (TRAYBAY_UPDATE_FEED). It runs step 1 alone, then checks what only
 # the real home does:
 #
 #   R1. Start at sign-in: the native shell writes the sign-in entry exactly as
 #       0.6.0 did (turned off and on again through its own window).
-#   R2. The Tauri window's WebView data (%LOCALAPPDATA%\com.n8watkins.n8tray)
+#   R2. The Tauri window's WebView data (%LOCALAPPDATA%\dev.n8builds.traybay)
 #       is gone and the native log says what it deleted.
 #   R3. A notification goes out as the installer's AppUserModelID, the one on
-#       the Start menu shortcut (com.n8watkins.n8tray), never the test one.
+#       the Start menu shortcut (dev.n8builds.traybay), never the test one.
 #   R4. The PowerShell tray's mutex (D13) makes the host watch only, and its
 #       end makes it take over again.
 #   R5. An app the native host starts sees the real runtime folder: no
-#       N8TRAY_RUN_DIR from the host, so the fake app writes its status into
-#       %LOCALAPPDATA%\N8Tray\run and is hosted.
+#       TRAYBAY_RUN_DIR from the host, so the fake app writes its status into
+#       %LOCALAPPDATA%\Traybay\run and is hosted.
 #   R6. A copy of the 0.6.0 Tauri app that still runs is asked to exit when
 #       the native shell starts, which then hosts, with the sign-in entry
 #       byte-identical to 0.6.0's again (the old copy may point it at itself).
 #
 # The native exe is told from the Tauri one by its version details
-# (InternalName n8tray-native), which a release build has too.
+# (InternalName traybay-native), which a release build has too.
 #
 # Installs the real product name: CI runners only (CI=true and
 # GITHUB_ACTIONS). Never on a PC someone is using.
@@ -59,7 +59,7 @@
 #     -OldSetup <0.6.0 setup> -OldVersion 0.6.0 `
 #     -Native1 <setup> -Native1Version 0.7.0 -Native2 <setup> -Native2Version 0.7.1 `
 #     -Tauri3 <setup> -Tauri3Version 0.7.2 -Native4 <setup> -Native4Version 0.7.3 `
-#     -Fake <n8tray-fake-module.exe> -NativeDriver <msedgedriver.exe> -Out bridge
+#     -Fake <traybay-fake-module.exe> -NativeDriver <msedgedriver.exe> -Out bridge
 #   powershell ... bridge.ps1 -RealHome -OldSetup <0.6.0 setup> -OldVersion 0.6.0 `
 #     -Native1 <setup> -Native1Version 0.7.0 -Fake <...> -NativeDriver <...> -Out bridge-real
 #   (each setup's signature is the file next to it, <setup>.sig)
@@ -82,7 +82,7 @@ param(
   [int]$Port = 8766
 )
 $ErrorActionPreference = "Stop"
-if ($env:CI -ne "true" -or -not $env:GITHUB_ACTIONS -or $env:RUNNER_ENVIRONMENT -ne "github-hosted") { throw "This test installs N8 Tray under its real name: GitHub-hosted runners only (CI=true, GITHUB_ACTIONS, RUNNER_ENVIRONMENT=github-hosted)." }
+if ($env:CI -ne "true" -or -not $env:GITHUB_ACTIONS -or $env:RUNNER_ENVIRONMENT -ne "github-hosted") { throw "This test installs Traybay under its real name: GitHub-hosted runners only (CI=true, GITHUB_ACTIONS, RUNNER_ENVIRONMENT=github-hosted)." }
 if (-not $RealHome) {
   foreach ($p in "Native2", "Native2Version", "Tauri3", "Tauri3Version", "Native4", "Native4Version") {
     if (-not (Get-Variable -Name $p -ValueOnly)) { throw "-$p is needed without -RealHome" }
@@ -90,24 +90,24 @@ if (-not $RealHome) {
 }
 # The test variables of an earlier run or of the runner's image would make
 # the real-home run a test-home one.
-foreach ($name in "N8TRAY_HOME", "N8TRAY_RUN_DIR", "N8TRAY_MODULES_DIR", "N8TRAY_UPDATE_FEED") {
+foreach ($name in "TRAYBAY_HOME", "TRAYBAY_RUN_DIR", "TRAYBAY_MODULES_DIR", "TRAYBAY_UPDATE_FEED") {
   if ([Environment]::GetEnvironmentVariable($name, "User") -or [Environment]::GetEnvironmentVariable($name, "Machine")) { throw "$name is set for the user or the machine: this test needs a fresh runner." }
   Remove-Item "env:$name" -ErrorAction SilentlyContinue
 }
 
-$product = "N8 Tray"
+$product = "Traybay"
 $publisher = "n8builds.dev"
-$aumid = "com.n8watkins.n8tray"
+$aumid = "dev.n8builds.traybay"
 $installDir = Join-Path $env:LOCALAPPDATA $product
-$exe = Join-Path $installDir "n8tray.exe"
+$exe = Join-Path $installDir "traybay.exe"
 $uninstRoot = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall"
 $uninstallKey = "$uninstRoot\$product"
 $runKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
 $startLink = Join-Path ([Environment]::GetFolderPath("Programs")) "$product.lnk"
-$webViewData = Join-Path $env:LOCALAPPDATA "com.n8watkins.n8tray"
-# The user's real N8 Tray folder. (Not "$realHome": PowerShell's names ignore
+$webViewData = Join-Path $env:LOCALAPPDATA "dev.n8builds.traybay"
+# The user's real Traybay folder. (Not "$realHome": PowerShell's names ignore
 # case, and that one is the -RealHome switch.)
-$userHome8 = Join-Path $env:LOCALAPPDATA "N8Tray"
+$userHome8 = Join-Path $env:LOCALAPPDATA "Traybay"
 foreach ($there in $uninstallKey, $installDir, $userHome8, $webViewData) {
   if (Test-Path $there) { throw "$there is already here: this test needs a fresh runner." }
 }
@@ -289,25 +289,25 @@ function Lease {
   }
 }
 
-# The n8tray.exe processes running from the install folder.
+# The traybay.exe processes running from the install folder.
 function Tray-Copies {
-  @(Get-CimInstance Win32_Process -Filter "Name = 'n8tray.exe'" |
+  @(Get-CimInstance Win32_Process -Filter "Name = 'traybay.exe'" |
     Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($installDir + "\", [StringComparison]::OrdinalIgnoreCase) })
 }
 function Fake-Processes {
   @(Get-CimInstance Win32_Process -Filter "Name = 'fakeapp.exe'" | Where-Object { $_.ExecutablePath -ieq $fakePath })
 }
-# The native shell's exe names itself n8tray-native in its version details
+# The native shell's exe names itself traybay-native in its version details
 # (native/build.rs), a release build as much as a test build; the Tauri app's
 # exe never does.
 function Is-Native-Exe($path) {
   if (-not (Test-Path -LiteralPath $path)) { return $false }
-  (Get-Item -LiteralPath $path).VersionInfo.InternalName -eq "n8tray-native"
+  (Get-Item -LiteralPath $path).VersionInfo.InternalName -eq "traybay-native"
 }
 function Installed-Is-Native { Is-Native-Exe $exe }
 function Installed-Version { (Get-ItemProperty -Path $uninstallKey -ErrorAction SilentlyContinue).DisplayVersion }
 
-# Every Installed-apps entry that names N8 Tray, for this user and the machine.
+# Every Installed-apps entry that names Traybay, for this user and the machine.
 function Installed-Entries {
   $roots = @(
     "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall",
@@ -456,7 +456,7 @@ function Stop-Tray {
     $p = Start-Process -FilePath $exe -ArgumentList "--exit" -PassThru
     $p.WaitForExit(30000) | Out-Null
   }
-  Wait-Until { @(Tray-Copies).Count -eq 0 } 45 "every copy of N8 Tray exited" | Out-Null
+  Wait-Until { @(Tray-Copies).Count -eq 0 } 45 "every copy of Traybay exited" | Out-Null
 }
 
 # ---- the lease, watched all along ---------------------------------------------
@@ -628,7 +628,7 @@ function Toggle-Native-Switch($label) {
   # rebuilds them; the window may have hidden on a focus change).
   $find = {
     param($pattern)
-    $h = @([BridgeWin]::Visible([uint32]$tray.ProcessId) | Where-Object { [BridgeWin]::Title($_) -eq "N8 Tray" }) | Select-Object -First 1
+    $h = @([BridgeWin]::Visible([uint32]$tray.ProcessId) | Where-Object { [BridgeWin]::Title($_) -eq "Traybay" }) | Select-Object -First 1
     if (-not $h) { return }
     foreach ($e in $UIA::FromHandle($h).FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)) {
       try { if ($e.Current.Name -match $pattern -and $e.Current.ControlType -eq [Windows.Automation.ControlType]::Button) { return $e } } catch {}
@@ -672,7 +672,7 @@ function Toggle-Native-Switch($label) {
 # ---- the checks after every step ---------------------------------------------
 function Check-Step($stage, [hashtable]$x) {
   $r = [ordered]@{}
-  $copies = Wait-Until { $c = @(Tray-Copies); if ($c.Count -eq 1) { , $c } } 60 "exactly one n8tray.exe runs from $installDir"
+  $copies = Wait-Until { $c = @(Tray-Copies); if ($c.Count -eq 1) { , $c } } 60 "exactly one traybay.exe runs from $installDir"
   $tray = @($copies)[0]
   $r.tray = "pid $($tray.ProcessId): $($tray.CommandLine)"
   $isNative = Installed-Is-Native
@@ -686,7 +686,7 @@ function Check-Step($stage, [hashtable]$x) {
   $r.hostVersion = $x.StatusVersion
 
   $entries = @(Installed-Entries)
-  if ($entries.Count -ne 1) { Fail "$stage Installed apps has $($entries.Count) N8 Tray entries: $($entries -join '; ')" }
+  if ($entries.Count -ne 1) { Fail "$stage Installed apps has $($entries.Count) Traybay entries: $($entries -join '; ')" }
   if ((Installed-Version) -ne $x.RegistryVersion) { Fail "$stage the Installed-apps entry says $(Installed-Version), not $($x.RegistryVersion)" }
   $r.installedApps = $entries[0]
   $script:installerLanguage = $null
@@ -738,7 +738,7 @@ function Check-Step($stage, [hashtable]$x) {
     $realNow = Get-RealHome
     if ($realNow -cne $script:realHomeBaseline) {
       Compare-Object ($script:realHomeBaseline -split "`n") ($realNow -split "`n") | ForEach-Object { Note ("  {0} {1}" -f $_.SideIndicator, $_.InputObject) }
-      Fail "$stage the real home %LOCALAPPDATA%\N8Tray changed (logs aside): a copy ran outside the test home"
+      Fail "$stage the real home %LOCALAPPDATA%\Traybay changed (logs aside): a copy ran outside the test home"
     }
     $r.realHome = "untouched"
   }
@@ -814,7 +814,7 @@ function Run-By-Hand($setup, $stage) {
     $pids = @([uint32]$p.Id)
     for ($i = 0; $i -lt $pids.Count; $i++) {
       $pids += @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($pids[$i])" |
-        Where-Object { $_.CreationDate -ge $setupStarted -and $_.Name -notmatch '^(conhost|n8tray|msedgewebview2)\.exe$' } |
+        Where-Object { $_.CreationDate -ge $setupStarted -and $_.Name -notmatch '^(conhost|traybay|msedgewebview2)\.exe$' } |
         ForEach-Object { [uint32]$_.ProcessId })
     }
     $handles = @($pids | ForEach-Object { [BridgeWin]::Visible($_) })
@@ -892,16 +892,16 @@ function Run-RealHome {
   # The Tauri exe, kept before the update replaces it: R6 runs it again.
   $tauriDir = Join-Path $Work "tauri-$OldVersion"
   New-Item -ItemType Directory -Force $tauriDir | Out-Null
-  $script:tauriCopy = Join-Path $tauriDir "n8tray.exe"
+  $script:tauriCopy = Join-Path $tauriDir "traybay.exe"
   Copy-Item -LiteralPath $exe $script:tauriCopy
   Note "Installed $product $OldVersion (Tauri) at $exe; home $home8"
 
   # Only the feed is the runner's; this process's children inherit it, and a
   # copy an installer starts through the shell gets it from the user's
   # environment (set and announced to Explorer; removed at the end).
-  $env:N8TRAY_UPDATE_FEED = $feedUrl
+  $env:TRAYBAY_UPDATE_FEED = $feedUrl
   $script:setUserEnv = $true
-  [Environment]::SetEnvironmentVariable("N8TRAY_UPDATE_FEED", $feedUrl, "User")
+  [Environment]::SetEnvironmentVariable("TRAYBAY_UPDATE_FEED", $feedUrl, "User")
 
   # The real home: settings with keys of every kind (one no build knows),
   # Notifications off (0.6.0's window turns them on), and a memory limit set
@@ -973,14 +973,14 @@ function Run-RealHome {
   Note "ok   R3 $($toast.Value.Trim())"
 
   # ---- R4. The PowerShell tray's mutex (D13) -------------------------------------------
-  $legacy = New-Object Threading.Mutex($false, "Local\N8Tray_SingleInstance")
+  $legacy = New-Object Threading.Mutex($false, "Local\Traybay_SingleInstance")
   try {
-    Wait-Until { (Log-Text) -match "The PowerShell N8 Tray runs: this host only watches" } 30 "the native host sees the PowerShell tray's mutex" | Out-Null
+    Wait-Until { (Log-Text) -match "The PowerShell Traybay runs: this host only watches" } 30 "the native host sees the PowerShell tray's mutex" | Out-Null
   } finally {
     $legacy.Dispose()
   }
-  Wait-Until { (Log-Text) -match "The PowerShell N8 Tray is gone: this host takes over" } 30 "the native host takes over when the mutex goes" | Out-Null
-  $results.steps["R4-legacy-check"] = "watched only while Local\N8Tray_SingleInstance existed, took over when it went"
+  Wait-Until { (Log-Text) -match "The PowerShell Traybay is gone: this host takes over" } 30 "the native host takes over when the mutex goes" | Out-Null
+  $results.steps["R4-legacy-check"] = "watched only while Local\Traybay_SingleInstance existed, took over when it went"
   Note "ok   R4 the PowerShell tray check runs in the real home"
 
   # ---- R5. The runtime folder an app the native host starts sees ------------------------
@@ -1001,7 +1001,7 @@ function Run-RealHome {
   Stop-Tray
   $script:tauriProc = Start-Process -FilePath $script:tauriCopy -PassThru
   Wait-Until { $l = Lease; $l -and $l.hostPid -eq $script:tauriProc.Id -and ([DateTimeOffset]::UtcNow - $l.heartbeat).TotalSeconds -lt 15 } 90 "the old Tauri copy hosts" | Out-Null
-  # It may point the sign-in entry at itself (another n8tray.exe is stale to
+  # It may point the sign-in entry at itself (another traybay.exe is stale to
   # it): recorded; the check below asserts the native shell's entry either way.
   $pointed = "left as it was"
   try { $pointed = Wait-Until { $v = Run-Value; if ($v -and $v -match [regex]::Escape($script:tauriCopy)) { "pointed at itself: $v" } } 20 "the old Tauri copy writes its own sign-in entry" } catch { Note "note: $($_.Exception.Message)" }
@@ -1009,7 +1009,7 @@ function Run-RealHome {
   $started = [DateTimeOffset]::UtcNow
   $n = Start-Process -FilePath $exe -PassThru
   Wait-Until { $script:tauriProc.HasExited } 30 "the old Tauri copy exits when the native shell asks" | Out-Null
-  Wait-Until { (Log-Text) -match "Asked the running N8 Tray \(the Tauri app\) to exit; it did" } 30 "the native log says it asked the Tauri copy to exit" | Out-Null
+  Wait-Until { (Log-Text) -match "Asked the running Traybay \(the Tauri app\) to exit; it did" } 30 "the native log says it asked the Tauri copy to exit" | Out-Null
   Wait-Until { (Native-Starts) -gt $nativeStarts } 60 "the native shell starts after the Tauri copy left" | Out-Null
   Check-Step "R6-tauri-copy-asked-to-exit" @{ Shell = "native"; RegistryVersion = $Native1Version; StatusVersion = $Native1Version; Since = $started; FirstPid = $n.Id }
   $results.steps["R6-tauri-copy-asked-to-exit"].oldCopy = "pid $($script:tauriProc.Id) exited with $($script:tauriProc.ExitCode) when asked; the sign-in entry it found: $pointed; the native shell's is byte-identical to 0.6.0's"
@@ -1018,7 +1018,7 @@ function Run-RealHome {
 # ---- the run ----------------------------------------------------------------------
 try {
   $already = @(Installed-Entries)
-  if ($already.Count -gt 0) { Fail "Installed apps already names N8 Tray: $($already -join '; '); this test needs a fresh runner" }
+  if ($already.Count -gt 0) { Fail "Installed apps already names Traybay: $($already -join '; '); this test needs a fresh runner" }
   $setups = if ($RealHome) { @($Native1) } else { @($Native1, $Native2, $Tauri3, $Native4) }
   foreach ($f in @($OldSetup, $Fake, $NativeDriver) + $setups) { if (-not (Test-Path -LiteralPath $f)) { Fail "missing: $f" } }
   foreach ($f in $setups) { if (-not (Test-Path -LiteralPath "$f.sig")) { Fail "missing signature: $f.sig" } }
@@ -1039,7 +1039,7 @@ try {
   }
 
   # ---- 0. 0.6.0, as a user has it ----------------------------------------------
-  Remove-Item env:N8TRAY_HOME, env:N8TRAY_UPDATE_FEED -ErrorAction SilentlyContinue
+  Remove-Item env:TRAYBAY_HOME, env:TRAYBAY_UPDATE_FEED -ErrorAction SilentlyContinue
   $script:ownsInstall = $true
   $p = Start-Process -FilePath $OldSetup -ArgumentList "/S" -PassThru
   if (-not $p.WaitForExit(180000)) { Fail "the 0.6.0 setup did not finish in 180 s" }
@@ -1076,11 +1076,11 @@ try {
   # whoever starts it: this process's children inherit the variables, and a
   # copy an installer starts through the shell gets them from the user's
   # environment (set and announced to Explorer; removed at the end).
-  $env:N8TRAY_HOME = $home8
-  $env:N8TRAY_UPDATE_FEED = $feedUrl
+  $env:TRAYBAY_HOME = $home8
+  $env:TRAYBAY_UPDATE_FEED = $feedUrl
   $script:setUserEnv = $true
-  [Environment]::SetEnvironmentVariable("N8TRAY_HOME", $home8, "User")
-  [Environment]::SetEnvironmentVariable("N8TRAY_UPDATE_FEED", $feedUrl, "User")
+  [Environment]::SetEnvironmentVariable("TRAYBAY_HOME", $home8, "User")
+  [Environment]::SetEnvironmentVariable("TRAYBAY_UPDATE_FEED", $feedUrl, "User")
 
   # The test home: settings with keys of every kind (one no build knows) and
   # one app, the conformance kit's fake module, that the host starts.
@@ -1119,7 +1119,7 @@ try {
   Set-Setting "updates.check" "false"
   Set-SettingsBaseline
   Publish $Native2Version $Native2
-  $env:N8TRAY_TEST_FAIL_STARTS = "2"
+  $env:TRAYBAY_TEST_FAIL_STARTS = "2"
   try {
     foreach ($n in 1, 2) {
       $c = Start-Process -FilePath $exe -PassThru
@@ -1138,11 +1138,11 @@ try {
     if ((Log-Text) -notmatch "Safe mode: installing the update") { Fail "safe mode did not install" }
     Wait-Until { @(Tray-Copies | Where-Object { $_.ProcessId -ne $thirdPid }).Count -eq 1 } 60 "the setup starts the native shell again" | Out-Null
     # The copy the setup starts is the new version: safe mode finds nothing newer.
-    Wait-Until { (Log-Text) -match "N8 Tray $([regex]::Escape($Native2Version)) started \(native shell" } 60 "the new copy runs $Native2Version" | Out-Null
+    Wait-Until { (Log-Text) -match "Traybay $([regex]::Escape($Native2Version)) started \(native shell" } 60 "the new copy runs $Native2Version" | Out-Null
     if ((Log-Text) -notmatch "Safe mode: no newer version; starting normally") { Fail "the new copy's safe mode did not find itself up to date" }
     Wait-Until { (Log-Text) -match "Started cleanly; the start counter is reset" } 90 "the new copy runs 30 s" | Out-Null
   } finally {
-    Remove-Item env:N8TRAY_TEST_FAIL_STARTS -ErrorAction SilentlyContinue
+    Remove-Item env:TRAYBAY_TEST_FAIL_STARTS -ErrorAction SilentlyContinue
   }
   # The host was stopped on purpose before the failing starts: no lease gap to hold here.
   Check-Step "2-safe-mode" @{ Shell = "native"; RegistryVersion = $Native2Version; StatusVersion = $Native2Version }
@@ -1189,7 +1189,7 @@ try {
   $byHand = Run-By-Hand $OldSetup "5-by-hand"
   $results.byHandPages = $byHand.pages
   if ($byHand.exitCode -ne 0) { Fail "the 0.6.0 installer run by hand exited with $($byHand.exitCode)" }
-  # Finish with "Run N8 Tray" checked starts it.
+  # Finish with "Run Traybay" checked starts it.
   Wait-Until { @(Tray-Copies).Count -eq 1 -and -not (Installed-Is-Native) } 60 "the installer starts 0.6.0 from its Finish page" | Out-Null
   # The uninstaller's close request: the native shell stops as on Exit and
   # its process is gone within about 5 s, so the uninstall page is short.
@@ -1198,7 +1198,7 @@ try {
   $asked = @([regex]::Matches($log, '(?m)^(\S+)\s+INFO\s+(An installer asks to close the app|The Windows session ends)[^\r\n]*stops as on Exit')) | Select-Object -Last 1
   if (-not $asked) { $asked = [regex]::Match("", "x") }
   if (-not $asked.Success) { Fail "5-by-hand the native log has no close request from the uninstaller" }
-  $exited = [regex]::Match($log.Substring($asked.Index), '(?m)^(\S+)\s+INFO\s+N8 Tray exited \(')
+  $exited = [regex]::Match($log.Substring($asked.Index), '(?m)^(\S+)\s+INFO\s+Traybay exited \(')
   if (-not $exited.Success) { Fail "5-by-hand the native shell logged no exit after the close request" }
   if ($log.Substring($asked.Index) -match 'did not stop within') { Fail "5-by-hand the native shell did not stop by itself after the close request" }
   $t1 = [DateTimeOffset]::Parse($asked.Groups[1].Value, [Globalization.CultureInfo]::InvariantCulture)
@@ -1236,10 +1236,10 @@ try {
     if (-not $u.WaitForExit(120000)) { Note "the final uninstall did not end in 120 s"; Stop-Process -Id $u.Id -Force -ErrorAction SilentlyContinue }
   }
   if ($script:setUserEnv) {
-    [Environment]::SetEnvironmentVariable("N8TRAY_HOME", $null, "User")
-    [Environment]::SetEnvironmentVariable("N8TRAY_UPDATE_FEED", $null, "User")
+    [Environment]::SetEnvironmentVariable("TRAYBAY_HOME", $null, "User")
+    [Environment]::SetEnvironmentVariable("TRAYBAY_UPDATE_FEED", $null, "User")
   }
-  Remove-Item env:N8TRAY_HOME, env:N8TRAY_UPDATE_FEED, env:N8TRAY_TEST_FAIL_STARTS -ErrorAction SilentlyContinue
+  Remove-Item env:TRAYBAY_HOME, env:TRAYBAY_UPDATE_FEED, env:TRAYBAY_TEST_FAIL_STARTS -ErrorAction SilentlyContinue
   $results | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $out "report.json")
 }
 if (-not $results.passed) { exit 1 }

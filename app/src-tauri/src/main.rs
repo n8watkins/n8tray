@@ -1,4 +1,4 @@
-//! N8 Tray: the tray icon, its menu and the window, around `n8tray-core`'s
+//! N8 Tray: the tray icon, its menu and the window, around `traybay-core`'s
 //! host. Rust owns every decision; the window only shows the host's snapshot
 //! and sends the few commands its capability allows.
 #![windows_subsystem = "windows"]
@@ -16,9 +16,9 @@ mod updater;
 
 use std::time::{Duration, Instant};
 
-use n8tray_core::folders::Folders;
-use n8tray_core::host::{self, Event, Options};
-use n8tray_platform::autostart;
+use traybay_core::folders::Folders;
+use traybay_core::host::{self, Event, Options};
+use traybay_platform::autostart;
 use tauri::{Emitter, Manager, RunEvent};
 use tracing::{error, info, warn};
 
@@ -100,7 +100,7 @@ fn main() {
     }));
 
     if let Some(source) = &args.import_settings {
-        match n8tray_core::settings::import_powershell_file(source.as_ref(), &folders.settings_file)
+        match traybay_core::settings::import_powershell_file(source.as_ref(), &folders.settings_file)
         {
             Ok(imported) => {
                 for note in imported.notes {
@@ -207,7 +207,7 @@ fn main() {
                     // Start-up touches far more memory than an idle tray keeps.
                     std::thread::spawn(|| {
                         std::thread::sleep(Duration::from_secs(30));
-                        n8tray_platform::memory::trim_own_working_set();
+                        traybay_platform::memory::trim_own_working_set();
                     });
                     if args.show {
                         hub::show(&handle, None, None);
@@ -220,7 +220,7 @@ fn main() {
                     }
                     info!(
                         "N8 Tray {} started{}",
-                        n8tray_core::VERSION,
+                        traybay_core::VERSION,
                         if args.autostart { " at sign-in" } else { "" }
                     );
                 }
@@ -255,7 +255,7 @@ fn main() {
 /// Whether no N8 Tray holds the host lock.
 fn host_is_free(folders: &Folders) -> bool {
     match &folders.run {
-        Some(run) => matches!(n8tray_core::lease::HostLock::acquire(run), Ok(Some(_))),
+        Some(run) => matches!(traybay_core::lease::HostLock::acquire(run), Ok(Some(_))),
         None => true,
     }
 }
@@ -263,7 +263,7 @@ fn host_is_free(folders: &Folders) -> bool {
 /// Waits for a process to exit (the copy that is restarting).
 fn wait_for_exit(pid: u32, limit: Duration) {
     let end = Instant::now() + limit;
-    let mut processes = n8tray_platform::process::Processes::new();
+    let mut processes = traybay_platform::process::Processes::new();
     while Instant::now() < end {
         let running = processes
             .snapshot()

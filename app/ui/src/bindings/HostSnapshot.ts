@@ -26,7 +26,7 @@ reason: string | null,
  */
 running: number, 
 /**
- * Apps in the hub (shown in N8 Tray, not hidden), pinned or not.
+ * Apps in the hub (shown in Traybay, not hidden), pinned or not.
  */
 total: number, 
 /**
@@ -56,6 +56,6 @@ pressure: LevelName, apps: Array<AppView>, problems: Array<ProblemView>, tray: T
  */
 tooltip: string, 
 /**
- * The PowerShell N8 Tray runs: this host only watches until it is replaced.
+ * The PowerShell Traybay runs: this host only watches until it is replaced.
  */
 legacyTray: boolean, settings: SettingsView, update: UpdateView, };

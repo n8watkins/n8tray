@@ -85,7 +85,7 @@ component Summary {
     }
 }
 
-// The title bar. The hub's has the N8 logo, "N8 Tray", the level pill and
+// The title bar. The hub's has the N8 logo, "Traybay", the level pill and
 // the summary; a panel's has Back, the app's small icon, its name (elided),
 // its pill and its `actions`; other views Back and their title.
 export component TitleBar {
@@ -169,7 +169,7 @@ export component TitleBar {
                 font-size: Theme.text-title;
                 font-weight: Theme.weight-bold;
                 height: 20px;
-                // The hub's "N8 Tray" never shortens (`white-space: nowrap`);
+                // The hub's "Traybay" never shortens (`white-space: nowrap`);
                 // a panel's app name does.
                 min-width: root.back ? 0px : self.preferred-width;
                 accessible-role: AccessibleRole.text;

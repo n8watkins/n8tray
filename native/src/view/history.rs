@@ -8,7 +8,7 @@
 
 use std::rc::Rc;
 
-use n8tray_core::model::HistoryView;
+use traybay_core::model::HistoryView;
 use slint::{Model, ModelRc, VecModel};
 
 use super::format;
@@ -23,7 +23,7 @@ use crate::ui::{HistorySection, HistoryState};
 /// the day files hold, since a picture has no host to read them.
 #[cfg(debug_assertions)]
 pub const SHOTS: &[super::router::Shot] = &[
-    // Every app shown in N8 Tray, then N8 Tray, over 24 hours (the short
+    // Every app shown in Traybay, then Traybay, over 24 hours (the short
     // window cuts it and scrolls).
     super::router::Shot {
         stage: Some(stage_recorded),
@@ -47,9 +47,9 @@ pub const SHOTS: &[super::router::Shot] = &[
         stage: Some(stage_recorded),
         ..super::router::Shot::of("app", "busy")
     },
-    // N8 Tray's own history.
+    // Traybay's own history.
     super::router::Shot {
-        app: "n8tray",
+        app: "traybay",
         stage: Some(stage_recorded),
         ..super::router::Shot::of("own", "busy")
     },
@@ -157,14 +157,14 @@ fn answered(section: &HistorySection, read: Option<&HistoryView>, range: Range) 
 }
 
 /// The sections to show: the apps `History.tsx` lists (`history_ids`), each
-/// with its name and icon, N8 Tray last.
+/// with its name and icon, Traybay last.
 fn sections(ctx: &mut Ctx, week: bool) -> Vec<HistorySection> {
     let of = of_id(ctx.app.unwrap_or(""));
     intent::history_ids(ctx.snapshot, &of)
         .into_iter()
         .map(|id| {
-            if id == "n8tray" {
-                return reading(&id, super::PRODUCT, icons::n8tray(), week);
+            if id == "traybay" {
+                return reading(&id, super::PRODUCT, icons::traybay(), week);
             }
             let app = ctx.snapshot.apps.iter().find(|a| a.id == id);
             let name = app.map(|a| a.name.as_str()).unwrap_or(&id);
@@ -546,7 +546,7 @@ mod tests {
         let w = open("own");
         let s = sections_of(&w);
         assert_eq!(s.len(), 1);
-        assert_eq!(s[0].id, "n8tray");
+        assert_eq!(s[0].id, "traybay");
         assert_eq!(s[0].name, crate::view::PRODUCT);
     }
 

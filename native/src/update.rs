@@ -8,10 +8,10 @@
 //! Tray's policy: which feed, which key, when, and safe mode
 //! (docs/NATIVE-SWITCH.md, sections 1 and 2; D44).
 //!
-//! - **The feeds** are the channel's (`n8tray_core::update::feed_urls`):
-//!   Traybay's first, then N8 Tray's `latest.json` or `beta.json`, the first
+//! - **The feeds** are the channel's (`traybay_core::update::feed_urls`):
+//!   Traybay's first, then Traybay's `latest.json` or `beta.json`, the first
 //!   one that can be read deciding; a test names one of its own with
-//!   `N8TRAY_UPDATE_FEED` (D47). A copy in a home of its own installs only
+//!   `TRAYBAY_UPDATE_FEED` (D47). A copy in a home of its own installs only
 //!   from such a feed ([`installs_enabled`]); without one, Install opens the
 //!   release page and safe mode does nothing.
 //! - **Safe mode:** a start counts as failed when the process ends before its
@@ -22,7 +22,7 @@
 //! - **Test builds** (the `test-updates` feature) trust a throwaway key given
 //!   at compile time, accept a feed on this computer over plain HTTP, and
 //!   read two test switches: `--install-update` and
-//!   `N8TRAY_TEST_FAIL_STARTS`.
+//!   `TRAYBAY_TEST_FAIL_STARTS`.
 #![forbid(unsafe_code)]
 
 use std::ffi::OsString;
@@ -32,14 +32,14 @@ use std::sync::mpsc::Sender;
 use std::time::Duration;
 
 use n8_update::{Error, InstallMode, Installer, Limits, Release, SignedVersion, StartGuard, Trust};
-use n8tray_core::PRODUCT_NAME;
-use n8tray_core::folders::Folders;
-use n8tray_core::host::Command;
-use n8tray_core::settings::Channel;
-use n8tray_core::update::{self as core_update, Install};
+use traybay_core::PRODUCT_NAME;
+use traybay_core::folders::Folders;
+use traybay_core::host::Command;
+use traybay_core::settings::Channel;
+use traybay_core::update::{self as core_update, Install};
 use tracing::{debug, info, warn};
 
-/// N8 Tray's updater key: the public half of `TAURI_SIGNING_PRIVATE_KEY`,
+/// Traybay's updater key: the public half of `TAURI_SIGNING_PRIVATE_KEY`,
 /// the same as `plugins.updater.pubkey` in `app/src-tauri/tauri.conf.json`
 /// (a test keeps them equal). Key ID 9502A66874EE16A3. Every installed copy
 /// trusts only this key, so it must never change.
@@ -47,16 +47,16 @@ use tracing::{debug, info, warn};
     feature = "test-updates",
     allow(dead_code, reason = "a test build trusts its throwaway key instead")
 )]
-pub const N8TRAY_KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDk1MDJBNjY4NzRFRTE2QTMKUldTakZ1NTBhS1lDbFVEVDJzR0s3d2hUWEFEaHpuNnZLNENUQ3F0OXQzSVRqOUhDc3lJTWdJS1UK";
+pub const TRAYBAY_KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDk1MDJBNjY4NzRFRTE2QTMKUldTakZ1NTBhS1lDbFVEVDJzR0s3d2hUWEFEaHpuNnZLNENUQ3F0OXQzSVRqOUhDc3lJTWdJS1UK";
 
-/// The key this build trusts: N8 Tray's, or in a test build the throwaway
+/// The key this build trusts: Traybay's, or in a test build the throwaway
 /// key CI made for it, fixed at compile time.
 #[cfg(not(feature = "test-updates"))]
-pub const PUBLIC_KEY: &str = N8TRAY_KEY;
+pub const PUBLIC_KEY: &str = TRAYBAY_KEY;
 #[cfg(feature = "test-updates")]
 pub const PUBLIC_KEY: &str = env!(
-    "N8TRAY_TEST_UPDATE_PUBKEY",
-    "the test-updates feature needs N8TRAY_TEST_UPDATE_PUBKEY (a throwaway public key) at compile time"
+    "TRAYBAY_TEST_UPDATE_PUBKEY",
+    "the test-updates feature needs TRAYBAY_TEST_UPDATE_PUBKEY (a throwaway public key) at compile time"
 );
 
 /// After this many failed starts in a row, the next one runs safe mode.
@@ -67,7 +67,7 @@ pub const HEALTHY_AFTER: Duration = Duration::from_secs(30);
 pub const STARTS_FILE: &str = "start-count";
 /// The last version safe mode tried to install, in the host's folder.
 pub const SAFE_MODE_MEMO: &str = "safe-mode-tried";
-/// The setup is a few MB; anything near this is not N8 Tray.
+/// The setup is a few MB; anything near this is not Traybay.
 const MAX_SETUP_BYTES: u64 = 128 * 1024 * 1024;
 /// Download folders older than this were left by a run that exited
 /// mid-download or by a setup that has long finished.
@@ -80,15 +80,15 @@ const NOT_RESTARTED: &[&str] = &["--install-update"];
 const NOT_RESTARTED_WITH_VALUE: &[&str] = &["--restart-after"];
 
 /// The feeds to install from for `channel`, in the order they are read: the
-/// host's check reads the same ones (`n8tray_core::update::feed_urls`).
+/// host's check reads the same ones (`traybay_core::update::feed_urls`).
 fn install_feeds(channel: Channel) -> Vec<String> {
     core_update::feed_urls(channel)
 }
 
 /// Whether a copy with `folders` installs updates itself. The installed
-/// copy (the real home) does; a copy in a home of its own (`N8TRAY_HOME`,
+/// copy (the real home) does; a copy in a home of its own (`TRAYBAY_HOME`,
 /// tests, measuring) only when a test names its own feed
-/// (`N8TRAY_UPDATE_FEED`): it must never run a real signed setup over the
+/// (`TRAYBAY_UPDATE_FEED`): it must never run a real signed setup over the
 /// real install. Otherwise Install opens the release page.
 pub fn installs_enabled(folders: &Folders) -> bool {
     installs_enabled_with(folders.isolated, feed_override().is_some())
@@ -98,7 +98,7 @@ fn installs_enabled_with(isolated: bool, test_feed: bool) -> bool {
     !isolated || test_feed
 }
 
-/// The feed a test names (`N8TRAY_UPDATE_FEED`).
+/// The feed a test names (`TRAYBAY_UPDATE_FEED`).
 fn feed_override() -> Option<String> {
     std::env::var(core_update::FEED_ENV)
         .ok()
@@ -110,12 +110,12 @@ fn feed_override() -> Option<String> {
 pub fn limits() -> Limits {
     Limits {
         max_bytes: MAX_SETUP_BYTES,
-        user_agent: format!("n8tray/{}", n8tray_core::VERSION),
+        user_agent: format!("traybay/{}", traybay_core::VERSION),
         ..Limits::default()
     }
 }
 
-/// Safe mode's rules: it runs before N8 Tray shows anything, so it gives up
+/// Safe mode's rules: it runs before Traybay shows anything, so it gives up
 /// quickly on a slow or silent server and starts normally instead.
 pub fn safe_mode_limits() -> Limits {
     Limits {
@@ -129,9 +129,9 @@ pub fn safe_mode_limits() -> Limits {
 /// What an update must prove: a signature by `public_key` that names the
 /// version the feed announces (every release since 0.6.0 is signed with it:
 /// `tauri build` adds `version:` to the trusted comment). No file name
-/// prefix: the key signs N8 Tray's setups only, and their names differ
-/// between the Tauri bundle (`N8 Tray_<v>_x64-setup.exe`) and the native one
-/// (`N8Tray_<v>_x64-setup.exe`).
+/// prefix: the key signs Traybay's setups only, and their names differ
+/// between the Tauri bundle (`Traybay_<v>_x64-setup.exe`) and the native one
+/// (`Traybay_<v>_x64-setup.exe`).
 pub fn trust(public_key: &str) -> Trust<'_> {
     Trust {
         public_key,
@@ -195,7 +195,7 @@ pub fn fetch_verified(
         "Downloading {PRODUCT_NAME} {} from {}",
         release.version, release.url
     );
-    let name = format!("N8Tray_{}_x64-setup.exe", release.version);
+    let name = format!("Traybay_{}_x64-setup.exe", release.version);
     let mut shown = None;
     let file = n8_update::download(&release.url, limits, &name, |p| {
         let percent = core_update::percent(p.downloaded, p.total);
@@ -311,10 +311,10 @@ pub fn install_from(
     }
     let ticket = Ticket { host, armed: true };
     let spawned = std::thread::Builder::new()
-        .name("n8tray-updater".into())
+        .name("traybay-updater".into())
         .spawn(move || {
             ticket.report(Install::Downloading(None));
-            let current = n8tray_core::VERSION;
+            let current = traybay_core::VERSION;
             let limits = limits();
             let prepared = find(&feeds, current, &limits).and_then(|found| match found {
                 Some(release) => {
@@ -346,7 +346,7 @@ pub fn install_from(
             // stopped with no setup to follow). Only a request dropped
             // unanswered (the event loop has ended) gives up.
             if stopped.recv().is_err() {
-                return ticket.fail(None, "N8 Tray did not stop its host for the setup".into());
+                return ticket.fail(None, "Traybay did not stop its host for the setup".into());
             }
             info!("The host stopped for the update (its lock and lease are released; apps keep running)");
             let result = start_setup(installer);
@@ -362,7 +362,7 @@ pub fn install_from(
 /// Removes download folders an earlier run left, off the UI thread.
 pub fn cleanup_in_background() {
     let _ = std::thread::Builder::new()
-        .name("n8tray-update-cleanup".into())
+        .name("traybay-update-cleanup".into())
         .spawn(|| {
             let removed = n8_update::cleanup_stale(STALE_DOWNLOADS);
             if removed > 0 {
@@ -374,7 +374,7 @@ pub fn cleanup_in_background() {
 // ---- the start counter and safe mode ----------------------------------------
 
 /// Counts this start in the host's folder. `None` when the counter cannot be
-/// written: then N8 Tray starts normally, without safe mode.
+/// written: then Traybay starts normally, without safe mode.
 pub fn begin_start(folders: &Folders) -> Option<StartGuard> {
     match StartGuard::begin(folders.base().join(STARTS_FILE)) {
         Ok(guard) => {
@@ -426,7 +426,7 @@ pub fn safe_mode(
     if failed_before < SAFE_MODE_AFTER {
         return SafeMode::NotNeeded;
     }
-    let current = n8tray_core::VERSION;
+    let current = traybay_core::VERSION;
     // `limits.total` is safe mode's whole budget: the feeds and the download
     // share it, so the download gets what the feeds left.
     let began = std::time::Instant::now();
@@ -469,11 +469,11 @@ pub fn run_safe_mode(folders: &Folders, failed_before: u32) -> Option<Installer>
     }
     if !installs_enabled(folders) {
         info!(
-            "Safe mode: a home of its own installs nothing without a test feed (N8TRAY_UPDATE_FEED); starting normally"
+            "Safe mode: a home of its own installs nothing without a test feed (TRAYBAY_UPDATE_FEED); starting normally"
         );
         return None;
     }
-    let channel = n8tray_core::settings::load(&folders.settings_file)
+    let channel = traybay_core::settings::load(&folders.settings_file)
         .settings
         .updates
         .channel;
@@ -524,7 +524,7 @@ pub fn start_safe_mode_setup(folders: &Folders, installer: Installer) -> Result<
     started
 }
 
-/// Test builds only: `N8TRAY_TEST_FAIL_STARTS=<n>` makes a start fail (exit
+/// Test builds only: `TRAYBAY_TEST_FAIL_STARTS=<n>` makes a start fail (exit
 /// code 101, as a panic) while fewer than `n` failed starts came before it,
 /// so CI can test safe mode with a build that fails twice.
 /// Other builds never fail on purpose, and do not contain the variable's
@@ -532,7 +532,7 @@ pub fn start_safe_mode_setup(folders: &Folders, installer: Installer) -> Result<
 pub fn test_fail_start(failed_before: u32) -> bool {
     #[cfg(feature = "test-updates")]
     {
-        let wanted = std::env::var("N8TRAY_TEST_FAIL_STARTS")
+        let wanted = std::env::var("TRAYBAY_TEST_FAIL_STARTS")
             .ok()
             .and_then(|v| v.trim().parse::<u32>().ok())
             .unwrap_or(0);
@@ -659,7 +659,7 @@ mod tests {
 
     /// A version newer than this build's.
     fn newer() -> String {
-        let mut v = n8_update::parse_version(n8tray_core::VERSION).unwrap();
+        let mut v = n8_update::parse_version(traybay_core::VERSION).unwrap();
         v.minor += 1;
         v.patch = 0;
         v.to_string()
@@ -673,10 +673,10 @@ mod tests {
     /// The same from several feeds, read in order.
     fn prepare_from(feeds: &[String], key: &str) -> Result<Option<Installer>, Error> {
         let limits = limits();
-        match find(feeds, n8tray_core::VERSION, &limits)? {
+        match find(feeds, traybay_core::VERSION, &limits)? {
             Some(release) => fetch_verified(
                 &release,
-                n8tray_core::VERSION,
+                traybay_core::VERSION,
                 key,
                 &limits,
                 vec!["--autostart".into()],
@@ -699,13 +699,13 @@ mod tests {
         .unwrap();
         assert_eq!(
             conf["plugins"]["updater"]["pubkey"].as_str(),
-            Some(N8TRAY_KEY)
+            Some(TRAYBAY_KEY)
         );
         if !cfg!(feature = "test-updates") {
-            assert_eq!(PUBLIC_KEY, N8TRAY_KEY);
+            assert_eq!(PUBLIC_KEY, TRAYBAY_KEY);
         }
         // And it is a minisign public key with the ID the docs name.
-        let text = String::from_utf8(STANDARD.decode(N8TRAY_KEY).unwrap()).unwrap();
+        let text = String::from_utf8(STANDARD.decode(TRAYBAY_KEY).unwrap()).unwrap();
         assert!(
             text.starts_with("untrusted comment: minisign public key: 9502A66874EE16A3\n"),
             "{text}"
@@ -717,7 +717,7 @@ mod tests {
         let key = Key::new();
         let setup = setup_bytes();
         let version = newer();
-        let signature = key.sign(&setup, "N8Tray_x64-setup.exe", Some(&version));
+        let signature = key.sign(&setup, "Traybay_x64-setup.exe", Some(&version));
         let feed = serve(&version, &signature, setup.clone());
         let installer = prepare(&feed, &key.public)
             .unwrap()
@@ -807,7 +807,7 @@ mod tests {
         let version = newer();
         let feed = serve(
             &version,
-            &other.sign(&setup, "N8Tray_x64-setup.exe", Some(&version)),
+            &other.sign(&setup, "Traybay_x64-setup.exe", Some(&version)),
             setup,
         );
         for click in 1..=2 {
@@ -838,7 +838,7 @@ mod tests {
         let version = newer();
         let feed = serve(
             &version,
-            &key.sign(&setup, "N8Tray_x64-setup.exe", Some(&version)),
+            &key.sign(&setup, "Traybay_x64-setup.exe", Some(&version)),
             setup,
         );
         let run = install_once(&feed, &key.public, Some(Duration::ZERO));
@@ -866,7 +866,7 @@ mod tests {
         let version = newer();
         let feed = serve(
             &version,
-            &key.sign(&setup, "N8Tray_x64-setup.exe", Some(&version)),
+            &key.sign(&setup, "Traybay_x64-setup.exe", Some(&version)),
             setup,
         );
         // The UI thread drops the request without answering (it is gone).
@@ -892,7 +892,7 @@ mod tests {
         let version = newer();
         let feed = serve(
             &version,
-            &key.sign(&setup, "N8Tray_x64-setup.exe", Some(&version)),
+            &key.sign(&setup, "Traybay_x64-setup.exe", Some(&version)),
             setup,
         );
         let run = install_once(&feed, &key.public, Some(Duration::from_secs(3)));
@@ -935,7 +935,7 @@ mod tests {
         // Signed by another key.
         let feed = serve(
             &version,
-            &other.sign(&setup, "N8Tray_x64-setup.exe", Some(&version)),
+            &other.sign(&setup, "Traybay_x64-setup.exe", Some(&version)),
             setup.clone(),
         );
         let error = prepare(&feed, &key.public).unwrap_err();
@@ -948,7 +948,7 @@ mod tests {
         );
 
         // One byte changed after signing.
-        let signature = key.sign(&setup, "N8Tray_x64-setup.exe", Some(&version));
+        let signature = key.sign(&setup, "Traybay_x64-setup.exe", Some(&version));
         let mut changed = setup.clone();
         changed[100] ^= 1;
         let feed = serve(&version, &signature, changed);
@@ -973,7 +973,7 @@ mod tests {
         // An older signed setup offered as a newer version.
         let feed = serve(
             &version,
-            &key.sign(&setup, "N8Tray_x64-setup.exe", Some(n8tray_core::VERSION)),
+            &key.sign(&setup, "Traybay_x64-setup.exe", Some(traybay_core::VERSION)),
             setup.clone(),
         );
         assert!(matches!(
@@ -982,7 +982,7 @@ mod tests {
         ));
         let feed = serve(
             &version,
-            &key.sign(&setup, "N8Tray_x64-setup.exe", None),
+            &key.sign(&setup, "Traybay_x64-setup.exe", None),
             setup,
         );
         assert!(matches!(
@@ -996,8 +996,8 @@ mod tests {
         let key = Key::new();
         let setup = setup_bytes();
         let feed = serve(
-            n8tray_core::VERSION,
-            &key.sign(&setup, "N8Tray_x64-setup.exe", Some(n8tray_core::VERSION)),
+            traybay_core::VERSION,
+            &key.sign(&setup, "Traybay_x64-setup.exe", Some(traybay_core::VERSION)),
             setup,
         );
         assert!(prepare(&feed, &key.public).unwrap().is_none());
@@ -1013,7 +1013,7 @@ mod tests {
         let version = newer();
         let feed = serve(
             &version,
-            &key.sign(&setup, "N8Tray_x64-setup.exe", Some(&version)),
+            &key.sign(&setup, "Traybay_x64-setup.exe", Some(&version)),
             setup.clone(),
         );
         let missing = feed.replace("/latest.json", "/traybay-windows.json");
@@ -1024,8 +1024,8 @@ mod tests {
             assert!(found.is_some(), "{first}");
         }
         let current = serve(
-            n8tray_core::VERSION,
-            &key.sign(&setup, "N8Tray_x64-setup.exe", Some(n8tray_core::VERSION)),
+            traybay_core::VERSION,
+            &key.sign(&setup, "Traybay_x64-setup.exe", Some(traybay_core::VERSION)),
             setup,
         );
         assert!(
@@ -1042,7 +1042,7 @@ mod tests {
         assert!(matches!(
             find(
                 &["http://example.com/latest.json".to_string()],
-                n8tray_core::VERSION,
+                traybay_core::VERSION,
                 &limits()
             ),
             Err(Error::InsecureUrl(_))
@@ -1098,7 +1098,7 @@ mod tests {
         let feeds = ["http://127.0.0.1:9/latest.json".to_string()];
         for failed in 0..SAFE_MODE_AFTER {
             assert!(matches!(
-                safe_mode(failed, &feeds, &memo, N8TRAY_KEY, &limits(), vec![]),
+                safe_mode(failed, &feeds, &memo, TRAYBAY_KEY, &limits(), vec![]),
                 SafeMode::NotNeeded
             ));
         }
@@ -1112,7 +1112,7 @@ mod tests {
         let version = newer();
         let feed = serve(
             &version,
-            &key.sign(&setup, "N8Tray_x64-setup.exe", Some(&version)),
+            &key.sign(&setup, "Traybay_x64-setup.exe", Some(&version)),
             setup,
         );
         let (_dir, memo) = memo_dir();
@@ -1145,7 +1145,7 @@ mod tests {
         let version = newer();
         let feed = serve(
             &version,
-            &other.sign(&setup, "N8Tray_x64-setup.exe", Some(&version)),
+            &other.sign(&setup, "Traybay_x64-setup.exe", Some(&version)),
             setup.clone(),
         );
         let (_dir, memo) = memo_dir();
@@ -1162,8 +1162,8 @@ mod tests {
         ));
         assert!(!memo.exists(), "a refused version may be tried again");
         let feed = serve(
-            n8tray_core::VERSION,
-            &key.sign(&setup, "N8Tray_x64-setup.exe", Some(n8tray_core::VERSION)),
+            traybay_core::VERSION,
+            &key.sign(&setup, "Traybay_x64-setup.exe", Some(traybay_core::VERSION)),
             setup,
         );
         assert!(matches!(

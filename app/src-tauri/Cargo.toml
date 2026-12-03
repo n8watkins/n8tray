@@ -30,8 +30,8 @@ tauri-build = { version = "2.6.3", features = [] }
 [dependencies]
 base64 = "0.23.1"
 chrono = { version = "0.4.45", default-features = false, features = ["std", "clock"] }
-n8tray-core = { path = "../../crates/n8tray-core" }
-n8tray-platform = { path = "../../crates/n8tray-platform" }
+traybay-core = { path = "../../crates/traybay-core" }
+traybay-platform = { path = "../../crates/traybay-platform" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 tauri = { version = "2.11.6", features = ["tray-icon", "image-png"] }

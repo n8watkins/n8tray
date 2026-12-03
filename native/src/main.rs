@@ -1,9 +1,9 @@
-//! N8 Tray for Windows, the native shell: the same host as the Tauri app,
+//! Traybay for Windows, the native shell: the same host as the Tauri app,
 //! the same tray icon and menu, and a Slint window with no WebView
 //! (docs/DECISIONS.md, D33). Since the switch (D47) it is what users get, as
-//! `n8tray.exe` in the install folder 0.6.x used: it runs in the user's real
+//! `traybay.exe` in the install folder 0.6.x used: it runs in the user's real
 //! folders, owns the sign-in entry and installs its own updates. A home of
-//! its own (`N8TRAY_HOME`) is still there for tests.
+//! its own (`TRAYBAY_HOME`) is still there for tests.
 //!
 //! The crate denies unsafe code and each of its own modules forbids it;
 //! only Slint's generated code (`ui`) may allow it.
@@ -16,7 +16,7 @@
 // platform, and build.rs compiles the gallery only with debug assertions.
 #[cfg(all(test, not(debug_assertions)))]
 compile_error!(
-    "n8tray-native's tests need debug assertions (the gallery is compiled only then): run `cargo test` without --release, or set `debug-assertions = true` for the profile"
+    "traybay-native's tests need debug assertions (the gallery is compiled only then): run `cargo test` without --release, or set `debug-assertions = true` for the profile"
 );
 
 mod args;
@@ -45,12 +45,12 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use n8tray_core::PRODUCT_NAME;
-use n8tray_core::folders::Folders;
-use n8tray_platform::single::{self, Instance, Request};
+use traybay_core::PRODUCT_NAME;
+use traybay_core::folders::Folders;
+use traybay_platform::single::{self, Instance, Request};
 use tracing::{error, info, warn};
 
-/// The renderer when `N8TRAY_RENDERER` names none (D33).
+/// The renderer when `TRAYBAY_RENDERER` names none (D33).
 const DEFAULT_RENDERER: &str = "software";
 /// The exit code after a panic on the UI thread.
 const EXIT_PANIC: i32 = 101;
@@ -67,8 +67,8 @@ fn main() {
 }
 
 /// `--gallery` and `--gallery-png <folder>` (debug builds only): the widget
-/// gallery instead of N8 Tray, which then exits (`view::gallery`). It needs
-/// no home and touches nothing of N8 Tray's.
+/// gallery instead of Traybay, which then exits (`view::gallery`). It needs
+/// no home and touches nothing of Traybay's.
 fn gallery() {
     #[cfg(debug_assertions)]
     {
@@ -83,15 +83,15 @@ fn gallery() {
 fn main() {
     gallery();
     let args = args::parse(std::env::args().skip(1));
-    // The user's folders, as the Tauri app reads them: `N8TRAY_HOME` puts
-    // everything under one folder (tests), and `N8TRAY_RUN_DIR` and
-    // `N8TRAY_MODULES_DIR` override the two folders apps share (spec 2).
+    // The user's folders, as the Tauri app reads them: `TRAYBAY_HOME` puts
+    // everything under one folder (tests), and `TRAYBAY_RUN_DIR` and
+    // `TRAYBAY_MODULES_DIR` override the two folders apps share (spec 2).
     let Some(folders) = Folders::from_env() else {
         eprintln!("{PRODUCT_NAME}: no home folder; set USERPROFILE or LOCALAPPDATA");
         std::process::exit(2);
     };
     // `--exit` and `--hide` only go to the running copy of this home, from
-    // any exe (a script's `n8tray --exit` included): nothing is written, so
+    // any exe (a script's `traybay --exit` included): nothing is written, so
     // they need neither the real-home check nor the log. With none running
     // there is nothing to do.
     if let Some(request) = forwarded(&args) {
@@ -108,14 +108,14 @@ fn main() {
     // folders. Checked before anything is written, the log included.
     if !folders.isolated && !args.real_home {
         let exe = std::env::current_exe().unwrap_or_default();
-        let recorded = n8tray_platform::install::installed_location(PRODUCT_NAME);
+        let recorded = traybay_platform::install::installed_location(PRODUCT_NAME);
         let local = std::env::var_os("LOCALAPPDATA")
             .filter(|v| !v.is_empty())
             .map(std::path::PathBuf::from);
         if !real_home::exe_may_use_real_home(&exe, recorded.as_deref(), local.as_deref()) {
             let text = real_home::refusal(&exe);
             eprintln!("{PRODUCT_NAME}: {text}");
-            n8tray_platform::window::warn_box(PRODUCT_NAME, &text);
+            traybay_platform::window::warn_box(PRODUCT_NAME, &text);
             std::process::exit(EXIT_NOT_INSTALLED);
         }
     }
@@ -133,7 +133,7 @@ fn main() {
     }));
 
     if let Some(source) = &args.import_settings {
-        match n8tray_core::settings::import_powershell_file(source.as_ref(), &folders.settings_file)
+        match traybay_core::settings::import_powershell_file(source.as_ref(), &folders.settings_file)
         {
             Ok(imported) => {
                 for note in imported.notes {
@@ -164,7 +164,7 @@ fn main() {
     let Some(instance) = Instance::acquire(&name, |request| {
         shell::defer(move |s| s.on_request(request));
     }) else {
-        // Starting N8 Tray again opens its window.
+        // Starting Traybay again opens its window.
         single::send(&name, Request::Show, Duration::ZERO);
         return;
     };
@@ -187,11 +187,11 @@ fn main() {
     let counted = guard.is_some();
     let failed_before = guard.as_ref().map_or(0, |g| g.failed_before());
     *lock(&START) = guard;
-    // A sign-out, restart or shut down, or an installer closing N8 Tray
+    // A sign-out, restart or shut down, or an installer closing Traybay
     // through the Restart Manager, ends this process on purpose, however soon
     // after the start, safe mode's check included: it stops as Exit does
     // (Windows sends WM_ENDSESSION first).
-    if !n8tray_platform::session::watch_end(on_session_end) {
+    if !traybay_platform::session::watch_end(on_session_end) {
         warn!("The end of the Windows session cannot be watched");
     }
     // Safe mode, before anything else that could fail: after two failed
@@ -251,7 +251,7 @@ fn main() {
     });
     info!(
         "{PRODUCT_NAME} {} started (native shell, {} renderer, {} {}){}",
-        n8tray_core::VERSION,
+        traybay_core::VERSION,
         renderer(),
         if folders.isolated {
             "home of its own"
@@ -346,7 +346,7 @@ static LOOP_WILL_RUN: AtomicBool = AtomicBool::new(false);
 /// Whether `main` has begun to exit (the event loop ended, or [`exit_now`]).
 static EXITING: AtomicBool = AtomicBool::new(false);
 
-/// The end of the Windows session, or an installer closing N8 Tray (on the
+/// The end of the Windows session, or an installer closing Traybay (on the
 /// session thread, while Windows waits).
 ///
 /// Once the event loop runs (or is about to), the UI thread stops as on
@@ -361,7 +361,7 @@ static EXITING: AtomicBool = AtomicBool::new(false);
 /// Before the event loop (safe mode's check, up to 2 min) nothing would
 /// carry out a posted stop and there is no host yet: the process exits from
 /// here at once. Either way the start is taken back, as an end on purpose.
-fn on_session_end(end: n8tray_platform::session::End) {
+fn on_session_end(end: traybay_platform::session::End) {
     info!("{end}; {PRODUCT_NAME} stops as on Exit");
     if LOOP_WILL_RUN.load(Ordering::SeqCst) {
         shell::end_session();
@@ -387,10 +387,10 @@ pub fn exit_now(code: i32) -> ! {
     std::process::exit(code);
 }
 
-/// `N8TRAY_RENDERER`: `software` or `skia-software`, for measuring. A
+/// `TRAYBAY_RENDERER`: `software` or `skia-software`, for measuring. A
 /// renderer this build lacks falls back to the default.
 fn renderer() -> String {
-    match std::env::var("N8TRAY_RENDERER") {
+    match std::env::var("TRAYBAY_RENDERER") {
         Ok(name) if renderer_built(&name) => name,
         _ => DEFAULT_RENDERER.into(),
     }
@@ -415,7 +415,7 @@ fn renderer_built(name: &str) -> bool {
 /// without a frame; the shell then shows and places it through Win32.
 fn select_backend() -> Result<(), slint::PlatformError> {
     #[cfg(windows)]
-    let owner = n8tray_platform::window::create_owner();
+    let owner = traybay_platform::window::create_owner();
     slint::BackendSelector::new()
         .backend_name("winit".into())
         .renderer_name(renderer())
@@ -455,11 +455,11 @@ fn forwarded(args: &args::Args) -> Option<Request> {
 }
 
 /// Asks a copy of the Tauri app (0.6.x) still running in this session to
-/// exit (`n8tray_platform::single::tauri_copy_exit`). False when one still
+/// exit (`traybay_platform::single::tauri_copy_exit`). False when one still
 /// runs after [`TAURI_EXIT_WAIT`]: it holds the host lock, so this copy
 /// cannot host and ends without counting as a failed start.
 fn ask_tauri_copy_to_exit() -> bool {
-    use n8tray_platform::single::TauriCopy;
+    use traybay_platform::single::TauriCopy;
     match single::tauri_copy_exit(leftovers::TAURI_IDENTIFIER, TAURI_EXIT_WAIT) {
         TauriCopy::None => true,
         TauriCopy::Exited => {
@@ -476,10 +476,10 @@ fn ask_tauri_copy_to_exit() -> bool {
                 }
             );
             // There is no tray icon yet to say it with.
-            n8tray_platform::window::warn_box(
+            traybay_platform::window::warn_box(
                 PRODUCT_NAME,
                 &format!(
-                    "An earlier {PRODUCT_NAME} is still running and did not close when asked, so this one cannot start.\n\nClose the earlier {PRODUCT_NAME} (right-click its tray icon, Exit, or end n8tray.exe in Task Manager; it may be running as administrator), then start {PRODUCT_NAME} again."
+                    "An earlier {PRODUCT_NAME} is still running and did not close when asked, so this one cannot start.\n\nClose the earlier {PRODUCT_NAME} (right-click its tray icon, Exit, or end traybay.exe in Task Manager; it may be running as administrator), then start {PRODUCT_NAME} again."
                 ),
             );
             false
@@ -487,7 +487,7 @@ fn ask_tauri_copy_to_exit() -> bool {
     }
 }
 
-/// The single-instance name: one per N8 Tray home, and never the Tauri
+/// The single-instance name: one per Traybay home, and never the Tauri
 /// app's (0.6.x), so two test homes never meet; the Tauri app's own names
 /// are checked once at start ([`ask_tauri_copy_to_exit`]).
 pub fn instance_name(folders: &Folders) -> String {
@@ -497,7 +497,7 @@ pub fn instance_name(folders: &Folders) -> String {
         .unwrap_or_else(|| folders.base())
         .to_string_lossy()
         .to_lowercase();
-    format!("N8TrayNative-{:016x}", fnv1a(key.as_bytes()))
+    format!("Traybay-{:016x}", fnv1a(key.as_bytes()))
 }
 
 /// FNV-1a, 64 bits: a short, stable name from a path.
@@ -513,7 +513,7 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 /// Waits for a process to exit (the copy that is restarting).
 fn wait_for_exit(pid: u32, limit: Duration) {
     let end = Instant::now() + limit;
-    let mut processes = n8tray_platform::process::Processes::new();
+    let mut processes = traybay_platform::process::Processes::new();
     while Instant::now() < end {
         let running = processes
             .snapshot()
@@ -531,7 +531,7 @@ fn wait_for_exit(pid: u32, limit: Duration) {
 mod tests {
     use std::path::Path;
 
-    use n8tray_core::model::HostSnapshot;
+    use traybay_core::model::HostSnapshot;
 
     use super::*;
 
@@ -586,7 +586,7 @@ mod tests {
         assert!(seen > 10, "{seen}");
     }
 
-    /// `n8tray --exit` and `--hide` are passed on before the real-home check,
+    /// `traybay --exit` and `--hide` are passed on before the real-home check,
     /// from any exe; every other launch goes on to it.
     #[test]
     fn only_exit_and_hide_are_passed_on() {
@@ -619,12 +619,12 @@ mod tests {
         );
         // The kernel objects are `Local\<name>-instance` and the like: a
         // name of its own, without the separator a kernel name may not hold.
-        assert_eq!(a.len(), "N8TrayNative-".len() + 16, "{a}");
+        assert_eq!(a.len(), "Traybay-".len() + 16, "{a}");
         assert!(!a.contains('\\') && !a.contains('/'));
     }
 
     /// tauri-plugin-single-instance 2.4 names its objects after the app's
-    /// identifier (`com.n8watkins.n8tray-sim`, `-sic`, `-siw`;
+    /// identifier (`dev.n8builds.traybay-sim`, `-sic`, `-siw`;
     /// app/src-tauri/tauri.conf.json): the native names never take that form.
     #[test]
     fn the_names_never_meet_the_installed_apps() {
@@ -636,7 +636,7 @@ mod tests {
         )
         .unwrap();
         let identifier = conf["identifier"].as_str().unwrap();
-        for home in ["/tmp/a", "C:\\Users\\x\\AppData\\Local\\N8Tray"] {
+        for home in ["/tmp/a", "C:\\Users\\x\\AppData\\Local\\Traybay"] {
             let ours = instance_name(&Folders::under(Path::new(home)));
             for suffix in ["sim", "sic", "siw"] {
                 assert_ne!(ours, format!("{identifier}-{suffix}"));

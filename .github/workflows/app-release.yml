@@ -1,9 +1,9 @@
 # The app's installer and its update feed, added to a GitHub Release once the
 # Release workflow (release-kit) has published it: the native shell's NSIS
-# installer (docs/DECISIONS.md, D47), signed with N8 Tray's updater key, its
-# signature, checksums, and latest.json, the feed every installed N8 Tray
+# installer (docs/DECISIONS.md, D47), signed with Traybay's updater key, its
+# signature, checksums, and latest.json, the feed every installed Traybay
 # reads through
-# https://github.com/n8watkins/n8tray/releases/latest/download/latest.json.
+# https://github.com/n8watkins/traybay/releases/latest/download/latest.json.
 # The file names and the feed's shape are the ones the 0.6.x Tauri app's
 # updater reads, so every 0.6.x install takes the native shell as an update
 # (docs/NATIVE-SWITCH.md, "The update bridge").
@@ -69,7 +69,7 @@ env:
 jobs:
   check:
     name: A published release
-    if: github.repository == 'n8watkins/n8tray' && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
+    if: github.repository == 'n8watkins/traybay' && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -155,7 +155,7 @@ jobs:
             echo "::error::Cargo.toml says $have, the release is $VERSION."
             exit 1
           fi
-          # Brings the lock's entries for N8 Tray's own crates up to date; every
+          # Brings the lock's entries for Traybay's own crates up to date; every
           # other dependency stays as committed (as CI's Native job does).
           cargo fetch --manifest-path native/Cargo.toml
       # Skia's and other prebuilt downloads fail now and then: the build is
@@ -175,15 +175,15 @@ jobs:
       - name: The exe has no update test input and no WebView
         shell: pwsh
         run: |
-          $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("native\target\release\n8tray.exe"))
-          foreach ($marker in "n8-update: loopback-http test feature compiled in", "N8TRAY_TEST_FAIL_STARTS", "WebView2Loader") {
-            if ($text.Contains($marker)) { throw "n8tray.exe contains '$marker'" }
+          $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("native\target\release\traybay.exe"))
+          foreach ($marker in "n8-update: loopback-http test feature compiled in", "TRAYBAY_TEST_FAIL_STARTS", "WebView2Loader") {
+            if ($text.Contains($marker)) { throw "traybay.exe contains '$marker'" }
           }
-          $info = (Get-Item "native\target\release\n8tray.exe").VersionInfo
-          if ($info.InternalName -ne "n8tray-native" -or $info.ProductVersion -ne $env:VERSION) {
-            throw "n8tray.exe is '$($info.InternalName)' $($info.ProductVersion), not the native shell at $($env:VERSION)"
+          $info = (Get-Item "native\target\release\traybay.exe").VersionInfo
+          if ($info.InternalName -ne "traybay-native" -or $info.ProductVersion -ne $env:VERSION) {
+            throw "traybay.exe is '$($info.InternalName)' $($info.ProductVersion), not the native shell at $($env:VERSION)"
           }
-          Write-Host "n8tray.exe: $($info.FileDescription) $($info.ProductVersion) ($($info.InternalName))"
+          Write-Host "traybay.exe: $($info.FileDescription) $($info.ProductVersion) ($($info.InternalName))"
       - name: Build the installer
         shell: pwsh
         run: |
@@ -200,9 +200,9 @@ jobs:
             $nsis = 'C:\Program Files (x86)\NSIS\makensis.exe'
           }
           if ((& $nsis /VERSION) -ne 'v3.11') { throw "NSIS is not v3.11" }
-          powershell -NoProfile -ExecutionPolicy Bypass -File native\installer\build-installer.ps1 -Exe native\target\release\n8tray.exe -Out app-unsigned -Version $env:VERSION -Makensis $nsis
+          powershell -NoProfile -ExecutionPolicy Bypass -File native\installer\build-installer.ps1 -Exe native\target\release\traybay.exe -Out app-unsigned -Version $env:VERSION -Makensis $nsis
           if ($LASTEXITCODE -ne 0) { throw "build-installer.ps1 failed" }
-          $setup = "app-unsigned\N8Tray_$($env:VERSION)_x64-setup.exe"
+          $setup = "app-unsigned\Traybay_$($env:VERSION)_x64-setup.exe"
           if (-not (Test-Path $setup)) { throw "$setup was not built" }
           Get-ChildItem app-unsigned | Format-Table Name, Length
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -250,12 +250,12 @@ jobs:
           fi
           # The key and its password reach the CLI through the environment only
           # (never the command line); nothing here prints either.
-          app/ui/node_modules/.bin/tauri signer sign --app-version "$VERSION" "app-unsigned/N8Tray_${VERSION}_x64-setup.exe" > /dev/null
+          app/ui/node_modules/.bin/tauri signer sign --app-version "$VERSION" "app-unsigned/Traybay_${VERSION}_x64-setup.exe" > /dev/null
       # From here on the key is out of the picture: this is what the installed
       # apps do, against the key built into them.
       - name: The signature verifies against the app's key
         run: |
-          setup="app-unsigned/N8Tray_${VERSION}_x64-setup.exe"
+          setup="app-unsigned/Traybay_${VERSION}_x64-setup.exe"
           node scripts/verify-updater-signature.mjs --file "$setup" --sig "$setup.sig" \
             --pubkey-conf app/src-tauri/tauri.conf.json --version "$VERSION"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -293,10 +293,10 @@ jobs:
           app/ui/node_modules/.bin/tauri signer generate --ci -w "$RUNNER_TEMP/throwaway.key" > /dev/null
           jq -n --arg pubkey "$(cat "$RUNNER_TEMP/throwaway.key.pub")" '{plugins: {updater: {pubkey: $pubkey}}}' > app-unsigned/pubkey-conf.json
           TAURI_SIGNING_PRIVATE_KEY="$(cat "$RUNNER_TEMP/throwaway.key")" TAURI_SIGNING_PRIVATE_KEY_PASSWORD="" \
-            app/ui/node_modules/.bin/tauri signer sign --app-version "$VERSION" "app-unsigned/N8Tray_${VERSION}_x64-setup.exe" > /dev/null
+            app/ui/node_modules/.bin/tauri signer sign --app-version "$VERSION" "app-unsigned/Traybay_${VERSION}_x64-setup.exe" > /dev/null
       - name: The signature verifies against the throwaway public key
         run: |
-          setup="app-unsigned/N8Tray_${VERSION}_x64-setup.exe"
+          setup="app-unsigned/Traybay_${VERSION}_x64-setup.exe"
           node scripts/verify-updater-signature.mjs --file "$setup" --sig "$setup.sig" \
             --pubkey-conf app-unsigned/pubkey-conf.json --version "$VERSION"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -331,7 +331,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          setup="N8Tray_${VERSION}_x64-setup.exe"
+          setup="Traybay_${VERSION}_x64-setup.exe"
           # A real run checks against the key in this checkout's tauri.conf.json;
           # a dry run against the throwaway key's public half.
           conf=app/src-tauri/tauri.conf.json
@@ -346,7 +346,7 @@ jobs:
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > notes.md 2> /dev/null; then
             :
           elif [ "$DRY_RUN" = "true" ]; then
-            printf 'Dry run of N8 Tray %s, built from %s.\n' "$VERSION" "$GITHUB_SHA" > notes.md
+            printf 'Dry run of Traybay %s, built from %s.\n' "$VERSION" "$GITHUB_SHA" > notes.md
           else
             echo "::error::Could not read the notes of $TAG."
             exit 1
@@ -355,10 +355,10 @@ jobs:
             --platform windows-x86_64 \
             --url "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$setup" \
             --sig "app-release/$setup.sig"
-          (cd app-release && sha256sum -- "$setup" > "N8Tray_${VERSION}_SHA256SUMS.txt" && cat "N8Tray_${VERSION}_SHA256SUMS.txt")
+          (cd app-release && sha256sum -- "$setup" > "Traybay_${VERSION}_SHA256SUMS.txt" && cat "Traybay_${VERSION}_SHA256SUMS.txt")
           cat app-release/latest.json
           {
-            echo "### N8 Tray $VERSION for Windows (native shell)"
+            echo "### Traybay $VERSION for Windows (native shell)"
             echo "Dry run: $DRY_RUN. Files for the release $TAG:"
             ls -l app-release | sed 's/^/    /'
           } >> "$GITHUB_STEP_SUMMARY"

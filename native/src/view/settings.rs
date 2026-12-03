@@ -3,7 +3,7 @@
 //! `ui/views/settings-model.slint` and `native/tests/goldens/view-settings/`).
 //!
 //! `fill` words today's switches and hints from the snapshot and puts the
-//! apps of "Shown in N8 Tray" into one stable model, updated in place by app
+//! apps of "Shown in Traybay" into one stable model, updated in place by app
 //! id, so a refresh keeps the keyboard focus on the switch that has it. New
 //! (D35): the Compact switch and the window height's three choices. Start at
 //! sign-in is locked only when another program made the entry (D47). `wire`
@@ -12,7 +12,7 @@
 
 use std::rc::Rc;
 
-use n8tray_core::model::{HostSnapshot, SettingsView};
+use traybay_core::model::{HostSnapshot, SettingsView};
 use slint::{Model, ModelRc, VecModel};
 
 use super::format;
@@ -76,7 +76,7 @@ pub const SHOTS: &[super::router::Shot] = &[
         stage: Some(stage_error),
         ..whole("error", "busy")
     },
-    // No app at all: no "Shown in N8 Tray".
+    // No app at all: no "Shown in Traybay".
     whole("empty", "empty"),
 ];
 
@@ -177,7 +177,7 @@ pub fn error_line(error: &str) -> String {
     format!("Settings file: {error}. Defaults are in use and nothing is saved until it is fixed.")
 }
 
-/// The files links: the settings file, Reload, N8 Tray's folder and its log.
+/// The files links: the settings file, Reload, Traybay's folder and its log.
 pub fn opens() -> Vec<OpenItem> {
     [
         ("settings", GlyphName::File, "Settings file"),
@@ -315,7 +315,7 @@ pub fn fill(ui: &dyn Models, ctx: &mut Ctx) {
     m.set_version_line(format!("{name} {}", s.version).into());
 }
 
-/// What the view asks for with an N8 Tray switch.
+/// What the view asks for with an Traybay switch.
 pub fn setting_intent(key: &str, on: bool) -> Intent {
     Intent::Setting {
         key: key.into(),
@@ -389,7 +389,7 @@ mod tests {
     #[test]
     fn the_hints_say_todays_words() {
         let mut s = fixture("busy");
-        let name = "N8 Tray";
+        let name = "Traybay";
         assert_eq!(
             check_updates_hint(&s, name),
             "At start and once a day; nothing installs without a click"
@@ -402,10 +402,10 @@ mod tests {
         s.update.error = Some("offline".into());
         assert_eq!(check_updates_hint(&s, name), "Last check: offline");
         s.update.available = Some("0.3.0".into());
-        assert_eq!(check_updates_hint(&s, name), "N8 Tray 0.3.0 is available");
+        assert_eq!(check_updates_hint(&s, name), "Traybay 0.3.0 is available");
         assert_eq!(
             sign_in_hint(name),
-            "Another program made this sign-in entry; N8 Tray leaves it alone"
+            "Another program made this sign-in entry; Traybay leaves it alone"
         );
         assert_eq!(
             error_line("bad"),
@@ -431,7 +431,7 @@ mod tests {
         let w = window("sign-in-foreign");
         let m = w.ui.settings();
         assert!(!m.get_sign_in_enabled());
-        assert_eq!(m.get_sign_in_hint(), sign_in_hint("N8 Tray"));
+        assert_eq!(m.get_sign_in_hint(), sign_in_hint("Traybay"));
         w.ui.hide().unwrap();
     }
 
@@ -546,7 +546,7 @@ mod tests {
         let w = window("updating");
         let m = w.ui.settings();
         assert!(m.get_update_shown() && !m.get_update_problem());
-        assert_eq!(m.get_update_text(), "Downloading N8 Tray 0.3.0: 42%");
+        assert_eq!(m.get_update_text(), "Downloading Traybay 0.3.0: 42%");
         assert_eq!(m.get_update_secondary(), "What's new");
         assert!(!m.get_check_now_shown());
         w.ui.hide().unwrap();
@@ -797,7 +797,7 @@ mod tests {
             let w = window("whole");
             assert_eq!(
                 w.ui.settings().get_version_line(),
-                format!("N8 Tray {}", w.snapshot.version)
+                format!("Traybay {}", w.snapshot.version)
             );
             let went = Rc::new(std::cell::RefCell::new(Vec::new()));
             let log = went.clone();

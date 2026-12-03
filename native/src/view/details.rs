@@ -7,7 +7,7 @@
 
 use std::rc::Rc;
 
-use n8tray_core::model::{AppView, HostSnapshot, ProblemView, WarningView};
+use traybay_core::model::{AppView, HostSnapshot, ProblemView, WarningView};
 use slint::{Model, ModelRc, VecModel};
 
 use super::format;

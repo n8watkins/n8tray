@@ -54,7 +54,7 @@ execFileSync(
 );
 
 const home = await makeHome(opts.fake);
-const env = { ...process.env, N8TRAY_HOME: home, N8TRAY_UPDATE_FEED: `${base}/latest.json` };
+const env = { ...process.env, TRAYBAY_HOME: home, TRAYBAY_UPDATE_FEED: `${base}/latest.json` };
 let failed = false;
 
 const child = spawn(opts.exe, ["--install-update"], { env, stdio: ["ignore", "inherit", "inherit"] });

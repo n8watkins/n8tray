@@ -1,5 +1,5 @@
 //! What the Tauri app (0.6.x) left that the native shell never uses: its
-//! window's WebView data, `%LOCALAPPDATA%\com.n8watkins.n8tray` (Tauri keeps
+//! window's WebView data, `%LOCALAPPDATA%\dev.n8builds.traybay` (Tauri keeps
 //! it in a folder named after the app's identifier). The first start of the
 //! native shell in the real home deletes it and logs what it deleted
 //! (docs/NATIVE-SWITCH.md, "Settings and data paths"; D47).
@@ -8,19 +8,19 @@
 //! refuses while a file in it is open (a WebView2 process of a Tauri copy
 //! that has not ended yet), and only the renamed folder is deleted. A folder
 //! in use is tried again a few times, then at the next start. A home of its
-//! own (`N8TRAY_HOME`, tests) never touches it.
+//! own (`TRAYBAY_HOME`, tests) never touches it.
 #![forbid(unsafe_code)]
 
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use n8tray_core::folders::Folders;
+use traybay_core::folders::Folders;
 use tracing::{info, warn};
 
 /// The Tauri app's identifier (`app/src-tauri/tauri.conf.json`), which names
 /// its WebView data folder and its single-instance objects.
-pub const TAURI_IDENTIFIER: &str = "com.n8watkins.n8tray";
+pub const TAURI_IDENTIFIER: &str = "dev.n8builds.traybay";
 /// How often a folder in use is tried again, and how many times in all.
 const RETRY_EVERY: Duration = Duration::from_secs(15);
 const TRIES: u32 = 20;
@@ -119,14 +119,14 @@ pub fn remove_webview_data_in_background(folders: &Folders) {
     };
     let folder = webview_folder(Path::new(&local));
     let _ = std::thread::Builder::new()
-        .name("n8tray-leftovers".into())
+        .name("traybay-leftovers".into())
         .spawn(move || {
             for attempt in 1..=TRIES {
                 match remove(&folder) {
                     Removal::Absent => return,
                     Removal::Removed { files, bytes } => {
                         info!(
-                            "Deleted the Tauri window's WebView data {} ({files} files, {:.1} MB); this N8 Tray has no WebView",
+                            "Deleted the Tauri window's WebView data {} ({files} files, {:.1} MB); this Traybay has no WebView",
                             folder.display(),
                             bytes as f64 / (1024.0 * 1024.0)
                         );
@@ -172,7 +172,7 @@ mod tests {
         assert_eq!(conf["identifier"].as_str(), Some(TAURI_IDENTIFIER));
         assert_eq!(
             webview_folder(Path::new("C:/Users/x/AppData/Local")),
-            Path::new("C:/Users/x/AppData/Local/com.n8watkins.n8tray")
+            Path::new("C:/Users/x/AppData/Local/dev.n8builds.traybay")
         );
     }
 
@@ -185,7 +185,7 @@ mod tests {
         std::fs::write(folder.join("EBWebView/Local State"), b"12345").unwrap();
         std::fs::write(folder.join("EBWebView/Default/Preferences"), b"123").unwrap();
         // Next to it, what is not its own stays.
-        std::fs::create_dir_all(dir.path().join("N8Tray")).unwrap();
+        std::fs::create_dir_all(dir.path().join("Traybay")).unwrap();
         std::fs::create_dir_all(dir.path().join(format!("{TAURI_IDENTIFIER}.measure"))).unwrap();
         match remove(&folder) {
             Removal::Removed { files, bytes } => assert_eq!((files, bytes), (2, 8)),
@@ -197,7 +197,7 @@ mod tests {
             .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
             .collect();
         left.sort();
-        assert_eq!(left, ["N8Tray", "com.n8watkins.n8tray.measure"]);
+        assert_eq!(left, ["Traybay", "dev.n8builds.traybay.measure"]);
         assert!(matches!(remove(&folder), Removal::Absent));
     }
 

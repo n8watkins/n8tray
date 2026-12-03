@@ -1,10 +1,10 @@
-//! Which exe may run in the user's real N8 Tray folders (D47). In the real
+//! Which exe may run in the user's real Traybay folders (D47). In the real
 //! home this shell writes the sign-in entry, asks a running 0.6.x copy to
 //! exit, deletes the old WebView data and hosts the user's apps, so only the
 //! installed exe does that: the one in the folder the installer recorded, or
-//! in `%LOCALAPPDATA%\N8 Tray`, where every N8 Tray installer puts it. Any
+//! in `%LOCALAPPDATA%\Traybay`, where every Traybay installer puts it. Any
 //! other copy (a developer's build in `target\release`, a copy on the
-//! desktop) refuses the real home and says to use `N8TRAY_HOME`, unless it is
+//! desktop) refuses the real home and says to use `TRAYBAY_HOME`, unless it is
 //! started with `--real-home` on purpose. `--exit` and `--hide` only pass a
 //! request to the running copy and write nothing, so they work from any exe
 //! (`main`, `forwarded`).
@@ -12,15 +12,15 @@
 
 use std::path::{Path, PathBuf};
 
-use n8tray_core::PRODUCT_NAME;
+use traybay_core::PRODUCT_NAME;
 
 /// The installed exe's name.
-pub const EXE: &str = "n8tray.exe";
+pub const EXE: &str = "traybay.exe";
 /// The install folder's name under `%LOCALAPPDATA%` (the installers' default).
-pub const INSTALL_FOLDER: &str = "N8 Tray";
+pub const INSTALL_FOLDER: &str = "Traybay";
 
-/// Whether `exe` is the installed one: `<recorded>\n8tray.exe` or
-/// `<local_app_data>\N8 Tray\n8tray.exe`, whatever the case or the spelling
+/// Whether `exe` is the installed one: `<recorded>\traybay.exe` or
+/// `<local_app_data>\Traybay\traybay.exe`, whatever the case or the spelling
 /// of the path.
 pub fn exe_may_use_real_home(
     exe: &Path,
@@ -59,7 +59,7 @@ fn same_file(a: &Path, b: &Path) -> bool {
 /// home.
 pub fn refusal(exe: &Path) -> String {
     format!(
-        "This copy of {PRODUCT_NAME} ({}) is not the installed one, so it does not use your {PRODUCT_NAME} folders, sign-in entry or apps.\n\nTo try it next to the installed {PRODUCT_NAME}, set N8TRAY_HOME to a folder of its own. To use your real folders anyway, start it with --real-home.",
+        "This copy of {PRODUCT_NAME} ({}) is not the installed one, so it does not use your {PRODUCT_NAME} folders, sign-in entry or apps.\n\nTo try it next to the installed {PRODUCT_NAME}, set TRAYBAY_HOME to a folder of its own. To use your real folders anyway, start it with --real-home.",
         exe.display()
     )
 }
@@ -81,18 +81,18 @@ mod tests {
     #[test]
     fn the_installed_exe_may() {
         assert!(may(
-            "C:\\Users\\x\\AppData\\Local\\N8 Tray\\n8tray.exe",
+            "C:\\Users\\x\\AppData\\Local\\Traybay\\traybay.exe",
             None
         ));
         // However Windows or the user spells it.
         assert!(may("c:/users/X/appdata/local/n8 tray/N8TRAY.EXE", None));
         // Where the installer recorded another folder.
         assert!(may(
-            "D:\\Apps\\N8 Tray\\n8tray.exe",
-            Some("D:\\Apps\\N8 Tray")
+            "D:\\Apps\\Traybay\\traybay.exe",
+            Some("D:\\Apps\\Traybay")
         ));
         assert!(may(
-            "D:\\Apps\\N8 Tray\\n8tray.exe",
+            "D:\\Apps\\Traybay\\traybay.exe",
             Some("d:\\apps\\n8 tray\\")
         ));
     }
@@ -100,19 +100,19 @@ mod tests {
     #[test]
     fn any_other_copy_may_not() {
         for exe in [
-            "C:\\src\\n8tray\\native\\target\\release\\n8tray.exe",
-            "C:\\Users\\x\\Desktop\\n8tray.exe",
+            "C:\\src\\n8tray\\native\\target\\release\\traybay.exe",
+            "C:\\Users\\x\\Desktop\\traybay.exe",
             // Another exe in the install folder, or the right name elsewhere.
-            "C:\\Users\\x\\AppData\\Local\\N8 Tray\\uninstall.exe",
-            "C:\\Users\\x\\AppData\\Local\\N8 Tray Test\\n8tray.exe",
-            "C:\\Users\\x\\AppData\\Local\\N8Tray\\n8tray.exe",
+            "C:\\Users\\x\\AppData\\Local\\Traybay\\uninstall.exe",
+            "C:\\Users\\x\\AppData\\Local\\Traybay Test\\traybay.exe",
+            "C:\\Users\\x\\AppData\\Local\\Traybay\\traybay.exe",
         ] {
             assert!(!may(exe, None), "{exe}");
-            assert!(!may(exe, Some("D:\\Apps\\N8 Tray")), "{exe}");
+            assert!(!may(exe, Some("D:\\Apps\\Traybay")), "{exe}");
         }
         // With nothing to compare against, nothing may.
         assert!(!exe_may_use_real_home(
-            Path::new("C:\\Users\\x\\AppData\\Local\\N8 Tray\\n8tray.exe"),
+            Path::new("C:\\Users\\x\\AppData\\Local\\Traybay\\traybay.exe"),
             None,
             None
         ));
@@ -120,9 +120,9 @@ mod tests {
 
     #[test]
     fn the_refusal_points_at_a_home_of_its_own() {
-        let text = refusal(Path::new("C:\\dev\\n8tray.exe"));
-        assert!(text.contains("N8TRAY_HOME"), "{text}");
+        let text = refusal(Path::new("C:\\dev\\traybay.exe"));
+        assert!(text.contains("TRAYBAY_HOME"), "{text}");
         assert!(text.contains("--real-home"), "{text}");
-        assert!(text.contains("C:\\dev\\n8tray.exe"), "{text}");
+        assert!(text.contains("C:\\dev\\traybay.exe"), "{text}");
     }
 }

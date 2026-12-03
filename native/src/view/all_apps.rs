@@ -11,7 +11,7 @@
 
 use std::rc::Rc;
 
-use n8tray_core::model::AppView;
+use traybay_core::model::AppView;
 use slint::{Model, ModelRc, VecModel};
 
 use super::format;

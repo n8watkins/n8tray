@@ -1,4 +1,4 @@
-"""Makes N8 Tray's icons from the owner's n8builds artwork.
+"""Makes Traybay's icons from the owner's n8builds artwork.
 
 Run from the repository root:
 
@@ -166,7 +166,7 @@ def main() -> None:
         append_images=images[:-1],
         bitmap_format="png",
     )
-    # The hub shows N8 Tray's own icon next to the apps' tiles (spec 3.11)
+    # The hub shows Traybay's own icon next to the apps' tiles (spec 3.11)
     # at up to 32 CSS px; 64 covers 200 percent.
     HUB.parent.mkdir(parents=True, exist_ok=True)
     resized(app, 64).save(HUB)
