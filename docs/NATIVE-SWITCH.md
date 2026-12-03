@@ -37,7 +37,7 @@ If main has moved when you start a lane, check the references you rely on first.
   The points above that say "until the switch" describe the state before it.
 - 2026-12-02: lane `rename` (4b-2, R1) is built on top of lane `contract-v3` (D49): Traybay's names everywhere in the host, the native shell, the installer and the release workflows; the host on contract 3; the contract 2 bridge in `crates/traybay-core/src/legacy/`; the move from installs before the rename in `crates/traybay-core/src/migrate/` and the installer's migration section; the name check in `scripts/check-text.mjs`.
   The Bridge jobs now run the rename from R0 as released (D49): R0 to R1 with a contract 2 and a contract 3 fake module, a crash after each step of the move, an old copy started after the move, in a test home and in the real home; the runs from 0.6.0 of the switch are gone.
-  Still to build: the run from 0.6.0 through the stepping stone to the current release (section 5).
+  They also run from the Tauri app 0.6.0 through the stepping stone `latest.json` straight to R1, in a test home and in the real home.
 
 The stages, from the owner's plan (stage 4c, the macOS and Linux releases, is cut):
 

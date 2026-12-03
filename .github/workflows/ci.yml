@@ -687,9 +687,13 @@ jobs:
       # R0: the switch's merge commit (0.7.0), the last release under the old name.
       BRIDGE_FROM: 944ccae78a376479d04e6e758f078855f8541d64
       R0_VERSION: 0.7.0
+      # The last Tauri release: every 0.6.x install takes R1 straight from the
+      # stepping stone latest.json, for as long as such installs may exist.
+      TAURI_FROM: v0.6.0
     outputs:
       r0: ${{ steps.versions.outputs.r0 }}
       r1: ${{ steps.versions.outputs.r1 }}
+      tauri: ${{ steps.versions.outputs.tauri }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -698,6 +702,11 @@ jobs:
         with:
           ref: ${{ env.BRIDGE_FROM }}
           path: bridge-old
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TAURI_FROM }}
+          path: bridge-tauri
           persist-credentials: false
       # Before the builds, so a mistake in the script fails in seconds.
       - name: The bridge script parses
@@ -710,11 +719,17 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: app/ui/package-lock.json
+          cache-dependency-path: |
+            app/ui/package-lock.json
+            bridge-tauri/app/ui/package-lock.json
       - run: npm ci --prefix app/ui # the Tauri CLI signs as App release signs
+      - run: npm ci --prefix bridge-tauri/app/ui
       - run: rustup toolchain install # the version in rust-toolchain.toml
       - name: R0's toolchain
         working-directory: bridge-old
+        run: rustup toolchain install
+      - name: 0.6.0's toolchain
+        working-directory: bridge-tauri
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -724,19 +739,29 @@ jobs:
             .
             native
             bridge-old/native
-      - name: A throwaway updater key, trusted by both builds
+            bridge-tauri
+      - name: A throwaway updater key, trusted by every build here
         shell: bash
-        run: app/ui/node_modules/.bin/tauri signer generate --ci -w "$RUNNER_TEMP/throwaway.key"
+        run: |
+          app/ui/node_modules/.bin/tauri signer generate --ci -w "$RUNNER_TEMP/throwaway.key"
+          node -e '
+            const fs = require("fs");
+            const pubkey = fs.readFileSync(process.argv[1], "utf8").trim();
+            fs.writeFileSync(process.argv[2], JSON.stringify({ plugins: { updater: { pubkey, dangerousInsecureTransportProtocol: true } } }));
+          ' "$RUNNER_TEMP/throwaway.key.pub" "$RUNNER_TEMP/test-config.json"
       # Installs from before the rename trust only the key built into them: R1
       # must be signed by the same one, so the key this commit ships must be
-      # R0's (the throwaway key stands in for it in both builds below).
-      - name: R0 and this commit trust the same updater key
+      # R0's and 0.6.0's (the throwaway key stands in for it in the builds below).
+      - name: R0, 0.6.0 and this commit trust the same updater key
         shell: bash
         run: |
           key() { node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).plugins?.updater?.pubkey ?? "")' "$1"; }
-          old="$(key bridge-old/app/src-tauri/tauri.conf.json)"; now="$(key app/src-tauri/tauri.conf.json)"
-          if [ -z "$old" ] || [ "$old" != "$now" ]; then echo "::error::R0's updater key is not this commit's"; exit 1; fi
-          echo "Both trust the same key"
+          now="$(key app/src-tauri/tauri.conf.json)"
+          for old in bridge-old bridge-tauri; do
+            k="$(key "$old/app/src-tauri/tauri.conf.json")"
+            if [ -z "$k" ] || [ "$k" != "$now" ]; then echo "::error::$old's updater key is not this commit's"; exit 1; fi
+          done
+          echo "All trust the same key"
       # R1 is two minors past this commit's version, so it is newer than R0
       # whatever main's version is.
       - name: The versions of this run
@@ -747,7 +772,7 @@ jobs:
           IFS=. read -r major minor _ <<< "$v"
           r1="$major.$((minor + 2)).0"
           { echo "R1_VERSION=$r1"; } | tee -a "$GITHUB_ENV"
-          { echo "r0=$R0_VERSION"; echo "r1=$r1"; } >> "$GITHUB_OUTPUT"
+          { echo "r0=$R0_VERSION"; echo "r1=$r1"; echo "tauri=${TAURI_FROM#v}"; } >> "$GITHUB_OUTPUT"
       # Before any version change, while Cargo.lock still matches.
       - name: The fake apps, on contract 2 and on contract 3
         run: |
@@ -774,6 +799,23 @@ jobs:
           cargo fetch --manifest-path native/Cargo.toml
           cargo build --manifest-path native/Cargo.toml --release --locked --features test-updates
           mkdir -p "$RUNNER_TEMP/exe/r1" && cp native/target/release/traybay.exe "$RUNNER_TEMP/exe/r1/"
+      # Tauri downloads NSIS and its plugin from GitHub releases, which now and
+      # then answers with something else: a failed download is tried again,
+      # any other failure stops at once (as in job Update).
+      - name: The Tauri app 0.6.0's installer, from its tag, trusting the throwaway key
+        working-directory: bridge-tauri/app/src-tauri
+        shell: bash
+        run: |
+          export TAURI_SIGNING_PRIVATE_KEY="$(cat "$RUNNER_TEMP/throwaway.key")" TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
+          set +e
+          for attempt in 1 2 3; do
+            ../ui/node_modules/.bin/tauri build --ci --bundles nsis --config "$RUNNER_TEMP/test-config.json" 2>&1 | tee "$RUNNER_TEMP/tauri-build.log"
+            [ "${PIPESTATUS[0]}" = 0 ] && break
+            if [ "$attempt" = 3 ] || ! grep -qiE 'hash mismatch|failed to download|error sending request|timed out|connection (reset|closed)' "$RUNNER_TEMP/tauri-build.log"; then exit 1; fi
+            echo "::warning::tauri build failed on a download (attempt $attempt of 3)"; rm -rf "${LOCALAPPDATA:?}/tauri"; sleep 20
+          done
+          set -e
+          mkdir -p "$RUNNER_TEMP/bridge/tauri" && cp ../../target/release/bundle/nsis/*-setup.exe "$RUNNER_TEMP/bridge/tauri/" && ls -la "$RUNNER_TEMP/bridge/tauri"
       - name: NSIS 3.11
         shell: pwsh
         run: |
@@ -809,6 +851,7 @@ jobs:
           out="$RUNNER_TEMP/bridge-setups"
           mkdir -p "$out"
           cp "$(ls "$RUNNER_TEMP/bridge/r0/"*-setup.exe)" "$out/r0-setup.exe"
+          cp "$(ls "$RUNNER_TEMP/bridge/tauri/"*-setup.exe)" "$out/tauri-setup.exe"
           r1="$(ls "$RUNNER_TEMP/bridge/r1/"*-setup.exe)"
           cp "$r1" "$out/r1-setup.exe" && cp "$r1.sig" "$out/r1-setup.exe.sig"
           cp target/release/traybay-fake-module.exe target/release/traybay-fake-module-v2.exe "$out/"
@@ -823,12 +866,20 @@ jobs:
   # The test home run: R0 in N8TRAY_HOME updates to Traybay in TRAYBAY_HOME,
   # whose bridge reads R0's folder (TRAYBAY_BRIDGE_HOME); the user's own
   # folders and sign-in values stay untouched (native/tests/bridge/bridge.ps1).
+  #
+  # Each run starts from R0, or from the Tauri app 0.6.0 (`from: tauri`),
+  # which updates through Install in its window (WebDriver) and the stepping
+  # stone feed latest.json straight to R1.
   bridge-test-home:
-    name: Bridge, test home (Windows)
+    name: Bridge, test home (Windows${{ matrix.from == 'tauri' && ', from 0.6.0' || '' }})
     needs: [bridge-scope, bridge-build]
     if: needs.bridge-scope.outputs.run == 'true'
     runs-on: windows-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        from: [r0, tauri]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -840,16 +891,25 @@ jobs:
         with:
           name: bridge-setups
           path: ${{ runner.temp }}/bridge-setups
-      - name: R0 to R1 in a test home, end to end
+      # msedgedriver only: bridge.ps1 starts the Tauri app itself and attaches
+      # to its WebView, so nothing the app starts lives in the driver's job.
+      - name: WebDriver for the Tauri window
+        if: matrix.from == 'tauri'
+        shell: pwsh
+        run: native\tests\bridge\msedgedriver.ps1
+      - name: The update to R1 in a test home, end to end
         shell: powershell
         timeout-minutes: 30 # a hang still leaves the artifact below
         env:
+          FROM: ${{ matrix.from }}
           R0_VERSION: ${{ needs.bridge-build.outputs.r0 }}
+          TAURI_VERSION: ${{ needs.bridge-build.outputs.tauri }}
           R1_VERSION: ${{ needs.bridge-build.outputs.r1 }}
         run: |
           $s = Join-Path $env:RUNNER_TEMP 'bridge-setups'
-          powershell -NoProfile -ExecutionPolicy Bypass -File native\tests\bridge\bridge.ps1 `
-            -R0Setup "$s\r0-setup.exe" -R0Version $env:R0_VERSION -R1Setup "$s\r1-setup.exe" -R1Version $env:R1_VERSION `
+          $old = if ($env:FROM -eq 'tauri') { @('-R0Setup', "$s\tauri-setup.exe", '-R0Version', $env:TAURI_VERSION, '-R0Kind', 'tauri', '-NativeDriver', $env:NATIVE_DRIVER) } else { @('-R0Setup', "$s\r0-setup.exe", '-R0Version', $env:R0_VERSION) }
+          powershell -NoProfile -ExecutionPolicy Bypass -File native\tests\bridge\bridge.ps1 @old `
+            -R1Setup "$s\r1-setup.exe" -R1Version $env:R1_VERSION `
             -FakeV2 "$s\traybay-fake-module-v2.exe" -FakeV3 "$s\traybay-fake-module.exe" -Out bridge
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # However the run ended (a time-out included): both homes' logs.
@@ -865,7 +925,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: bridge-windows
+          name: bridge-windows-${{ matrix.from }}
           path: bridge/
           retention-days: 7
           if-no-files-found: ignore
@@ -876,7 +936,7 @@ jobs:
   # step of the move with Traybay's first start ended right after it
   # (TRAYBAY_TEST_MIGRATION_CRASH): the next start must reach the same end.
   bridge-real-home:
-    name: Bridge, real home (Windows${{ matrix.crash != 'none' && format(', crash after {0}', matrix.crash) || '' }})
+    name: Bridge, real home (Windows${{ matrix.from == 'tauri' && ', from 0.6.0' || '' }}${{ matrix.crash != 'none' && format(', crash after {0}', matrix.crash) || '' }})
     needs: [bridge-scope, bridge-build]
     if: needs.bridge-scope.outputs.run == 'true'
     runs-on: windows-latest
@@ -884,7 +944,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        from: [r0]
         crash: [none, copy, move, done]
+        include:
+          - from: tauri # from 0.6.0, once: the crash runs are R0's
+            crash: none
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -896,17 +960,24 @@ jobs:
         with:
           name: bridge-setups
           path: ${{ runner.temp }}/bridge-setups
-      - name: R0 to R1 in the real home, and what only the real home does
+      - name: WebDriver for the Tauri window
+        if: matrix.from == 'tauri'
+        shell: pwsh
+        run: native\tests\bridge\msedgedriver.ps1
+      - name: The update to R1 in the real home, and what only the real home does
         shell: powershell
         timeout-minutes: 30 # a hang still leaves the artifact below
         env:
+          FROM: ${{ matrix.from }}
           R0_VERSION: ${{ needs.bridge-build.outputs.r0 }}
+          TAURI_VERSION: ${{ needs.bridge-build.outputs.tauri }}
           R1_VERSION: ${{ needs.bridge-build.outputs.r1 }}
           CRASH: ${{ matrix.crash }}
         run: |
           $s = Join-Path $env:RUNNER_TEMP 'bridge-setups'
-          powershell -NoProfile -ExecutionPolicy Bypass -File native\tests\bridge\bridge.ps1 -RealHome -Crash $env:CRASH `
-            -R0Setup "$s\r0-setup.exe" -R0Version $env:R0_VERSION -R1Setup "$s\r1-setup.exe" -R1Version $env:R1_VERSION `
+          $old = if ($env:FROM -eq 'tauri') { @('-R0Setup', "$s\tauri-setup.exe", '-R0Version', $env:TAURI_VERSION, '-R0Kind', 'tauri', '-NativeDriver', $env:NATIVE_DRIVER) } else { @('-R0Setup', "$s\r0-setup.exe", '-R0Version', $env:R0_VERSION) }
+          powershell -NoProfile -ExecutionPolicy Bypass -File native\tests\bridge\bridge.ps1 -RealHome -Crash $env:CRASH @old `
+            -R1Setup "$s\r1-setup.exe" -R1Version $env:R1_VERSION `
             -FakeV2 "$s\traybay-fake-module-v2.exe" -FakeV3 "$s\traybay-fake-module.exe" -Out bridge-real
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: The run's logs into the artifact
@@ -921,7 +992,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: bridge-real-home-windows-${{ matrix.crash }}
+          name: bridge-real-home-windows-${{ matrix.from }}-${{ matrix.crash }}
           path: bridge-real/
           retention-days: 7
           if-no-files-found: ignore

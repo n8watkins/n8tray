@@ -52,6 +52,13 @@
 #   R3. The old copy started while Traybay was not running may write its own
 #       "N8 Tray" value; the next Traybay start removes it again.
 #
+# With -R0Kind tauri the old install is the Tauri app 0.6.0 (built from its
+# tag), the release every 0.6.x install still runs: it updates through its
+# own updater, Install in its window's banner (WebDriver, -NativeDriver), from
+# a feed named latest.json, the stepping stone, straight to R1, and the same
+# checks follow (its window makes the WebView folder itself). Step 4 is the
+# native R0's and is not run.
+#
 # Installs the real product names: CI runners only (CI=true and
 # GITHUB_ACTIONS). Never on a PC someone is using.
 #
@@ -67,6 +74,9 @@ param(
   [Parameter(Mandatory)] [string]$R1Version,
   [Parameter(Mandatory)] [string]$FakeV2,
   [Parameter(Mandatory)] [string]$FakeV3,
+  # "tauri": the old install is the Tauri app 0.6.0 instead of R0 (see below).
+  [ValidateSet("native", "tauri")] [string]$R0Kind = "native",
+  [string]$NativeDriver = "",
   [switch]$RealHome,
   [ValidateSet("", "none", "copy", "move", "done")] [string]$Crash = "",
   [string]$Out = "bridge",
@@ -75,6 +85,9 @@ param(
 )
 $ErrorActionPreference = "Stop"
 if ($Crash -eq "none") { $Crash = "" }
+$tauri = $R0Kind -eq "tauri"
+if ($tauri -and -not $NativeDriver) { throw "-R0Kind tauri needs -NativeDriver (msedgedriver for the Tauri window)" }
+if ($tauri -and $Crash) { throw "the crash runs are R0's" }
 if ($env:CI -ne "true" -or -not $env:GITHUB_ACTIONS -or $env:RUNNER_ENVIRONMENT -ne "github-hosted") { throw "This test installs N8 Tray and Traybay under their real names: GitHub-hosted runners only (CI=true, GITHUB_ACTIONS, RUNNER_ENVIRONMENT=github-hosted)." }
 
 # Every variable either build reads; one set for the user or the machine would
@@ -404,6 +417,54 @@ function Start-Old($path, [string[]]$arguments) {
   }
 }
 
+# ---- the Tauri app's window, through WebDriver (-R0Kind tauri) -----------------
+# The app is started here, as a user starts it, with its WebView's debugging
+# port open, and msedgedriver attaches to that port. (Launched by
+# msedgedriver, the app and everything it starts, the setup and Traybay
+# included, would sit in the driver's job and die with it.)
+$wdBase = "http://127.0.0.1:4444"
+$debugPort = 9333
+$script:session = $null
+$script:driverProcs = @()
+function WD($method, $path, $body) {
+  $params = @{ Method = $method; Uri = "$wdBase$path"; ContentType = "application/json"; TimeoutSec = 120 }
+  if ($null -ne $body) { $params.Body = ($body | ConvertTo-Json -Depth 10 -Compress) }
+  (Invoke-RestMethod @params).value
+}
+function JS($code) { WD POST "/session/$($script:session)/execute/sync" @{ script = $code; args = @() } }
+function Start-Window {
+  $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$debugPort"
+  try { $p = Start-Old $oldExe @("--show") } finally { Remove-Item env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS -ErrorAction SilentlyContinue }
+  Wait-Until { try { Invoke-RestMethod "http://127.0.0.1:$debugPort/json/version" -TimeoutSec 2 | Out-Null; $true } catch { $false } } 60 "the Tauri app's WebView answers on its debugging port" | Out-Null
+  $logBase = Join-Path $out "msedgedriver-$($script:driverProcs.Count + 1)"
+  $script:driverProcs += Start-Process -FilePath $NativeDriver -ArgumentList "--port=4444" -NoNewWindow -PassThru `
+    -RedirectStandardOutput "$logBase.out.txt" -RedirectStandardError "$logBase.err.txt"
+  Wait-Until { try { Invoke-RestMethod "$wdBase/status" -TimeoutSec 2 | Out-Null; $true } catch { $false } } 30 "msedgedriver answers" | Out-Null
+  $caps = @{ capabilities = @{ alwaysMatch = @{ browserName = "webview2"; "ms:edgeOptions" = @{ debuggerAddress = "127.0.0.1:$debugPort" } } } }
+  $script:session = (WD POST "/session" $caps).sessionId
+  $p
+}
+# Leaves the app running: the session is dropped with the driver.
+function Stop-Window {
+  $script:session = $null
+  foreach ($d in $script:driverProcs) { if (-not $d.HasExited) { Stop-Process -Id $d.Id -Force -ErrorAction SilentlyContinue } }
+  $script:driverProcs = @()
+}
+# Waits for the window's update banner naming $version (the first check runs
+# a minute after start), then presses Install as a user does.
+function Install-Through-Window($version) {
+  $banner = "return [...document.querySelectorAll('.banner.update button')].some((b) => b.textContent.trim() === 'Install');"
+  Wait-Until { try { JS $banner } catch { $false } } 180 "the update banner offers Install" | Out-Null
+  $text = JS "return document.querySelector('.banner.update')?.textContent ?? '';"
+  Note "Banner: $text"
+  if ($text -notmatch [regex]::Escape($version)) { Fail "the banner does not name $version" }
+  try {
+    $png = WD GET "/session/$($script:session)/screenshot" $null
+    [IO.File]::WriteAllBytes((Join-Path $out "0.6.0-update-available.png"), [Convert]::FromBase64String($png))
+  } catch { Note "note: no picture of the window ($($_.Exception.Message))" }
+  JS "[...document.querySelectorAll('.banner.update button')].find((b) => b.textContent.trim() === 'Install').click(); return true;" | Out-Null
+}
+
 # ---- Traybay's window (the native shell), through UI Automation --------------
 # Opened as a second start does (--show), then Settings and the switch
 # (native/tests/e2e/native-e2e.ps1 drives the same controls).
@@ -502,7 +563,7 @@ function Check-Renamed($stage) {
   $h = if (Test-Path -LiteralPath $history) { Get-Content -Raw -LiteralPath $history } else { "" }
   if ($h -notmatch ",traybay,5\.0," -or $h -notmatch ",fake2,7\.0," -or $h -match ",n8tray,") { Fail "$stage the moved history $history is: $h" }
   $r.history = "$($script:historyDay).csv moved, the host's rows under traybay"
-  if ((New-Log) -notmatch "N8 Tray $([regex]::Escape($R0Version)) started \(native shell") { Fail "$stage N8 Tray's log was not carried over into $newHome\logs" }
+  if ((New-Log) -notmatch "N8 Tray $([regex]::Escape($R0Version)) started") { Fail "$stage N8 Tray's log was not carried over into $newHome\logs" }
   if (-not (Test-Path -LiteralPath (Join-Path $oldHome "settings.json")) -or -not (Test-Path -LiteralPath (Join-Path $oldHome "modules\fake2.json"))) { Fail "$stage the old folder lost its originals or the contract 2 manifests" }
 
   # The apps: contract 2 through the bridge, contract 3 natively.
@@ -559,7 +620,8 @@ try {
   if (-not $p.WaitForExit(180000)) { Fail "R0's setup did not finish in 180 s" }
   if ($p.ExitCode -ne 0) { Fail "R0's setup exited with $($p.ExitCode)" }
   if ((Version-Of $oldUninstallKey) -ne $R0Version) { Fail "after R0's setup its entry says '$(Version-Of $oldUninstallKey)'" }
-  if ((Get-Item -LiteralPath $oldExe).VersionInfo.InternalName -ne "n8tray-native") { Fail "R0's setup did not install N8 Tray's native shell" }
+  $isNative = (Get-Item -LiteralPath $oldExe).VersionInfo.InternalName -eq "n8tray-native"
+  if ($isNative -eq $tauri) { Fail "the old setup installed $(if ($isNative) { 'the native shell' } else { 'the Tauri app' }), not the $R0Kind one" }
   $oldLink = Read-Shortcut $oldStartLink
   if (-not $oldLink -or $oldLink.target -ne $oldExe) { Fail "R0's Start menu shortcut is $(if ($oldLink) { $oldLink.target } else { 'missing' })" }
   $script:hadOldDesktop = Test-Path -LiteralPath $oldDesktopLink
@@ -604,15 +666,18 @@ try {
     # The Tauri app's WebView folders. R0 deletes the first at each start in
     # the real home, so a file in it stays open while R0 runs (Windows then
     # refuses the rename R0 tries first); R0 does not know the second.
-    Write-Utf8 (Join-Path $webViewData "EBWebView\Local State") "{}"
+    # The Tauri app's window makes and uses the first itself.
     Write-Utf8 (Join-Path $webViewMeasure "EBWebView\Local State") "{}"
-    $script:heldOpen = [IO.File]::Open((Join-Path $webViewData "EBWebView\Local State"), "Open", "Read", "Read")
+    if (-not $tauri) {
+      Write-Utf8 (Join-Path $webViewData "EBWebView\Local State") "{}"
+      $script:heldOpen = [IO.File]::Open((Join-Path $webViewData "EBWebView\Local State"), "Open", "Read", "Read")
+    }
   }
 
   # ---- 1b. R0 runs and hosts both contract 2 apps ------------------------------------
   Set-Env "N8TRAY_UPDATE_FEED" $feedUrl
   $r0 = Start-Old $oldExe @()
-  Wait-Until { (Log-Text $oldHome) -match "N8 Tray $([regex]::Escape($R0Version)) started \(native shell" } 60 "R0 starts" | Out-Null
+  Wait-Until { (Log-Text $oldHome) -match "N8 Tray $([regex]::Escape($R0Version)) started" } 60 "R0 starts" | Out-Null
   $script:pids = @{}
   foreach ($pair in @(@("fake2", $fake2Path), @("moved", $movedOldPath))) {
     $proc = Wait-Until { $f = @(App-Processes $pair[1]); if ($f.Count -eq 1) { $f[0] } } 60 "R0 starts $($pair[0])"
@@ -643,13 +708,22 @@ try {
   foreach ($k in "/bridgeProbe/kept", "/bridgeProbe/list", "/apps/moved/autoStart", "/startup/launchAtSignIn") {
     if (-not $script:settingsBaseline.ContainsKey($k)) { Fail "the settings baseline lacks $($k): $(@($script:settingsBaseline.Keys | Sort-Object) -join ', ')" }
   }
-  # What Install in R0's window runs, from R0 as the user starts it.
   $startsBefore = Traybay-Starts
   $pressed = Get-Date
-  $updater = Start-Old $oldExe @("--install-update", "--autostart")
-  Wait-Until { $updater.HasExited } 180 "R0 exits for the setup" | Out-Null
-  if ($updater.ExitCode -ne 0) { Fail "R0 exited with $($updater.ExitCode) for the update" }
-  if ((Log-Text $oldHome) -notmatch "Starting the setup: `"[^`"]+`" /P /UPDATE /R /ARGS --autostart") { Fail "R0 did not start R1's setup with /P /UPDATE /R /ARGS --autostart" }
+  if ($tauri) {
+    # The Tauri app's window, its banner and Install, as a user updates it.
+    $updater = Start-Window
+    Install-Through-Window $R1Version
+    if ($RealHome -and -not (Test-Path -LiteralPath $webViewData)) { Fail "the Tauri app's window left no WebView folder $($webViewData): its deletion would prove nothing" }
+    Wait-Until { @(Old-Copies).Count -eq 0 } 180 "the Tauri app exits for the setup" | Out-Null
+    Stop-Window
+  } else {
+    # What Install in R0's window runs, from R0 as the user starts it.
+    $updater = Start-Old $oldExe @("--install-update", "--autostart")
+    Wait-Until { $updater.HasExited } 180 "R0 exits for the setup" | Out-Null
+    if ($updater.ExitCode -ne 0) { Fail "R0 exited with $($updater.ExitCode) for the update" }
+    if ((Log-Text $oldHome) -notmatch "Starting the setup: `"[^`"]+`" /P /UPDATE /R /ARGS --autostart") { Fail "R0 did not start R1's setup with /P /UPDATE /R /ARGS --autostart" }
+  }
   if ($script:heldOpen) { $script:heldOpen.Dispose(); $script:heldOpen = $null }
   Wait-Until { (Version-Of $uninstallKey) -eq $R1Version } 240 "R1's setup installs Traybay $R1Version" | Out-Null
   Note "2. R0 installed Traybay $R1Version through its updater ($([math]::Round(((Get-Date) - $pressed).TotalSeconds)) s)"
@@ -696,8 +770,13 @@ try {
     Note "ok   R1 sign-in value: $written"
   }
 
+  if ($tauri) {
+    $results.passed = $true
+    Note "Every rename check passed (from the Tauri app $R0Version; step 4 is R0's)"
+    return
+  }
+
   # ---- 4a. An old copy started while Traybay runs ----------------------------------------
-  $started = [DateTimeOffset]::UtcNow
   $copy = Start-Old $r0Copy @()
   Wait-Until { $copy.HasExited } 60 "the old copy exits while Traybay holds the old host lock" | Out-Null
   if ($copy.ExitCode -eq 0) { Fail "4a the old copy exited with 0: it should not have been able to start" }
@@ -740,6 +819,7 @@ try {
     Note "Sign-in values: N8 Tray '$(Run-Value $oldProduct)', Traybay '$(Run-Value $product)'"
   } catch {}
 } finally {
+  Stop-Window
   if ($script:heldOpen) { $script:heldOpen.Dispose() }
   foreach ($c in @(Tray-Copies) + @(Old-Copies)) { Stop-Process -Id $c.ProcessId -Force -ErrorAction SilentlyContinue }
   foreach ($path in $fake2Path, $fake3Path, $movedOldPath, $movedNewPath) { foreach ($c in App-Processes $path) { Stop-Process -Id $c.ProcessId -Force -ErrorAction SilentlyContinue } }
