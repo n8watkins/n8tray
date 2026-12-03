@@ -101,7 +101,7 @@ pub fn lease_path(run_dir: &Path) -> PathBuf {
 }
 
 /// Contract 2's runtime folder: `N8TRAY_RUN_DIR` when set, else
-/// `%LOCALAPPDATA%\N8Tray\run` on Windows (spec/contract-v2.md, section 2).
+/// `%LOCALAPPDATA%\N8Tray\run` on Windows (spec/v2/contract-v2.md, section 2).
 fn contract_2_run_dir() -> Option<PathBuf> {
     let var = |name: &str| {
         std::env::var_os(name)

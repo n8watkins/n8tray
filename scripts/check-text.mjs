@@ -25,7 +25,6 @@ const OLD_NAME_ALLOWED = [
   { path: 'crates/traybay-core/src/legacy/', until: 'R2' },
   { path: 'crates/traybay-core/tests/bridge.rs', until: 'R2' },
   { path: 'crates/traybay-fake-module-v2/', until: 'R2' },
-  { path: 'spec/contract-v2.md', until: 'R2' },
   { path: 'spec/v2/', until: 'R2' },
   // Finding old installs, and telling their users what the update does: R3.
   { path: 'README.md', until: 'R3 (its line on the old name)', lines: [/^Traybay was called N8 Tray until 0\.8\.0\.$/] },

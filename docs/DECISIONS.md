@@ -772,11 +772,12 @@ Lane `contract-v3` (`docs/NATIVE-SWITCH.md`, section 7, lane 4b-1), the first ha
 The owner's rule (2026-11-29): "Everything should be renamed. Nothing should be n8tray." His go word for the rename: 2026-12-02, "go ahead and move the name over to tray bay now".
 Renaming the contract's folders, environment variables, placeholders and control plane changes what every app must do, so it is a new major (spec section 10), and nothing else changes in it.
 
-- **What changed, and only that** (`docs/NATIVE-SWITCH.md`, "What changes", the contract table): `spec/contract-v3.md` ("Traybay contract, version 3"), `contract: 3` in manifests, status documents and the lease, the `Traybay` folders (`modules`, `run`, `apps`, `tools`), `TRAYBAY_RUN_DIR` and `TRAYBAY_MODULES_DIR`, `%TRAYBAY_APPS%` and `%TRAYBAY_TOOLS%`, `"host": "traybay"` in the lease, the control plane `/traybay/v3/...` (decision 10), schema `$id`s at `.../n8watkins/traybay/main/spec/schema/...`, the Job Object name `Local\Traybay.App.<id>` and "Needs a newer Traybay".
+- **What changed, and only that** (`docs/NATIVE-SWITCH.md`, "What changes", the contract table): `spec/contract-v3.md` ("Traybay contract, version 3"), `contract: 3` in manifests, status documents and the lease, the `Traybay` folders (`modules`, `run`, `apps`, `tools`), `TRAYBAY_RUN_DIR` and `TRAYBAY_MODULES_DIR`, `%TRAYBAY_APPS%` and `%TRAYBAY_TOOLS%`, `"host": "traybay"` in the lease, the control plane `/traybay/v3/...` (decision 10), schema `$id`s at `.../n8watkins/traybay/main/spec/schema/...` and "Needs a newer Traybay" (the host's text).
+  The Job Object name `Local\Traybay.App.<id>` is host code and moves in lane 4b-2.
   Every field, rule, code and limit is the same as in contract 2.
 - **Contract 1 is gone from the kit.** The contract 3 schemas are four (manifest, status, lease, action result); `modular-v1.schema.json`, its fixtures and the `modular-v1` kind are not carried over, because the PowerShell tray they served is deleted by the rename.
   The two `schema.contract-1` invalid fixtures became `schema.contract-2` ones, so the kit proves it rejects the previous major.
-- **Contract 2 stays in the tree until the bridge ends (R2).** `spec/contract-v2.md` is where it was; its schemas, fixtures and examples moved to `spec/v2/` unchanged (their `$id`s keep the old address, which stays a name, not a link anyone needs to follow).
+- **Contract 2 stays in the tree until the bridge ends (R2).** `spec/v2/contract-v2.md` (byte-identical, so its relative links resolve to the v2 files), its schemas, fixtures and examples moved to `spec/v2/` unchanged (their `$id`s keep the old address, which stays a name, not a link anyone needs to follow).
   Contract 3's text names its predecessor in one line, by tag (`v0.6.0`).
 - **The crates are renamed and the kit is contract 3 only.** `crates/n8tray-contract` is now `crates/traybay-contract` and `crates/n8tray-conformance` is `crates/traybay-conformance`, with the commands `traybay-contract` (check, probe, host) and `traybay-fake-module`.
   The kit checks and probes contract 3 only; its fake module and test tray speak contract 3.
@@ -785,6 +786,9 @@ Renaming the contract's folders, environment variables, placeholders and control
   So the old contract crate stays as `crates/n8tray-contract` (frozen, reading `spec/v2/schema`, tested against `spec/v2/fixtures`), and the contract 2 fake module the host's tests and the bridge run stays as `crates/n8tray-fake-module`.
   Both are old-name code with an end: lane 4b-2 moves the host to `traybay-contract` and puts contract 2 reading in `traybay-core/src/legacy/`, and R2 deletes what is left; they carry no new features.
   The host's own names (crates, `n8tray.exe`, `N8TRAY_HOME`, folders, installer) are not touched in this lane.
+- **Two prose changes beyond the names.**
+  Section 10 changed what apps are promised: contract 3 says a host supports its own major, and hosting the previous major is the host's own time-boxed business (`docs/NATIVE-SWITCH.md` line 393), no longer a promise of the contract.
+  Section 8.1 no longer mentions the PowerShell tray's single-instance mutex, because that tray is deleted (`docs/NATIVE-SWITCH.md` line 370, and `Local\N8Tray_SingleInstance` would otherwise have been renamed by mistake).
 - **Between this lane and 4b-2 the host is still a contract 2 host.** An app already on contract 3 is not hosted by a build from this commit; that is why the two lanes merge back to back with no release between them.
 
 ## D49. The rename: N8 Tray is Traybay, with a contract 2 bridge and a one-time move (2026-12-02)

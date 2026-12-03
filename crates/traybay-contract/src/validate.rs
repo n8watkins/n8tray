@@ -128,7 +128,8 @@ impl fmt::Display for Issue {
 pub struct Report {
     pub kind: Kind,
     pub issues: Vec<Issue>,
-    /// Notes that are not problems, such as "contract 1, accepted during the migration".
+    /// Notes that are not problems. Always empty since contract 3 (contract 1 is no longer
+    /// accepted); the field stays so the JSON the CLI prints keeps its shape.
     pub notes: Vec<String>,
 }
 

@@ -141,11 +141,13 @@ jobs:
       - name: The conformance kit installs and checks contract 3 only
         shell: bash
         run: |
-          cargo install --locked --path crates/traybay-conformance --root target/kit-install
+          cargo install --debug --locked --path crates/traybay-conformance --root target/kit-install
           kit=target/kit-install/bin/traybay-contract
           "$kit" check spec/examples
-          if "$kit" check spec/v2/examples; then
-            echo "::error::the kit accepted contract 2 manifests"
+          code=0
+          "$kit" check spec/v2/examples || code=$?
+          if [ "$code" -ne 1 ]; then
+            echo "::error::the kit should refuse contract 2 manifests with exit code 1, got $code"
             exit 1
           fi
       - name: The TypeScript bindings match the Rust types
