@@ -476,6 +476,27 @@ struct Moving {
     stopped: Vec<String>,
     /// When the stops have had their grace and the rename goes ahead anyway.
     deadline: Option<Instant>,
+    /// When step 4 first could have begun: it waits a little for the apps
+    /// running from the old folders to be recognized as theirs (an app's
+    /// first status can take a moment), so they are stopped, not missed.
+    ready_at: Option<Instant>,
+}
+
+/// How long step 4 waits for running apps to be recognized.
+const MOVE_ADOPT_WAIT: StdDuration = StdDuration::from_secs(30);
+
+/// Whether a process in `table` runs an executable inside `dir`.
+fn runs_from(table: &ProcessTable, dir: &std::path::Path) -> bool {
+    let norm = |p: &std::path::Path| {
+        p.to_string_lossy()
+            .replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_lowercase()
+    };
+    let dir = format!("{}\\", norm(dir));
+    table.iter().any(|p| {
+        traybay_platform::process::exe_path(p.pid).is_some_and(|exe| norm(&exe).starts_with(&dir))
+    })
 }
 
 #[derive(Default)]
@@ -869,6 +890,23 @@ impl Host {
                     })
                     .map(|(id, _)| id.clone())
                     .collect();
+                // An app whose process runs from its folder but is not yet
+                // known as running (its first status still to come) is
+                // waited for, up to MOVE_ADOPT_WAIT.
+                let ready_at = *self
+                    .moving
+                    .as_mut()
+                    .map(|m| m.ready_at.get_or_insert_with(Instant::now))
+                    .expect("checked above");
+                let unrecognized = installed.iter().any(|id| {
+                    let app = &self.apps[id];
+                    !app.running(&self.table)
+                        && resolve::install_dir(app.manifest(), &self.options.folders)
+                            .is_ok_and(|d| runs_from(&self.table, &d))
+                });
+                if unrecognized && ready_at.elapsed() < MOVE_ADOPT_WAIT {
+                    return;
+                }
                 let running: Vec<String> = installed
                     .iter()
                     .filter(|id| self.apps[*id].running(&self.table))
