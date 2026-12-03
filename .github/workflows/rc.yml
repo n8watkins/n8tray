@@ -82,7 +82,10 @@ env:
 jobs:
   check:
     name: The inputs
-    if: github.repository == 'n8watkins/traybay'
+    # A dry run publishes nothing, so it also runs before the repository is
+    # renamed; a real run needs the renamed repository (here, and again in
+    # the signing and publishing jobs below).
+    if: github.repository == 'n8watkins/traybay' || inputs.dry_run
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -255,7 +258,7 @@ jobs:
   sign-real:
     name: Sign with the updater key
     needs: [check, build]
-    if: needs.check.outputs.real == 'true'
+    if: github.repository == 'n8watkins/traybay' && needs.check.outputs.real == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -430,7 +433,7 @@ jobs:
     # A real run always skips sign-throwaway, and a skipped job anywhere up the
     # chain makes the default success() false, so name the results instead.
     # `real` is check's own verdict (not a dry run, on main), as for sign-real.
-    if: ${{ !cancelled() && needs.check.result == 'success' && needs.feed.result == 'success' && needs.check.outputs.real == 'true' }}
+    if: ${{ github.repository == 'n8watkins/traybay' && !cancelled() && needs.check.result == 'success' && needs.feed.result == 'success' && needs.check.outputs.real == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

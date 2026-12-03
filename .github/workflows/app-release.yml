@@ -9,8 +9,8 @@
 # "The releases that carry the rename"), so every one of them takes the
 # current release as an update; R3 freezes it. The feed's shape is the one the
 # 0.6.x Tauri app's updater reads (docs/NATIVE-SWITCH.md, "The update bridge").
-# The guard below names the repository after its rename: before it, this
-# workflow publishes nothing.
+# The guards below name the repository after its rename: before it, this
+# workflow publishes nothing, and only a dry run runs.
 #
 # Five jobs, so that only one holds the signing key and only one can write:
 #
@@ -73,7 +73,10 @@ env:
 jobs:
   check:
     name: A published release
-    if: github.repository == 'n8watkins/traybay' && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
+    # A dry run publishes nothing, so it also runs before the repository is
+    # renamed; anything that publishes needs the renamed repository (here, and
+    # again in the signing and publishing jobs below).
+    if: (github.repository == 'n8watkins/traybay' || (github.event_name == 'workflow_dispatch' && inputs.dry_run)) && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -221,7 +224,7 @@ jobs:
   sign-real:
     name: Sign with the updater key
     needs: [check, build]
-    if: needs.check.outputs.publish == 'true' && inputs.dry_run != true
+    if: github.repository == 'n8watkins/traybay' && needs.check.outputs.publish == 'true' && inputs.dry_run != true
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -380,7 +383,7 @@ jobs:
   publish:
     name: Add to the GitHub Release
     needs: [check, feed]
-    if: ${{ !cancelled() && needs.feed.result == 'success' && inputs.dry_run != true }}
+    if: ${{ github.repository == 'n8watkins/traybay' && !cancelled() && needs.feed.result == 'success' && inputs.dry_run != true }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
