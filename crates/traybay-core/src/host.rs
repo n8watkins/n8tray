@@ -832,7 +832,7 @@ impl Host {
 
     // ---- the move's step 4 ------------------------------------------------
 
-    /// Step 4 of the move from N8 Tray (`crate::migrate::data`): the apps
+    /// Step 4 of the move from the old install (`crate::migrate::data`): the apps
     /// the old host installed in its `apps` and `tools` folders are stopped
     /// the way their manifests say (only what this host started or adopted
     /// as theirs, D12), the folders are renamed into Traybay's off this
