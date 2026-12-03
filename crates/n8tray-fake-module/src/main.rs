@@ -108,7 +108,20 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
 
-    let _memory: Vec<u8> = vec![1; args.eat_mb * 1024 * 1024];
+    // Keep touching every page, so an OS that compresses idle memory (macOS)
+    // still counts the whole amount in the working set.
+    if args.eat_mb > 0 {
+        let mut memory: Vec<u8> = vec![1; args.eat_mb * 1024 * 1024];
+        std::thread::spawn(move || {
+            loop {
+                for i in (0..memory.len()).step_by(4096) {
+                    memory[i] = memory[i].wrapping_add(1);
+                }
+                std::hint::black_box(&mut memory);
+                std::thread::sleep(Duration::from_millis(250));
+            }
+        });
+    }
     let mut children: Vec<Child> = (0..args.children)
         .map(|_| {
             Command::new(std::env::current_exe().expect("the program's path is known"))

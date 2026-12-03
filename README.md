@@ -47,7 +47,7 @@ spec/
   schema/            its JSON Schemas (normative for the shape of every document)
   examples/          manifests for VoiceDock, Commentary, Hotkeys and Lead Scraper
   fixtures/          valid and invalid documents every implementation is tested against
-  contract-v2.md, v2/  contract 2 (the same contract under its earlier names), kept until the host stops reading it
+  v2/                contract 2 (the same contract under its earlier names), kept until the host stops reading it
 crates/
   traybay-contract/      the contract's Rust types and validation (contract 3)
   traybay-conformance/   the conformance kit: the traybay-contract CLI (check, probe, the test tray)

@@ -9,7 +9,7 @@
 - [`examples/`](examples): manifests for VoiceDock, N8 Commentary, N8 Hotkeys and Lead Scraper.
   They describe each app as it will be once it adopts the contract, so some switches they name (such as `-Stop`) arrive with that adoption.
 - [`fixtures/`](fixtures): documents every implementation is tested against.
-- [`contract-v2.md`](contract-v2.md) and [`v2/`](v2): contract 2, the same contract under its earlier names, with its schemas, fixtures and examples.
+- [`v2/`](v2), with [`v2/contract-v2.md`](v2/contract-v2.md): contract 2, the same contract under its earlier names, with its schemas, fixtures and examples.
   The host reads contract 2 apps from them until the bridge ends; the conformance kit does not check contract 2.
 
 ## Fixtures
