@@ -924,7 +924,7 @@ fn a_failure_in_the_host_is_shown_and_the_host_starts_again() {
     );
 
     // What the user chose stands across a restart: the app they stopped is
-    // not started again by its start-with-N8-Tray setting.
+    // not started again by its start-with-Traybay setting.
     tray.send(HostCommand::FailForTest);
     tray.wait_notices("the second failure is shown", "app monitor", 2);
     // Long enough for an unwanted start to show (the fake reports in 1 s).

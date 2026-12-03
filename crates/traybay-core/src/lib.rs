@@ -10,7 +10,8 @@
 //! publishes one [`model::HostSnapshot`] for the tray and the window to show.
 //!
 //! Until R2 it also hosts contract 2 apps through the bridge in [`legacy`],
-//! and moves an N8 Tray install's files to Traybay's folders once
+//! and moves the files of an install from before the rename to Traybay's
+//! folders once
 //! ([`migrate`]).
 
 pub mod alerts;

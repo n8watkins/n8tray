@@ -4,13 +4,13 @@
 //! checked against the key built in, then the host stopped (so `host.lock`
 //! and the lease are released; apps keep running) and the setup started with
 //! `/P /UPDATE /R /ARGS <this launch's arguments>`. The mechanism is
-//! `n8-update` (n8watkins/native-kit), shared with Scribe; this module is N8
-//! Tray's policy: which feed, which key, when, and safe mode
+//! `n8-update` (n8watkins/native-kit), shared with Scribe; this module is
+//! Traybay's policy: which feed, which key, when, and safe mode
 //! (docs/NATIVE-SWITCH.md, sections 1 and 2; D44).
 //!
 //! - **The feeds** are the channel's (`traybay_core::update::feed_urls`):
-//!   Traybay's first, then Traybay's `latest.json` or `beta.json`, the first
-//!   one that can be read deciding; a test names one of its own with
+//!   `traybay-windows.json` or `traybay-beta-windows.json`, the first one
+//!   that can be read deciding; a test names one of its own with
 //!   `TRAYBAY_UPDATE_FEED` (D47). A copy in a home of its own installs only
 //!   from such a feed ([`installs_enabled`]); without one, Install opens the
 //!   release page and safe mode does nothing.
@@ -545,7 +545,7 @@ pub fn test_fail_start(failed_before: u32) -> bool {
     false
 }
 
-/// The hook the move from N8 Tray calls after each of its steps
+/// The hook the rename's move of the data folder calls after each of its steps
 /// (`traybay_core::migrate::data::run`). Test builds only:
 /// `TRAYBAY_TEST_MIGRATION_CRASH=<copy|move|done>` ends the process right
 /// after that step, as a crash would (exit code 99), so CI can check that the
@@ -1026,9 +1026,9 @@ mod tests {
         assert!(prepare(&feed, &key.public).unwrap().is_none());
     }
 
-    /// Until the repository is renamed, Traybay's feed does not exist: N8
-    /// Tray's decides. Once Traybay's answers, it decides, even when the old
-    /// one names something else.
+    /// Of a list of feeds, one that is missing or cannot be reached passes to
+    /// the next; the first that answers decides, even when a later one names
+    /// something else (D47; today's list has one feed per channel).
     #[test]
     fn the_first_feed_that_can_be_read_decides() {
         let key = Key::new();
@@ -1091,7 +1091,6 @@ mod tests {
         let feeds = install_feeds(Channel::Stable);
         assert_eq!(feeds, core_update::default_feed_urls(Channel::Stable));
         assert!(feeds[0].ends_with("/traybay-windows.json"), "{feeds:?}");
-        assert!(feeds[1].ends_with("/latest.json"), "{feeds:?}");
     }
 
     #[test]

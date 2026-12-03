@@ -492,12 +492,12 @@ mod tests {
         w.ui.hide().unwrap();
     }
 
-    /// At the default height the trouble hub is taller than the window: N8
-    /// Tray's own row is below the fold, not gone. Tab reaches it and the
+    /// At the default height the trouble hub is taller than the window:
+    /// Traybay's own row is below the fold, not gone. Tab reaches it and the
     /// list scrolls to it; every shot fills it.
     #[cfg(debug_assertions)]
     #[test]
-    fn n8_trays_own_row_is_in_every_shot_and_reachable_below_the_fold() {
+    fn traybays_own_row_is_in_every_shot_and_reachable_below_the_fold() {
         use super::super::gallery::tests::tab_through;
         use super::super::gallery::{Font, Look, view_window};
         use crate::ui::View;

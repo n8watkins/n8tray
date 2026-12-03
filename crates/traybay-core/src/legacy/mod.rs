@@ -242,6 +242,14 @@ impl Bridge {
     pub fn lease_path(&self) -> &Path {
         self.lease.path()
     }
+
+    /// What the log says while an old copy holds the old lock.
+    pub fn held_message(&self) -> String {
+        format!(
+            "An earlier N8 Tray holds {}; its contract 2 apps are not hosted here until it exits",
+            self.old.run.join("host.lock").display()
+        )
+    }
 }
 
 /// The variables an app on contract 2 gets when Traybay's folders are not

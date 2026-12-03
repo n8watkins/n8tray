@@ -27,7 +27,8 @@ pub struct Folders {
     /// True when the folders are not the user's real ones (an override is
     /// set): tests, or a build tried next to the installed one.
     pub isolated: bool,
-    /// The old N8 Tray folders the contract 2 bridge reads (`crate::legacy`):
+    /// The folders from before the rename that the contract 2 bridge reads
+    /// (`crate::legacy`):
     /// the user's own with the real folders, `TRAYBAY_BRIDGE_HOME` in tests,
     /// none otherwise.
     pub bridge: Option<crate::legacy::OldFolders>,

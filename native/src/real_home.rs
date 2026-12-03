@@ -1,6 +1,6 @@
 //! Which exe may run in the user's real Traybay folders (D47). In the real
-//! home this shell writes the sign-in entry, moves N8 Tray's files and asks
-//! an old copy to exit, deletes N8 Tray's leftovers and hosts the user's
+//! home this shell writes the sign-in entry, moves the files of before the
+//! rename, asks an old copy to exit, deletes old leftovers and hosts the user's
 //! apps, so only the installed exe does that: the one in the folder the
 //! installer recorded, or in `%LOCALAPPDATA%\Programs\Traybay`, where every
 //! Traybay installer puts it. Any other copy (a developer's build in
@@ -112,11 +112,16 @@ mod tests {
             "C:\\src\\traybay\\native\\target\\release\\traybay.exe",
             "C:\\Users\\x\\Desktop\\traybay.exe",
             // Another exe in the install folder, or the right name elsewhere:
-            // the data folder, a test folder, N8 Tray's old install folder.
+            // the data folder, a test folder, the install folder of before the
+            // rename.
             "C:\\Users\\x\\AppData\\Local\\Programs\\Traybay\\uninstall.exe",
             "C:\\Users\\x\\AppData\\Local\\Traybay\\traybay.exe",
             "C:\\Users\\x\\AppData\\Local\\Programs\\Traybay Test\\traybay.exe",
-            "C:\\Users\\x\\AppData\\Local\\N8 Tray\\traybay.exe",
+            format!(
+                "C:\\Users\\x\\AppData\\Local\\{}\\traybay.exe",
+                traybay_core::migrate::OLD_INSTALL_FOLDER
+            )
+            .as_str(),
         ] {
             assert!(!may(exe, None), "{exe}");
             assert!(!may(exe, Some("D:\\Apps\\Traybay")), "{exe}");

@@ -52,7 +52,8 @@ pub enum ProblemKind {
     Builtin,
     /// Another manifest with the same id won.
     Duplicate,
-    /// Not a manifest: the move from N8 Tray's folder has to wait or failed
+    /// Not a manifest: the move from the data folder of before the rename
+    /// has to wait or failed
     /// (`crate::migrate`).
     Migration,
 }

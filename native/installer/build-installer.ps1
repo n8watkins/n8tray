@@ -14,7 +14,7 @@
 
   -Makensis  path to makensis.exe (default: one on PATH, NSIS's own folder, or the one Tauri downloaded)
   -Version   semver x.y.z, with a prerelease or build part such as 0.7.0-rc.1 (default: the root workspace version in Cargo.toml)
-  -Icon      the icon file (default: the Tauri app's, which N8 Tray 0.6.0 used too)
+  -Icon      the icon file (default: the Tauri app's, which installs before the rename used too)
 #>
 param(
     [Parameter(Mandatory = $true)][string]$Exe,

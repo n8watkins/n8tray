@@ -361,7 +361,7 @@ mod tests {
     }
 
     #[test]
-    fn host_targets_are_n8_trays_own_folders() {
+    fn host_targets_are_traybays_own_folders() {
         let dir = std::env::temp_dir().join(format!("traybay-native-test-{}", std::process::id()));
         let folders = Folders::under(&dir);
         assert_eq!(open_host(&folders, "folder"), Ok(dir.clone()));

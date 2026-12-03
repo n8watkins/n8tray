@@ -1,12 +1,16 @@
 # The app's installer and its update feed, added to a GitHub Release once the
 # Release workflow (release-kit) has published it: the native shell's NSIS
 # installer (docs/DECISIONS.md, D47), signed with Traybay's updater key, its
-# signature, checksums, and latest.json, the feed every installed Traybay
-# reads through
-# https://github.com/n8watkins/traybay/releases/latest/download/latest.json.
-# The file names and the feed's shape are the ones the 0.6.x Tauri app's
-# updater reads, so every 0.6.x install takes the native shell as an update
-# (docs/NATIVE-SWITCH.md, "The update bridge").
+# signature, checksums, and traybay-windows.json, the feed every installed
+# Traybay reads through
+# https://github.com/n8watkins/traybay/releases/latest/download/traybay-windows.json.
+# The same feed goes out as latest.json too, the stepping stone that installs
+# from before the rename read (0.6.x and 0.7.x; docs/NATIVE-SWITCH.md,
+# "The releases that carry the rename"), so every one of them takes the
+# current release as an update; R3 freezes it. The feed's shape is the one the
+# 0.6.x Tauri app's updater reads (docs/NATIVE-SWITCH.md, "The update bridge").
+# The guard below names the repository after its rename: before it, this
+# workflow publishes nothing.
 #
 # Five jobs, so that only one holds the signing key and only one can write:
 #
@@ -351,12 +355,16 @@ jobs:
             echo "::error::Could not read the notes of $TAG."
             exit 1
           fi
-          node scripts/updater-feed.mjs --version "$VERSION" --notes-file notes.md --out app-release/latest.json \
-            --platform windows-x86_64 \
+          node scripts/updater-feed.mjs --version "$VERSION" --notes-file notes.md --out app-release \
+            --feed-name traybay-windows.json --platform windows-x86_64 \
             --url "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$setup" \
             --sig "app-release/$setup.sig"
+          # The stepping stone (docs/NATIVE-SWITCH.md, "The releases that carry
+          # the rename"): installs from before the rename read latest.json on
+          # the latest release, so it carries the same feed until R3 freezes it.
+          cp app-release/traybay-windows.json app-release/latest.json
           (cd app-release && sha256sum -- "$setup" > "Traybay_${VERSION}_SHA256SUMS.txt" && cat "Traybay_${VERSION}_SHA256SUMS.txt")
-          cat app-release/latest.json
+          cat app-release/traybay-windows.json
           {
             echo "### Traybay $VERSION for Windows (native shell)"
             echo "Dry run: $DRY_RUN. Files for the release $TAG:"
@@ -394,8 +402,10 @@ jobs:
             fi
           done
           gh release upload "$TAG" app-release/* --repo "$GITHUB_REPOSITORY"
-          # The feed must name a file that is really there, with its signature.
-          curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/latest.json" -o check.json
-          url="$(jq -r '.platforms["windows-x86_64"].url' check.json)"
-          curl -fsSIL "$url" > /dev/null
-          echo "Published $url"
+          # Each feed must name a file that is really there, with its signature.
+          for feed in traybay-windows.json latest.json; do
+            curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$feed" -o check.json
+            url="$(jq -r '.platforms["windows-x86_64"].url' check.json)"
+            curl -fsSIL "$url" > /dev/null
+            echo "Published $feed: $url"
+          done

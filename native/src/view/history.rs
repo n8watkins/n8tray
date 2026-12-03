@@ -513,7 +513,7 @@ mod tests {
     }
 
     #[test]
-    fn every_app_shown_then_n8_tray_each_with_its_chart() {
+    fn every_app_shown_then_traybay_each_with_its_chart() {
         let w = open("whole");
         let names: Vec<String> = sections_of(&w).iter().map(|s| s.name.to_string()).collect();
         let hosted: Vec<String> = w

@@ -1,8 +1,8 @@
 //! The update channel skeleton (plan section 10): which feed to read for the
 //! stable or beta channel, when to look, and whether the feed names a newer
 //! version. Installing is the shell's job (the native shell's updater, or
-//! Tauri's in the Tauri app, each checking the update's signature against N8
-//! Tray's public key); the host keeps the install's progress for the
+//! Tauri's in the Tauri app, each checking the update's signature against
+//! Traybay's public key); the host keeps the install's progress for the
 //! snapshot. Nothing is downloaded without a click, except by safe mode
 //! (D44).
 
@@ -37,20 +37,17 @@ pub fn feed_urls(channel: Channel) -> Vec<String> {
 }
 
 /// The published feeds for a channel, in the format Tauri's updater reads,
-/// in the order they are read: Traybay's feed at the repository's name after
-/// the rename first, then Traybay's, which every 0.6.x install reads. Until
-/// the rename the first does not exist and the second decides; after it,
-/// this release reaches the new feed without GitHub's redirect of the old
-/// name (docs/NATIVE-SWITCH.md, "The update feed after the repo rename").
-pub fn default_feed_urls(channel: Channel) -> [&'static str; 2] {
+/// in the order they are read: Traybay's, at the repository's own name. (The
+/// feeds installs from before the rename read stay where they are as the
+/// stepping stone; docs/NATIVE-SWITCH.md, "The update feed after the repo
+/// rename".) A list, so a later move can read a new feed first again.
+pub fn default_feed_urls(channel: Channel) -> [&'static str; 1] {
     match channel {
-        Channel::Stable => [
-            "https://github.com/n8watkins/traybay/releases/latest/download/traybay-windows.json",
-            "https://github.com/n8watkins/traybay/releases/latest/download/latest.json",
-        ],
+        Channel::Stable => {
+            ["https://github.com/n8watkins/traybay/releases/latest/download/traybay-windows.json"]
+        }
         Channel::Beta => [
             "https://github.com/n8watkins/traybay/releases/download/beta/traybay-beta-windows.json",
-            "https://github.com/n8watkins/traybay/releases/download/beta/beta.json",
         ],
     }
 }
@@ -169,24 +166,15 @@ mod tests {
 
     #[test]
     fn channels_have_their_own_feed() {
-        let [stable_new, stable_old] = default_feed_urls(Channel::Stable);
-        let [beta_new, beta_old] = default_feed_urls(Channel::Beta);
-        // Traybay's feeds first, at the repository's name after the rename.
+        let [stable] = default_feed_urls(Channel::Stable);
+        let [beta] = default_feed_urls(Channel::Beta);
+        // Traybay's feeds, at the repository's name after the rename.
         assert_eq!(
-            stable_new,
+            stable,
             "https://github.com/n8watkins/traybay/releases/latest/download/traybay-windows.json"
         );
-        assert!(beta_new.starts_with("https://github.com/n8watkins/traybay/"));
-        assert!(beta_new.ends_with("/traybay-beta-windows.json"));
-        // Then the feeds every 0.6.x install reads.
-        assert_eq!(
-            stable_old,
-            "https://github.com/n8watkins/traybay/releases/latest/download/latest.json"
-        );
-        assert!(beta_old.ends_with("/beta.json"));
-        for url in [stable_new, stable_old, beta_new, beta_old] {
-            assert!(url.starts_with("https://"), "{url}");
-        }
+        assert!(beta.starts_with("https://github.com/n8watkins/traybay/"));
+        assert!(beta.ends_with("/traybay-beta-windows.json"));
     }
 
     fn feeds(urls: &[&str]) -> Vec<String> {

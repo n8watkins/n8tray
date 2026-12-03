@@ -627,10 +627,7 @@ impl Host {
             Ok(true) => {}
             Ok(false) => {
                 if bridge.old.exists() && self.limiter.due("bridge", "held", Utc::now()) {
-                    warn!(
-                        "An earlier N8 Tray holds {}; its contract 2 apps are not hosted here until it exits",
-                        bridge.old.run.join("host.lock").display()
-                    );
+                    warn!("{}", bridge.held_message());
                 }
                 return;
             }
@@ -911,7 +908,7 @@ impl Host {
             let app = self.apps.get_mut(&id).unwrap();
             app.auto_start_applied = true;
             // After a restart of the host, what the user wanted before it
-            // stands, not the start-with-N8-Tray setting.
+            // stands, not the start-with-Traybay setting.
             let wanted = match self.intent.remove(&id) {
                 Some(wanted) => wanted && settings.enabled && app.supported(),
                 None => settings.enabled && app.supported() && app.auto_start(&settings),

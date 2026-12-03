@@ -244,11 +244,11 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: release
-      - run: cargo build --release --locked -p n8tray -p traybay-fake-module --bin n8tray --bin traybay-fake-module
+      - run: cargo build --release --locked -p n8tray -p traybay-conformance --bin n8tray --bin traybay-fake-module
       - name: Budget (enforced on Windows)
         shell: bash
         run: |
-          app=target/release/n8tray; [ "$RUNNER_OS" = Windows ] && app=target/release/traybay.exe
+          app=target/release/n8tray; [ "$RUNNER_OS" = Windows ] && app=target/release/n8tray.exe
           run=""; [ "$RUNNER_OS" = Linux ] && run="xvfb-run -a"
           enforce=""; [ "$RUNNER_OS" = Windows ] && enforce="--enforce"
           $run node scripts/tray-budget.mjs --app "$app" $enforce --out "budget-${RUNNER_OS}.json"
@@ -272,14 +272,14 @@ jobs:
         shell: bash
         run: |
           if [ "$RUNNER_OS" = Windows ]; then
-            node app/ui/tests/e2e/webdriver.mjs --app target/release/traybay.exe --fake target/release/traybay-fake-module.exe --native-driver "$NATIVE_DRIVER" --out screens
+            node app/ui/tests/e2e/webdriver.mjs --app target/release/n8tray.exe --fake target/release/traybay-fake-module.exe --native-driver "$NATIVE_DRIVER" --out screens
           else
             xvfb-run -a node app/ui/tests/e2e/webdriver.mjs --app target/release/n8tray --fake target/release/traybay-fake-module --out screens
           fi
       - name: The real window, pictured and measured (Windows)
         if: always() && runner.os == 'Windows'
         shell: powershell
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows-hub-shots.ps1 -Tray target\release\traybay.exe -Fake target\release\traybay-fake-module.exe -Out hub-shots
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows-hub-shots.ps1 -Tray target\release\n8tray.exe -Fake target\release\traybay-fake-module.exe -Out hub-shots
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -417,7 +417,7 @@ jobs:
           path: native/target/release/traybay.exe
           if-no-files-found: error
       # The native installer (native/installer): built with NSIS and compared
-      # with a real Traybay 0.6.0 install (the release's installer, checked
+      # with a real N8 Tray 0.6.0 install (the release's installer, checked
       # against its SHA256SUMS), then its flags are tried under a test name.
       # The installer is built and run here only; App release builds the one
       # users get (D47).
@@ -438,11 +438,11 @@ jobs:
           $nsisVersion = & $nsis /VERSION
           if ($nsisVersion -ne 'v3.11') { throw "NSIS is $nsisVersion, not v3.11" }
           Write-Host "NSIS $nsisVersion at $nsis"
-          $dl = Join-Path $env:RUNNER_TEMP 'traybay-0.6.0'
+          $dl = Join-Path $env:RUNNER_TEMP 'n8tray-0.6.0'
           New-Item -ItemType Directory -Force -Path $dl | Out-Null
-          gh release download v0.6.0 --repo n8watkins/traybay --dir $dl --pattern 'Traybay_0.6.0_x64-setup.exe' --pattern 'Traybay_0.6.0_SHA256SUMS.txt'
-          $setup = Join-Path $dl 'Traybay_0.6.0_x64-setup.exe'
-          $want = (Get-Content (Join-Path $dl 'Traybay_0.6.0_SHA256SUMS.txt') | Where-Object { $_ -match 'x64-setup\.exe$' } | Select-Object -First 1).Split(' ')[0]
+          gh release download v0.6.0 --repo ${{ github.repository }} --dir $dl --pattern 'N8Tray_0.6.0_x64-setup.exe' --pattern 'N8Tray_0.6.0_SHA256SUMS.txt'
+          $setup = Join-Path $dl 'N8Tray_0.6.0_x64-setup.exe'
+          $want = (Get-Content (Join-Path $dl 'N8Tray_0.6.0_SHA256SUMS.txt') | Where-Object { $_ -match 'x64-setup\.exe$' } | Select-Object -First 1).Split(' ')[0]
           $got = (Get-FileHash $setup -Algorithm SHA256).Hash
           if ($want.ToLowerInvariant() -ne $got.ToLowerInvariant()) { throw "0.6.0 installer hash $got is not the release's $want" }
           & native\installer\verify-installer.ps1 -Baseline $setup -Exe native\target\release\traybay.exe -Work (Join-Path $env:RUNNER_TEMP 'installer-check') -Makensis $nsis
@@ -491,7 +491,7 @@ jobs:
       - name: Resolve the native lock for Traybay's own crates
         run: cargo fetch --manifest-path native/Cargo.toml
       - run: cargo build --manifest-path native/Cargo.toml --release --locked
-      - run: cargo build --release --locked -p traybay-fake-module --bin traybay-fake-module
+      - run: cargo build --release --locked -p traybay-conformance --bin traybay-fake-module
       - name: The window, end to end
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File native\tests\e2e\native-e2e.ps1 -Tray native\target\release\traybay.exe -Fake target\release\traybay-fake-module.exe -Out native-e2e-shots -Activate -TrayClick
@@ -539,7 +539,7 @@ jobs:
       - name: Resolve the native lock for Traybay's own crates
         run: cargo fetch --manifest-path native/Cargo.toml
       - name: The fake app a copy hosts while a setup closes it
-        run: cargo build --release --locked -p traybay-fake-module --bin traybay-fake-module
+        run: cargo build --release --locked -p traybay-conformance --bin traybay-fake-module
       - name: Two throwaway updater keys
         shell: bash
         run: |
@@ -657,7 +657,7 @@ jobs:
           fi
 
   # The update bridge (docs/NATIVE-SWITCH.md, "The update bridge";
-  # native/tests/bridge/bridge.ps1): Traybay 0.6.0 built from its tag updates
+  # native/tests/bridge/bridge.ps1): N8 Tray 0.6.0 built from its tag updates
   # through its own Tauri updater to the native shell from this commit; safe
   # mode installs the next native setup after two failed starts; the native
   # shell rolls back to the Tauri app from this commit, whose updater takes
@@ -768,7 +768,7 @@ jobs:
             echo "native4=$next.3"
           } >> "$GITHUB_OUTPUT"
       # Before any version change, while Cargo.lock still matches.
-      - run: cargo build --release --locked -p traybay-fake-module --bin traybay-fake-module
+      - run: cargo build --release --locked -p traybay-conformance --bin traybay-fake-module
       # Tauri downloads NSIS and its plugin from GitHub releases, which now and
       # then answers with something else: a failed download is tried again,
       # any other failure stops at once (as in job Update).
@@ -1178,7 +1178,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: bundles-linux
-      - run: cargo build --release --locked -p traybay-fake-module --bin traybay-fake-module
+      - run: cargo build --release --locked -p traybay-conformance --bin traybay-fake-module
       - name: A throwaway updater key, trusted by the test builds only
         run: |
           app/ui/node_modules/.bin/tauri signer generate --ci -w "$RUNNER_TEMP/throwaway.key"
@@ -1290,7 +1290,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: bundles-macos
-      - run: cargo build --release --locked -p traybay-fake-module --bin traybay-fake-module
+      - run: cargo build --release --locked -p traybay-conformance --bin traybay-fake-module
       - name: A throwaway updater key, trusted by the test builds only
         run: |
           app/ui/node_modules/.bin/tauri signer generate --ci -w "$RUNNER_TEMP/throwaway.key"

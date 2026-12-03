@@ -55,7 +55,7 @@ const DEFAULT_RENDERER: &str = "software";
 const EXIT_PANIC: i32 = 101;
 /// The exit code of a copy that is not the installed one, in the real home.
 const EXIT_NOT_INSTALLED: i32 = 3;
-/// How long an N8 Tray that still runs gets to exit.
+/// How long a copy from before the rename that still runs gets to exit.
 const OLD_COPY_EXIT_WAIT: Duration = Duration::from_secs(15);
 
 #[cfg(not(windows))]
@@ -191,12 +191,13 @@ fn main() {
     }
     update::cleanup_in_background();
 
-    // The move from N8 Tray (docs/NATIVE-SWITCH.md, section 5; removed in
-    // R3): an N8 Tray still running is asked to exit through its
-    // single-instance names, Traybay's files move from the old data folder
-    // (journaled; every start goes on with an unfinished one), and N8 Tray's
-    // sign-in value goes when it starts our old exe. Before the host starts,
-    // so the host reads the moved settings and takes both host locks.
+    // The move from the install of before the rename (docs/NATIVE-SWITCH.md,
+    // section 5; removed in R3): a copy of it still running is asked to exit
+    // through its single-instance names, Traybay's files move from the old
+    // data folder (journaled; every start goes on with an unfinished one),
+    // and the old sign-in value goes when it starts our old exe. Before the
+    // host starts, so the host reads the moved settings and takes both host
+    // locks.
     let migrated = traybay_core::migrate::first_start(
         &folders,
         OLD_COPY_EXIT_WAIT,
@@ -214,8 +215,8 @@ fn main() {
             exit_now(1);
         }
     }
-    // What N8 Tray left that Traybay never uses: the Tauri window's WebView
-    // data and the old install folder.
+    // What the install of before the rename left that Traybay never uses:
+    // the Tauri window's WebView data and the old install folder.
     traybay_core::migrate::leftovers::remove_in_background(&folders);
     // The tray icon needs the event loop; it is created on its first turn.
     shell::defer(|s| s.create_tray());
@@ -443,7 +444,7 @@ fn forwarded(args: &args::Args) -> Option<Request> {
 }
 
 /// The single-instance name: one per Traybay home, so two test homes never
-/// meet. N8 Tray's names are checked at start by the move from N8 Tray
+/// meet. The names of before the rename are checked at start
 /// (`traybay_core::migrate::ask_old_copies_to_exit`).
 pub fn instance_name(folders: &Folders) -> String {
     let key = folders
@@ -568,12 +569,12 @@ mod tests {
         assert!(!a.contains('\\') && !a.contains('/'));
     }
 
-    /// N8 Tray's native shell named its instance the same way, with its
-    /// own prefix, so the move from N8 Tray finds an old copy of the same
+    /// The native shell of before the rename named its instance the same
+    /// way, with its own prefix, so the move finds an old copy of the same
     /// home by name, and the two names never meet. (The Tauri app's names,
-    /// `com.n8watkins.n8tray-sim` and the like, have another form.)
+    /// `<TAURI_IDENTIFIER>-sim` and the like, have another form.)
     #[test]
-    fn the_names_never_meet_n8_trays() {
+    fn the_names_never_meet_the_old_ones() {
         use traybay_core::migrate::{OLD_INSTANCE_PREFIX, TAURI_IDENTIFIER, old_instance_name};
         for home in ["/tmp/a", "C:\\Users\\x\\AppData\\Local\\Traybay"] {
             let folders = Folders::under(Path::new(home));

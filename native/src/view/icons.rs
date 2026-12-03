@@ -1,6 +1,6 @@
 //! App icons for the views: an app's own icon (SVG or PNG, at most 256 KB,
-//! as today's `app_icon`), read once per path while the window lives, and N8
-//! Tray's own (the real N8 icon). An icon that cannot be read is an empty
+//! as today's `app_icon`), read once per path while the window lives, and
+//! Traybay's own (the real N8 icon). An icon that cannot be read is an empty
 //! image, which `AppIcon` draws as the generic glyph.
 #![forbid(unsafe_code)]
 
@@ -71,7 +71,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn n8_trays_icon_decodes() {
+    fn traybays_icon_decodes() {
         let icon = traybay();
         assert_eq!((icon.size().width, icon.size().height), (128, 128));
     }

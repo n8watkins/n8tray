@@ -83,7 +83,7 @@ pub fn start_host(
 ) -> Result<HostHandle, String> {
     let mut options = traybay_core::host::Options::new(folders.clone());
     options.check_updates = true;
-    // What the move from N8 Tray's folders asks of the host: the apps it
+    // What the move from the old folders asks of the host: the apps it
     // stopped, started again; and why it has to wait, if it does.
     options.start_first = migrated.start_first.clone();
     options.notices = migrated.notices.clone();
