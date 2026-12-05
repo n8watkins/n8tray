@@ -132,13 +132,19 @@ pub fn handed_over(folders: &Folders) -> io::Result<()> {
 
 /// Step 4, before the host stops anything: the apps that run from the old
 /// folders, so a crash before they are started again does not lose them.
-/// A list written by an earlier try stays.
+/// A list written by an earlier try stays, and the apps running now join it:
+/// an app started by hand after that try is started again too.
 pub fn record_running(folders: &Folders, running: &[String]) -> io::Result<Vec<String>> {
     let Some(mut j) = journal(folders).filter(|j| j.step == Step::Move) else {
         return Ok(running.to_vec());
     };
-    if j.running.is_empty() && !running.is_empty() {
-        j.running = running.to_vec();
+    let before = j.running.len();
+    for id in running {
+        if !j.running.contains(id) {
+            j.running.push(id.clone());
+        }
+    }
+    if j.running.len() != before {
         write_journal(folders, &j)?;
     }
     Ok(j.running)
@@ -593,14 +599,19 @@ mod tests {
         );
         // An earlier list stays (a crash, then a start that found it stopped).
         assert_eq!(record_running(&h.folders, &[]).unwrap(), ["fake"]);
+        // An app started since that try joins the list, once.
+        assert_eq!(
+            record_running(&h.folders, &["fake".into(), "later".into()]).unwrap(),
+            ["fake", "later"]
+        );
         move_folders(&h.old, &h.folders).unwrap();
-        assert_eq!(finish_move(&h.folders).unwrap(), ["fake"]);
+        assert_eq!(finish_move(&h.folders).unwrap(), ["fake", "later"]);
         check_done(&h);
         assert!(h.folders.apps.join("fake/1.0.0/fake.exe").is_file());
         assert!(!h.old.base.join("apps").exists());
         // Until the host has them, every start hands them over again.
         let restart = Outcome::Migrated {
-            restart: vec!["fake".into()],
+            restart: vec!["fake".into(), "later".into()],
         };
         assert_eq!(run(&h.old, &h.folders, &mut |_| true), restart);
         assert_eq!(run(&h.old, &h.folders, &mut |_| true), restart);
