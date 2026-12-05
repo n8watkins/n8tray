@@ -1,6 +1,6 @@
 # Icons
 
-N8 Tray's icons are made from the owner's n8builds artwork; nothing is redrawn (D30 in `docs/DECISIONS.md`).
+Traybay's icons are made from the owner's n8builds artwork; nothing is redrawn (D30 in `docs/DECISIONS.md`).
 Each source is only cut out and resized:
 
 | Source | Feeds | Treatment |
@@ -20,6 +20,6 @@ It writes `app/src-tauri/icons/` and the hub's icon:
 - `icon.ico`: entries at 16, 20, 24, 32, 40, 48, 64, 128 and 256 px, each made at its own size;
 - `32x32.png`, `128x128.png`, `128x128@2x.png` and `icon.png` (512 px), the files `tauri.conf.json` lists;
 - `tray.png` and `tray-light.png` (64 px), the tray's base images, over which the app draws the level dot when something needs a look (`app/src-tauri/src/badge.rs`);
-- `app/ui/src/assets/n8tray.png` (64 px), N8 Tray's own icon in the hub.
+- `app/ui/src/assets/n8tray.png` (64 px), Traybay's own icon in the hub.
 
 Python and Pillow are needed only to make these files; the app reads the PNG and ICO files and has no Python at run time.

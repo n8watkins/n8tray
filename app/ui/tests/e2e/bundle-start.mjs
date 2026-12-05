@@ -17,7 +17,7 @@ if (!opts.exe || !opts.fake) {
   process.exit(2);
 }
 const home = await makeHome(opts.fake);
-const env = { ...process.env, N8TRAY_HOME: home };
+const env = { ...process.env, TRAYBAY_HOME: home };
 let failed = false;
 
 const t0 = Date.now();

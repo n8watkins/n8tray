@@ -9,13 +9,13 @@
 
 use std::collections::HashMap;
 
-use n8tray_core::PRODUCT_NAME;
-use n8tray_core::host::Command;
-use n8tray_core::model::{ActionKindView, AppView, HostSnapshot, LevelName};
-use n8tray_platform::theme::Taskbar;
 use tracing::{info, warn};
 use tray_icon::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tray_icon::{TrayIcon, TrayIconBuilder};
+use traybay_core::PRODUCT_NAME;
+use traybay_core::host::Command;
+use traybay_core::model::{ActionKindView, AppView, HostSnapshot, LevelName};
+use traybay_platform::theme::Taskbar;
 
 /// One line of the menu.
 #[derive(Debug, Clone, PartialEq)]
@@ -90,7 +90,7 @@ fn memory_text(mb: Option<f64>) -> String {
     }
 }
 
-/// The menu's first line: "N8 Tray: Healthy · 310 MB in all", N8's own memory
+/// The menu's first line: "Traybay: Healthy · 310 MB in all", Traybay's own memory
 /// (the tray and its apps), never the PC's (D34). Today's app says the same.
 fn status_line(headline: &str, n8_mb: f64) -> String {
     format!(
@@ -333,7 +333,7 @@ impl Tray {
         let lines = starting();
         let (menu, handles) = build(&lines).map_err(|e| e.to_string())?;
         let mut builder = TrayIconBuilder::new()
-            .with_id("n8tray")
+            .with_id("traybay")
             .with_tooltip(PRODUCT_NAME)
             .with_menu(Box::new(menu))
             .with_menu_on_left_click(false);
@@ -353,7 +353,7 @@ impl Tray {
     }
 
     /// The icon's rectangle on screen, in physical pixels.
-    pub fn rect(&self) -> Option<n8tray_core::placement::Rect> {
+    pub fn rect(&self) -> Option<traybay_core::placement::Rect> {
         self.icon.rect().map(physical)
     }
 
@@ -432,8 +432,8 @@ impl Tray {
 }
 
 /// `tray-icon` reports physical pixels.
-fn physical(rect: tray_icon::Rect) -> n8tray_core::placement::Rect {
-    n8tray_core::placement::Rect::new(
+fn physical(rect: tray_icon::Rect) -> traybay_core::placement::Rect {
+    traybay_core::placement::Rect::new(
         rect.position.x.round() as i32,
         rect.position.y.round() as i32,
         rect.size.width as i32,
@@ -442,7 +442,7 @@ fn physical(rect: tray_icon::Rect) -> n8tray_core::placement::Rect {
 }
 
 /// The rectangle a click event carries, in physical pixels.
-pub fn click_rect(rect: tray_icon::Rect) -> n8tray_core::placement::Rect {
+pub fn click_rect(rect: tray_icon::Rect) -> traybay_core::placement::Rect {
     physical(rect)
 }
 
@@ -528,7 +528,7 @@ mod tests {
         None
     }
 
-    /// Low system memory is pushed to apps as pressure, but N8 Tray's own
+    /// Low system memory is pushed to apps as pressure, but Traybay's own
     /// level stays the apps': healthy apps keep the plain logo, no dot (D34).
     #[test]
     fn memory_pressure_puts_no_dot_on_the_icon() {
@@ -575,7 +575,7 @@ mod tests {
                 "Open tray folder",
                 "Open tray log",
                 "-",
-                "Restart N8 Tray",
+                "Restart Traybay",
                 "Exit (apps keep running)"
             ]
         );

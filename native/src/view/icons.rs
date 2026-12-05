@@ -1,6 +1,6 @@
 //! App icons for the views: an app's own icon (SVG or PNG, at most 256 KB,
-//! as today's `app_icon`), read once per path while the window lives, and N8
-//! Tray's own (the real N8 icon). An icon that cannot be read is an empty
+//! as today's `app_icon`), read once per path while the window lives, and
+//! Traybay's own (the real N8 icon). An icon that cannot be read is an empty
 //! image, which `AppIcon` draws as the generic glyph.
 #![forbid(unsafe_code)]
 
@@ -12,7 +12,7 @@ use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 /// Today's limit on an icon file.
 pub const MAX_BYTES: u64 = 256 * 1024;
 
-const N8TRAY_PNG: &[u8] = include_bytes!("../../../app/src-tauri/icons/128x128.png");
+const TRAYBAY_PNG: &[u8] = include_bytes!("../../../app/src-tauri/icons/128x128.png");
 
 #[derive(Default)]
 pub struct Icons {
@@ -44,9 +44,9 @@ fn load(path: &Path) -> Image {
     Image::load_from_path(path).unwrap_or_default()
 }
 
-/// N8 Tray's own icon.
-pub fn n8tray() -> Image {
-    decode_png(N8TRAY_PNG).unwrap_or_default()
+/// Traybay's own icon.
+pub fn traybay() -> Image {
+    decode_png(TRAYBAY_PNG).unwrap_or_default()
 }
 
 fn decode_png(bytes: &[u8]) -> Option<Image> {
@@ -71,8 +71,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn n8_trays_icon_decodes() {
-        let icon = n8tray();
+    fn traybays_icon_decodes() {
+        let icon = traybay();
         assert_eq!((icon.size().width, icon.size().height), (128, 128));
     }
 

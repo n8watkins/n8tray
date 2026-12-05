@@ -6,8 +6,8 @@
 
 use std::sync::OnceLock;
 
-use n8tray_core::model::LevelName;
-use n8tray_platform::theme::Taskbar;
+use traybay_core::model::LevelName;
+use traybay_platform::theme::Taskbar;
 
 /// The n8builds logo (white n, blue 8), for a dark taskbar (D30).
 const DARK: &[u8] = include_bytes!("../../app/src-tauri/icons/tray.png");

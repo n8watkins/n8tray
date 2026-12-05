@@ -53,7 +53,7 @@ export async function makeHome(fakeExe) {
   writeFileSync(
     join(home, "modules", "fakeone.json"),
     JSON.stringify({
-      contract: 2,
+      contract: 3,
       id: "fakeone",
       name: "Fake one",
       version: "1.0.0",
@@ -61,7 +61,7 @@ export async function makeHome(fakeExe) {
       installDir: install,
       icon: "one.svg",
       autoStartDefault: true,
-      status: { type: "http", url: `http://127.0.0.1:${port}/n8/v2/status`, intervalSeconds: 1, timeoutMs: 1000 },
+      status: { type: "http", url: `http://127.0.0.1:${port}/traybay/v3/status`, intervalSeconds: 1, timeoutMs: 1000 },
       run: {
         program: basename(fake),
         args: ["--status", "http", "--port", String(port), "--interval-seconds", "1", "--id", "fakeone", "--exit-after-seconds", "240"],

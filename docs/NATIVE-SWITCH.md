@@ -35,6 +35,9 @@ If main has moved when you start a lane, check the references you rely on first.
 - 2026-12-02: lane `switch` is built (D47): the native shell runs in the real home as `n8tray.exe`, App release builds its installer, and the Bridge job has its real-home run.
   The order from here: the lane merges after review and green CI (merging releases nothing); release candidate rc.1 is built from main with `rc.yml`; the owner tries it through the beta channel (owner step 2); his go word (owner step 3) sets the repository variable `NATIVE_STABLE_GO` to `true`; then the stable release, whose App release run refuses to publish while that variable is not `true`.
   The points above that say "until the switch" describe the state before it.
+- 2026-12-02: lane `rename` (4b-2, R1) is built on top of lane `contract-v3` (D49): Traybay's names everywhere in the host, the native shell, the installer and the release workflows; the host on contract 3; the contract 2 bridge in `crates/traybay-core/src/legacy/`; the move from installs before the rename in `crates/traybay-core/src/migrate/` and the installer's migration section; the name check in `scripts/check-text.mjs`.
+  The Bridge jobs now run the rename from R0 as released (D49): R0 to R1 with a contract 2 and a contract 3 fake module, a crash after each step of the move, an old copy started after the move, in a test home and in the real home; the runs from 0.6.0 of the switch are gone.
+  They also run from the Tauri app 0.6.0 through the stepping stone `latest.json` straight to R1, in a test home and in the real home.
 
 The stages, from the owner's plan (stage 4c, the macOS and Linux releases, is cut):
 
@@ -391,7 +394,7 @@ The contract, contract 3:
 - Everything else in the contract stays exactly as it is: the fields, the rules, the vocabulary, the status protocol, the security rules and the rule codes.
   An app's change is then mechanical: new names, `contract: 3`, nothing to redesign.
 - Spec 10's "a host supports its own major and the one before it" becomes: a host supports contract 3; the rename release also hosts contract 2 apps for a time-boxed window ("The contract 2 bridge"), which then ends.
-- `spec/contract-v2.md`, the contract 2 schemas and fixtures, and the contract 1 schema leave the tree when the bridge ends; contract 3 names its predecessor in one line, by tag, so history stays findable.
+- `spec/v2/contract-v2.md`, the contract 2 schemas and fixtures, and the contract 1 schema leave the tree when the bridge ends; contract 3 names its predecessor in one line, by tag, so history stays findable.
 
 ### The releases that carry the rename
 
@@ -422,12 +425,15 @@ So R1 moves what Traybay owns, and leaves `modules` and `run` to the contract 2 
    Settings keep every key; app ids do not change.
 4. **Move the host-installed apps** (`apps`, `tools`), if there are any: stop the apps the host started from them (their manifest's normal stop, waiting for their processes), rename each folder into `Traybay` (same volume, so a rename, not a copy), record which apps were running, and start those again from the new place.
    `%N8TRAY_APPS%` and `%N8TRAY_TOOLS%` in a contract 2 manifest resolve to the new folders from then on.
+   Until then they resolve per app: to the old folder while the app's folder is still there, else to the new one, so an app whose folder was renamed before the step stopped (the other folder still in use, a crash) starts from where it now is.
+   Each rename is atomic, so the folders themselves are that record; the journal holds only the step and the apps to start again.
+   If a process the host will not stop (one it does not recognize as an app's, D12) still runs from `apps` or `tools` after a 30 s wait, the step stops nothing, says so in Details, and is tried again at the next start.
 5. **Done.** Write `"step": "done"`; from here only the new folder is Traybay's.
 
 **A crash halfway.** The journal says where it stopped, and every step can be done again:
 
 - before "done", the old folder is the one in charge: the copy starts again from the originals and overwrites the half-written targets;
-- if it stopped inside step 4, the journal lists the apps that were running; each folder is either already renamed or not, so the step renames what is left and starts the listed apps from wherever their folder now is;
+- if it stopped inside step 4, the journal lists the apps that were running; each folder (or entry) is either already renamed or not, so the step renames what is left and starts the listed apps from wherever their folder now is, and until it succeeds each app resolves to wherever its folder now is;
 - there is never a moment where both folders are in charge.
 
 **Rollback to a pre-rename N8 Tray** (someone runs the 0.7.0 installer by hand):
@@ -602,12 +608,15 @@ Then reply "desktop ok", or what looked wrong.
 "Ship it" releases the switch to the stable channel: the repository variable `NATIVE_STABLE_GO` is set to `true` (Settings, Secrets and variables, Actions, Variables; or `gh variable set NATIVE_STABLE_GO --body true`), then `npm run release`, then App release publishes the native installer.
 Until the variable is `true`, App release refuses every real publish and says why, so an unrelated release tag from main cannot hand the native shell to every 0.6.x install before this word.
 Do not tag a stable release before the go word; if one is tagged anyway, set `NATIVE_STABLE_GO` and run App release again with that tag, and until then 0.6.x copies find no feed on that release (404) and simply do not update.
+From R1 on the gate is per version (D49): `NATIVE_STABLE_GO` is replaced by `STABLE_GO`, whose value must be the tag's major.minor, so this word opens 0.7 only (it ships from main before the rename merges, under `NATIVE_STABLE_GO`).
 
 ### Owner step 4 (stage 4b): the rename's go word
 
 - His word before the repo is renamed on GitHub, since the rename changes public links.
+- The rename's two pull requests (contract 3 and the rename) merge only after v0.7.0 is published stable and the repository is renamed.
 - R1's release candidate goes to his PC through the beta channel, as in steps 2 and 3: his four apps stay hosted (through the bridge), his settings and history are there, `%LOCALAPPDATA%\Traybay` exists, Installed apps shows one Traybay entry, and the tray icon is back on the taskbar (dragged out of the overflow once if Windows hid it).
-- Then his go word for R1 to stable.
+- Then his go word for R1 to stable: the repository variable `STABLE_GO` is set to `0.8` (`gh variable set STABLE_GO --body 0.8`), then `npm run release`, then App release publishes R1.
+  App release refuses every real publish of a tag whose major.minor is not `STABLE_GO`, and says why; each later minor release needs its own word, and patches of a cleared minor (0.8.1) need none.
 
 ### Owner step 5 (stage 4c): cut (D46)
 
@@ -658,7 +667,7 @@ Each lane follows the agent-brief playbook's rules, keeps the native shell out o
 | 4b-1 | `contract-v3` | `spec/**` (contract 3, its schemas, fixtures and examples), `crates/n8tray-contract` and `crates/n8tray-conformance` renamed to `traybay-contract` and `traybay-conformance` with the new commands, the kit's README | built during owner step 2; merged after owner step 4, just before 4b-2, with no release between | the kit checks and probes contract 3 only; every fixture is contract 3; the fake module and the test tray speak contract 3; `cargo install` from a branch build works on all three runners |
 | 4b-2 | `rename` | everything else in "What changes", in the native shell and the installer; `crates/traybay-core/src/migrate/` (the data folder and install migration); `crates/traybay-core/src/legacy/` (the contract 2 bridge); the name check in `scripts/check-text.mjs` with its allowlist; README and a D39 entry | after 4b-1 | the bridge job's rename runs pass (R0 to R1 with a contract 2 fake module hosted through the bridge and a contract 3 one natively; a crash injected after each migration step, then a clean finish; an old copy started after the move is asked to exit); (the macOS and Linux bundle check is not needed, D46); the name check passes with only the allowlisted places |
 | A1 to A4 | `voicedock`, `n8hotkeys`, `n8commentary`, `leadscraper` (each in its own repo) | as "The owner's apps: what each must change" | with each other; released only after R1 is on the owner's PC | each app's CI runs the contract 3 kit; installed on the owner's PC, the app is hosted on contract 3 and its old manifest is gone; its repo's name check passes |
-| R2 | `end-bridge` | `crates/traybay-core/src/legacy/` (deleted), its call sites, `spec/contract-v2.md` and the contract 1 and 2 schemas and fixtures (deleted), the old-folder removal in `migrate/`, the allowlist | after A1 to A4 and owner step 7 | no contract 2 code; on the bridge job an R1 install with the old folder holding only known files updates and the folder is gone; one holding an unknown file keeps it and shows the Details line |
+| R2 | `end-bridge` | `crates/traybay-core/src/legacy/` (deleted), its call sites, `spec/v2/contract-v2.md` and the contract 1 and 2 schemas and fixtures (deleted), the old-folder removal in `migrate/`, the allowlist | after A1 to A4 and owner step 7 | no contract 2 code; on the bridge job an R1 install with the old folder holding only known files updates and the folder is gone; one holding an unknown file keeps it and shows the Details line |
 | R3 | `end-migration` | `crates/traybay-core/src/migrate/` and the installer's migration section (deleted), the allowlist (history only), App release freezing `latest.json` and `beta.json` at R2 | after owner step 8 | the name check's allowlist holds only history; the Bridge job's 0.6.0 run reaches the current release through R2 |
 | X | `name-sweep` (other repos) | the owner's ops notes (`STATUS.md`, `HANDOFF.md`), the dotfiles hook test string, Scribe's vocabulary sample, Pulse's reference page, the agents' memory files | after R1 | no live mention of the old name outside history in those repos |
 | M1 | `tauri-catch-up` (cut, D46; never started) | `app/ui/**`, `app/src-tauri/src/tray.rs`, `hub.rs`, `main.rs` (macOS and Linux parts) | 0 to 3e; not with `shell-common` | the Tauri window shows pins, compact rows, the height limit and the per-app memory warning (D32, D35, D38); the tray menu has an "Open" item at the top; on macOS the app is an accessory (no Dock icon) with a template tray icon; on Wayland the window opens at the top right of the work area; the WebDriver tests on Linux cover the new views |

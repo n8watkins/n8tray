@@ -1,6 +1,6 @@
 # Agent instructions
 
-N8 Tray is a public repo: everything here is readable by anyone, so never commit secrets, personal paths beyond the documented examples, or details of private apps beyond what their example manifests show.
+Traybay is a public repo: everything here is readable by anyone, so never commit secrets, personal paths beyond the documented examples, or details of private apps beyond what their example manifests show.
 
 ## What lives here
 

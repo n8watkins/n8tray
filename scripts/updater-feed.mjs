@@ -5,7 +5,7 @@
 //
 //   node scripts/updater-feed.mjs --version 0.2.0 --out latest.json \
 //     --platform windows-x86_64 --url https://.../N8.Tray_0.2.0_x64-setup.exe \
-//     --sig "target/release/bundle/nsis/N8 Tray_0.2.0_x64-setup.exe.sig" \
+//     --sig "target/release/bundle/nsis/Traybay_0.2.0_x64-setup.exe.sig" \
 //     [--notes-file notes.md] [--allow-http] [--feed-name beta.json]
 //
 // --feed-name changes what --out means: --out is then the folder the feed

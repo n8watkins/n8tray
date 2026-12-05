@@ -6,12 +6,12 @@
 //   the test-only `test-updates` would trust a throwaway key), checks that
 //   exe for the updater's test input and for WebView code (D44), builds the
 //   installer under the product's own name, signs it for the updater with
-//   `--app-version`, refuses a publish without the owner's go word
-//   (NATIVE_STABLE_GO), and never runs `tauri build` or anything that
+//   `--app-version`, refuses a publish without the owner's go word for the
+//   tag's major.minor (STABLE_GO), and never runs `tauri build` or anything that
 //   loosens the updater (a test config, plain HTTP, a test key);
-// - native/installer/n8tray.nsi: the installer carries one file of ours, the
-//   exe, installed as n8tray.exe;
-// - native/Cargo.toml and native/Cargo.lock: the exe is named n8tray and
+// - native/installer/traybay.nsi: the installer carries one file of ours, the
+//   exe, installed as traybay.exe;
+// - native/Cargo.toml and native/Cargo.lock: the exe is named traybay and
 //   links nothing of Tauri's or a WebView's.
 //
 //   node native/scripts/check-release.mjs              check the repo
@@ -23,7 +23,11 @@ import { fileURLToPath } from "node:url";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 /** The text a test build of the native shell carries (D44); a release exe must have neither. */
-export const TEST_MARKERS = ["n8-update: loopback-http test feature compiled in", "N8TRAY_TEST_FAIL_STARTS"];
+export const TEST_MARKERS = [
+  "n8-update: loopback-http test feature compiled in",
+  "TRAYBAY_TEST_FAIL_STARTS",
+  "TRAYBAY_TEST_MIGRATION_CRASH",
+];
 /** What an exe that hosts a WebView2 window links; the native exe must not contain it. */
 export const WEBVIEW_MARKER = "WebView2Loader";
 /** Crates of Tauri's or a WebView's that must never be in the native shell's tree. */
@@ -61,7 +65,7 @@ export function checkReleaseWorkflow(yaml) {
     [/\bcargo\s+(?:--config\s+\S+\s+)?(build|install|run|rustc)\b.*(--features|\s-F\s?|--all-features|--no-default-features)/,"builds with cargo features (the test-only test-updates trusts a throwaway key)"],
     [/--all-features/, "enables every cargo feature, the test-only test-updates included"],
     [/\btest-updates\b/, "names the test-only test-updates feature"],
-    [/N8TRAY_TEST_UPDATE_PUBKEY/, "sets the test builds' throwaway key"],
+    [/TRAYBAY_TEST_UPDATE_PUBKEY/, "sets the test builds' throwaway key"],
     [/--workspace\b/, "builds the whole root workspace"],
     [/-TestName\b/, "builds a test installer (another product name, test switches)"],
     [/(^|\s)--config\b(?!\s+["']?build\.rustc-wrapper)/, "overrides a config (the test builds' throwaway key)"],
@@ -93,8 +97,13 @@ export function checkReleaseWorkflow(yaml) {
   for (const line of signs) {
     if (!/--app-version\b/.test(line)) problems.push(`app-release.yml signs without --app-version, which the native updater requires (D44): ${line.trim()}`);
   }
-  if (!/\[\s*"\$NATIVE_STABLE_GO"\s*!=\s*"true"\s*\]/.test(text)) {
-    problems.push('app-release.yml does not refuse a publish without the go word (if [ "$NATIVE_STABLE_GO" != "true" ])');
+  // The go word names one minor version: the gate compares it with the tag's.
+  const minorOfTag = /\bTAG_MINOR="\$\(printf '%s' "\$\{TAG#v\}" \| cut -d\. -f1,2\)"/.test(text);
+  const gate = /\[\s*"\$STABLE_GO"\s*!=\s*"\$TAG_MINOR"\s*\]/.test(text);
+  if (!minorOfTag || !gate) {
+    problems.push(
+      'app-release.yml does not refuse a publish without the go word for the tag\'s major.minor (TAG_MINOR from ${TAG#v}, then if [ "$STABLE_GO" != "$TAG_MINOR" ])',
+    );
   }
   if (!/verify-updater-signature\.mjs\b/.test(text)) {
     problems.push("app-release.yml does not verify the signature against the app's key (scripts/verify-updater-signature.mjs)");
@@ -110,14 +119,14 @@ export function checkInstaller(nsi) {
     .map((line) => line.replace(/^\s*;.*$/, "").trim())
     .filter(Boolean);
   const files = code.filter((line) => /^File\b/i.test(line));
-  if (files.length === 0) problems.push("n8tray.nsi installs no file");
+  if (files.length === 0) problems.push("traybay.nsi installs no file");
   for (const line of files) {
-    if (!/"?\$\{EXE_SRC\}"?\s*$/.test(line)) problems.push(`n8tray.nsi installs something other than the native exe: ${line}`);
-    // Written next to the running exe as n8tray.exe.new, then swapped in.
-    if (!/\/oname=\$\{MAIN_BINARY\}\.exe(\.new)?"/.test(line)) problems.push(`n8tray.nsi installs the exe under another name: ${line}`);
+    if (!/"?\$\{EXE_SRC\}"?\s*$/.test(line)) problems.push(`traybay.nsi installs something other than the native exe: ${line}`);
+    // Written next to the running exe as traybay.exe.new, then swapped in.
+    if (!/\/oname=\$\{MAIN_BINARY\}\.exe(\.new)?"/.test(line)) problems.push(`traybay.nsi installs the exe under another name: ${line}`);
   }
-  if (!code.some((line) => /^!define\s+MAIN_BINARY\s+"n8tray"$/.test(line))) {
-    problems.push('n8tray.nsi does not install the exe as n8tray.exe (!define MAIN_BINARY "n8tray")');
+  if (!code.some((line) => /^!define\s+MAIN_BINARY\s+"traybay"$/.test(line))) {
+    problems.push('traybay.nsi does not install the exe as traybay.exe (!define MAIN_BINARY "traybay")');
   }
   return problems;
 }
@@ -126,7 +135,7 @@ export function checkInstaller(nsi) {
 export function checkNativeCrate(cargoToml, cargoLock) {
   const problems = [];
   const bin = cargoToml.match(/^\[\[bin\]\]\s*\nname\s*=\s*"([^"]+)"/m);
-  if (!bin || bin[1] !== "n8tray") problems.push(`native/Cargo.toml's exe is ${bin ? `"${bin[1]}"` : "unnamed"}, not "n8tray"`);
+  if (!bin || bin[1] !== "traybay") problems.push(`native/Cargo.toml's exe is ${bin ? `"${bin[1]}"` : "unnamed"}, not "traybay"`);
   for (const [, name] of cargoLock.matchAll(/^name = "([^"]+)"$/gm)) {
     if (WEBVIEW_CRATES.test(name)) problems.push(`native/Cargo.lock has ${name}: the native shell links no Tauri or WebView crate`);
   }
@@ -136,17 +145,19 @@ export function checkNativeCrate(cargoToml, cargoLock) {
 function selfTest() {
   const goodYaml = [
     "steps:",
-    '  - run: if [ "$NATIVE_STABLE_GO" != "true" ]; then exit 1; fi',
+    "  - run: |",
+    `      TAG_MINOR="$(printf '%s' "\${TAG#v}" | cut -d. -f1,2)"`,
+    '      if [ "$STABLE_GO" != "$TAG_MINOR" ]; then exit 1; fi',
     "  - run: cargo build --manifest-path native/Cargo.toml --release --locked",
     "  - run: |",
-    `      foreach ($marker in "${TEST_MARKERS[0]}", "${TEST_MARKERS[1]}", "${WEBVIEW_MARKER}") { }`,
-    "  - run: powershell -File native\\installer\\build-installer.ps1 -Exe native\\target\\release\\n8tray.exe -Out out -Version $env:VERSION",
-    '  - run: app/ui/node_modules/.bin/tauri signer sign --app-version "$VERSION" "release/N8Tray_${VERSION}_x64-setup.exe"',
+    `      foreach ($marker in ${TEST_MARKERS.map((m) => `"${m}"`).join(", ")}, "${WEBVIEW_MARKER}") { }`,
+    "  - run: powershell -File native\\installer\\build-installer.ps1 -Exe native\\target\\release\\traybay.exe -Out out -Version $env:VERSION",
+    '  - run: app/ui/node_modules/.bin/tauri signer sign --app-version "$VERSION" "release/Traybay_${VERSION}_x64-setup.exe"',
     "  - run: node scripts/verify-updater-signature.mjs --file a --sig a.sig --pubkey-conf app/src-tauri/tauri.conf.json --version 1.0.0",
     "",
   ].join("\n");
-  const goodNsi = '!define MAIN_BINARY "n8tray"\nSection\n  File "/oname=${MAIN_BINARY}.exe.new" "${EXE_SRC}"\nSectionEnd\n';
-  const goodToml = '[package]\nname = "n8tray-native"\n\n[[bin]]\nname = "n8tray"\npath = "src/main.rs"\n';
+  const goodNsi = '!define MAIN_BINARY "traybay"\nSection\n  File "/oname=${MAIN_BINARY}.exe.new" "${EXE_SRC}"\nSectionEnd\n';
+  const goodToml = '[package]\nname = "traybay-native"\n\n[[bin]]\nname = "traybay"\npath = "src/main.rs"\n';
   const goodLock = 'version = 4\n\n[[package]]\nname = "slint"\n\n[[package]]\nname = "tray-icon"\n';
   const cases = [
     ["a clean workflow", checkReleaseWorkflow(goodYaml), 0],
@@ -157,28 +168,31 @@ function selfTest() {
     ["a feature with -F", checkReleaseWorkflow(goodYaml.replace("--release --locked", "--release --locked -F skia-software")), 1],
     ["a feature on a continuation line", checkReleaseWorkflow(goodYaml.replace("--release --locked", "--release \\\n      --locked --features skia-software")), 1],
     ["every feature", checkReleaseWorkflow(goodYaml.replace("--release --locked", "--release --locked --all-features")), 2],
-    ["the test key", checkReleaseWorkflow(goodYaml + "  - run: export N8TRAY_TEST_UPDATE_PUBKEY=abc\n"), 1],
+    ["the test key", checkReleaseWorkflow(goodYaml + "  - run: export TRAYBAY_TEST_UPDATE_PUBKEY=abc\n"), 1],
     ["no native build", checkReleaseWorkflow(goodYaml.replace("--manifest-path native/Cargo.toml ", "")), 2],
     ["a debug build", checkReleaseWorkflow(goodYaml.replace("--release --locked", "--locked")), 1],
-    ["another crate built", checkReleaseWorkflow(goodYaml + "  - run: cargo build --release --locked -p n8tray-conformance\n"), 1],
+    ["another crate built", checkReleaseWorkflow(goodYaml + "  - run: cargo build --release --locked -p traybay-conformance\n"), 1],
     ["no test-marker check", checkReleaseWorkflow(goodYaml.replace(`"${TEST_MARKERS[1]}", `, "")), 1],
     ["no WebView check", checkReleaseWorkflow(goodYaml.replace(`, "${WEBVIEW_MARKER}"`, "")), 1],
     ["a marker only in a comment", checkReleaseWorkflow(goodYaml.replace(`, "${WEBVIEW_MARKER}"`, "").replace("steps:", `steps:\n  # ${WEBVIEW_MARKER}`)), 1],
-    ["a test installer", checkReleaseWorkflow(goodYaml.replace("-Version $env:VERSION", '-Version $env:VERSION -TestName "N8 Tray CI"')), 1],
+    ["a test installer", checkReleaseWorkflow(goodYaml.replace("-Version $env:VERSION", '-Version $env:VERSION -TestName "Traybay CI"')), 1],
     ["no installer", checkReleaseWorkflow(goodYaml.replace("native\\installer\\build-installer.ps1", "other.ps1")), 1],
     ["unsigned", checkReleaseWorkflow(goodYaml.replace("tauri signer sign", "echo")), 1],
     ["signed without the version", checkReleaseWorkflow(goodYaml.replace('--app-version "$VERSION" ', "")), 1],
-    ["no stable gate", checkReleaseWorkflow(goodYaml.replace('if [ "$NATIVE_STABLE_GO" != "true" ]; then exit 1; fi', "echo go")), 1],
-    ["the stable gate only in a comment", checkReleaseWorkflow(goodYaml.replace('  - run: if [ "$NATIVE_STABLE_GO" != "true" ]; then exit 1; fi', '  # if [ "$NATIVE_STABLE_GO" != "true" ]')), 1],
+    ["no stable gate", checkReleaseWorkflow(goodYaml.replace('if [ "$STABLE_GO" != "$TAG_MINOR" ]; then exit 1; fi', "echo go")), 1],
+    ["the stable gate only in a comment", checkReleaseWorkflow(goodYaml.replace('      if [ "$STABLE_GO" != "$TAG_MINOR" ]', '      # if [ "$STABLE_GO" != "$TAG_MINOR" ]')), 1],
+    ["a go word for every version", checkReleaseWorkflow(goodYaml.replace('[ "$STABLE_GO" != "$TAG_MINOR" ]', '[ "$STABLE_GO" != "true" ]')), 1],
+    ["a gate not read from the tag", checkReleaseWorkflow(goodYaml.replace(`TAG_MINOR="$(printf '%s' "\${TAG#v}" | cut -d. -f1,2)"`, 'TAG_MINOR="0.8"')), 1],
+    ["no migration-crash check", checkReleaseWorkflow(goodYaml.replace(`"${TEST_MARKERS[2]}", `, "")), 1],
     ["no signature check", checkReleaseWorkflow(goodYaml.replace("scripts/verify-updater-signature.mjs", "scripts/other.mjs")), 1],
     ["a config override", checkReleaseWorkflow(goodYaml + "  - run: tauri signer sign --app-version 1 --config test.json x\n"), 1],
     ["plain-HTTP updates", checkReleaseWorkflow(goodYaml + "  - run: node scripts/updater-feed.mjs --allow-http\n"), 1],
     ["sccache turned off is no config override", checkReleaseWorkflow(goodYaml.replace("cargo build", "cargo --config build.rustc-wrapper='' build")), 0],
     ["a second file in the installer", checkInstaller(goodNsi.replace("SectionEnd", '  File "/oname=WebView2Loader.dll" "loader.dll"\nSectionEnd')), 2],
-    ["the exe under another name", checkInstaller(goodNsi.replace("/oname=${MAIN_BINARY}.exe.new", "/oname=n8tray-native.exe")), 1],
-    ["another main binary", checkInstaller(goodNsi.replace('"n8tray"', '"n8tray-native"')), 1],
-    ["an installer with no file", checkInstaller('!define MAIN_BINARY "n8tray"\n; File "/oname=${MAIN_BINARY}.exe" "${EXE_SRC}"\n'), 1],
-    ["the old exe name", checkNativeCrate(goodToml.replace('name = "n8tray"', 'name = "n8tray-native"'), goodLock), 1],
+    ["the exe under another name", checkInstaller(goodNsi.replace("/oname=${MAIN_BINARY}.exe.new", "/oname=traybay-native.exe")), 1],
+    ["another main binary", checkInstaller(goodNsi.replace('"traybay"', '"traybay-native"')), 1],
+    ["an installer with no file", checkInstaller('!define MAIN_BINARY "traybay"\n; File "/oname=${MAIN_BINARY}.exe" "${EXE_SRC}"\n'), 1],
+    ["the old exe name", checkNativeCrate(goodToml.replace('name = "traybay"', 'name = "traybay-native"'), goodLock), 1],
     ["Tauri in the native tree", checkNativeCrate(goodToml, goodLock + '\n[[package]]\nname = "tauri"\n'), 1],
     ["a WebView in the native tree", checkNativeCrate(goodToml, goodLock + '\n[[package]]\nname = "wry"\n\n[[package]]\nname = "webview2-com-sys"\n'), 2],
   ];
@@ -201,10 +215,10 @@ if (process.argv.includes("--self-test")) {
   const read = (path) => readFileSync(join(root, path), "utf8");
   const problems = [
     ...checkReleaseWorkflow(read(".github/workflows/app-release.yml")),
-    ...checkInstaller(read("native/installer/n8tray.nsi")),
+    ...checkInstaller(read("native/installer/traybay.nsi")),
     ...checkNativeCrate(read("native/Cargo.toml"), read("native/Cargo.lock")),
   ];
   for (const problem of problems) console.error(`::error::${problem}`);
   if (problems.length) process.exit(1);
-  console.log("App release builds, checks and signs the native shell's installer, which carries n8tray.exe and no Tauri or WebView code (D47).");
+  console.log("App release builds, checks and signs the native shell's installer, which carries traybay.exe and no Tauri or WebView code (D47).");
 }

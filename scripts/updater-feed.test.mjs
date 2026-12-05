@@ -12,7 +12,7 @@ const dir = mkdtempSync(join(tmpdir(), "updater-feed-"));
 const sigText = "untrusted comment: signature from tauri secret key\nAAAA\ntrusted comment: timestamp:1\tfile:x.exe\tversion:0.7.0-rc.1\nBBBB\n";
 const sig = join(dir, "setup.sig");
 writeFileSync(sig, Buffer.from(sigText).toString("base64"));
-const url = "https://github.com/n8watkins/n8tray/releases/download/beta/N8Tray_0.7.0-rc.1_x64-setup.exe";
+const url = "https://github.com/n8watkins/traybay/releases/download/beta/Traybay_0.7.0-rc.1_x64-setup.exe";
 
 const run = (...extra) => spawnSync(process.execPath, [script, "--version", "0.7.0-rc.1", "--platform", "windows-x86_64", "--url", url, "--sig", sig, ...extra], { encoding: "utf8" });
 

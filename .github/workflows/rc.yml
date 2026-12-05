@@ -23,21 +23,26 @@
 #   publish  uploads to the "beta" release; the only job that can write. Skipped
 #            by a dry run, which therefore leaves nothing published.
 #
-# What lands on the beta release: N8Tray_<version>_x64-setup.exe, its .sig,
-# N8Tray_<version>_SHA256SUMS.txt and feed-<version>.json (names that carry the
+# What lands on the beta release: Traybay_<version>_x64-setup.exe, its .sig,
+# Traybay_<version>_SHA256SUMS.txt and feed-<version>.json (names that carry the
 # version, so a published candidate is never replaced; the last is the lasting
-# record of this candidate's feed) and beta.json, the feed every installed copy
+# record of this candidate's feed) and traybay-beta-windows.json, the feed every installed copy
 # reads, the only file that is ever replaced. It is replaced last: a copy of the
-# feed is uploaded as beta-<version>.json and renamed to beta.json (so that name
+# feed is uploaded as beta-<version>.json and renamed to traybay-beta-windows.json (so that name
 # does not stay), and a failure before that leaves the old feed in place. A name
 # that is already there must have the same bytes (a rerun of a failed publish),
-# otherwise the run stops.
+# otherwise the run stops. The feed's name is Traybay's since the rename;
+# beta.json, the feed copies from before it read, is never touched again: it
+# names the last candidate before the rename, which reads this feed first
+# (the stepping stone, docs/NATIVE-SWITCH.md, "The releases that carry the
+# rename").
 #
 # The signature carries the signed version in its trusted comment
 # (`tauri signer sign --app-version`), which the native updater (n8-update)
 # requires and the Tauri updater of 0.6.x accepts. Its `file:` field is
-# N8Tray_<version>_x64-setup.exe (the stable Tauri bundle's is "N8 Tray_..."),
-# so a file name prefix check in the updater must accept both (D45).
+# Traybay_<version>_x64-setup.exe (before the rename the names began with the
+# old name), so a file name prefix check in the updater must accept those too
+# (D45).
 #
 # Publishing runs only from main, and only for a commit that is on main: the
 # signing step must be code that was reviewed. Any other branch can still do a
@@ -77,7 +82,10 @@ env:
 jobs:
   check:
     name: The inputs
-    if: github.repository == 'n8watkins/n8tray'
+    # A dry run publishes nothing, so it also runs before the repository is
+    # renamed; a real run needs the renamed repository (here, and again in
+    # the signing and publishing jobs below).
+    if: github.repository == 'n8watkins/traybay' || inputs.dry_run
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -151,7 +159,7 @@ jobs:
           done
           # A candidate is newer than the one the beta feed names now (the same
           # version is allowed: it is a rerun of a publish that failed).
-          out="$(gh release download beta --repo "$GITHUB_REPOSITORY" --pattern beta.json --output - 2>&1)" && rc=0 || rc=$?
+          out="$(gh release download beta --repo "$GITHUB_REPOSITORY" --pattern traybay-beta-windows.json --output - 2>&1)" && rc=0 || rc=$?
           if [ "$rc" -eq 0 ]; then
             current="$(printf '%s' "$out" | jq -r .version)"
             # SemVer order, as the native updater compares (0.7.0-rc.2 < 0.7.0).
@@ -196,7 +204,7 @@ jobs:
           mv Cargo.toml.new Cargo.toml
           grep -n '^version = ' Cargo.toml | head -1
           grep -qx "version = \"$VERSION\"" Cargo.toml
-          # Brings the lock's entries for N8 Tray's own crates up to date; every
+          # Brings the lock's entries for Traybay's own crates up to date; every
           # other dependency stays as committed (as the Native job does).
           cargo fetch --manifest-path native/Cargo.toml
       # Skia's prebuilt binaries come from GitHub's release downloads, which fail
@@ -216,9 +224,9 @@ jobs:
       - name: The release build has no update test input and no WebView
         shell: pwsh
         run: |
-          $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("native\target\release\n8tray.exe"))
-          foreach ($marker in "n8-update: loopback-http test feature compiled in", "N8TRAY_TEST_FAIL_STARTS", "WebView2Loader") {
-            if ($text.Contains($marker)) { throw "n8tray.exe contains '$marker'" }
+          $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("native\target\release\traybay.exe"))
+          foreach ($marker in "n8-update: loopback-http test feature compiled in", "TRAYBAY_TEST_FAIL_STARTS", "TRAYBAY_TEST_MIGRATION_CRASH", "WebView2Loader") {
+            if ($text.Contains($marker)) { throw "traybay.exe contains '$marker'" }
           }
       - name: Build the installer
         shell: pwsh
@@ -232,9 +240,9 @@ jobs:
             $nsis = 'C:\Program Files (x86)\NSIS\makensis.exe'
           }
           powershell -NoProfile -ExecutionPolicy Bypass -File native\installer\build-installer.ps1 `
-            -Exe native\target\release\n8tray.exe -Out rc-unsigned -Version $env:VERSION -Makensis $nsis
+            -Exe native\target\release\traybay.exe -Out rc-unsigned -Version $env:VERSION -Makensis $nsis
           if ($LASTEXITCODE -ne 0) { throw "build-installer.ps1 failed" }
-          $setup = "rc-unsigned\N8Tray_$($env:VERSION)_x64-setup.exe"
+          $setup = "rc-unsigned\Traybay_$($env:VERSION)_x64-setup.exe"
           if (-not (Test-Path $setup)) { throw "$setup was not built"; }
           Get-ChildItem rc-unsigned | Format-Table Name, Length
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -250,7 +258,7 @@ jobs:
   sign-real:
     name: Sign with the updater key
     needs: [check, build]
-    if: needs.check.outputs.real == 'true'
+    if: github.repository == 'n8watkins/traybay' && needs.check.outputs.real == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -283,12 +291,12 @@ jobs:
           fi
           # The key and its password reach the CLI through the environment only
           # (never the command line); nothing here prints either.
-          app/ui/node_modules/.bin/tauri signer sign --app-version "$VERSION" "rc-unsigned/N8Tray_${VERSION}_x64-setup.exe" > /dev/null
+          app/ui/node_modules/.bin/tauri signer sign --app-version "$VERSION" "rc-unsigned/Traybay_${VERSION}_x64-setup.exe" > /dev/null
       # The key is out of the picture from here on; this is what the apps do,
       # against the key built into the app (this checkout's tauri.conf.json).
       - name: The signature verifies against the app's key
         run: |
-          setup="rc-unsigned/N8Tray_${VERSION}_x64-setup.exe"
+          setup="rc-unsigned/Traybay_${VERSION}_x64-setup.exe"
           node scripts/verify-updater-signature.mjs --file "$setup" --sig "$setup.sig" \
             --pubkey-conf app/src-tauri/tauri.conf.json --version "$VERSION"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -325,10 +333,10 @@ jobs:
           app/ui/node_modules/.bin/tauri signer generate --ci -w "$RUNNER_TEMP/throwaway.key" > /dev/null
           jq -n --arg pubkey "$(cat "$RUNNER_TEMP/throwaway.key.pub")" '{plugins: {updater: {pubkey: $pubkey}}}' > rc-unsigned/pubkey-conf.json
           TAURI_SIGNING_PRIVATE_KEY="$(cat "$RUNNER_TEMP/throwaway.key")" TAURI_SIGNING_PRIVATE_KEY_PASSWORD="" \
-            app/ui/node_modules/.bin/tauri signer sign --app-version "$VERSION" "rc-unsigned/N8Tray_${VERSION}_x64-setup.exe" > /dev/null
+            app/ui/node_modules/.bin/tauri signer sign --app-version "$VERSION" "rc-unsigned/Traybay_${VERSION}_x64-setup.exe" > /dev/null
       - name: The signature verifies against the throwaway public key
         run: |
-          setup="rc-unsigned/N8Tray_${VERSION}_x64-setup.exe"
+          setup="rc-unsigned/Traybay_${VERSION}_x64-setup.exe"
           node scripts/verify-updater-signature.mjs --file "$setup" --sig "$setup.sig" \
             --pubkey-conf rc-unsigned/pubkey-conf.json --version "$VERSION"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -363,14 +371,14 @@ jobs:
           SHA: ${{ needs.check.outputs.sha }}
           REAL: ${{ needs.check.outputs.real }}
         run: |
-          setup="N8Tray_${VERSION}_x64-setup.exe"
+          setup="Traybay_${VERSION}_x64-setup.exe"
           # A real run checks against the key in this checkout's tauri.conf.json;
           # a dry run against the throwaway key's public half.
           conf=rc-in/pubkey-conf.json
           if [ "$REAL" = "true" ]; then conf=app/src-tauri/tauri.conf.json; fi
           mkdir rc-files rc-feed
           cp "rc-in/$setup" "rc-in/$setup.sig" rc-files/
-          (cd rc-files && sha256sum -- "$setup" > "N8Tray_${VERSION}_SHA256SUMS.txt" && cat "N8Tray_${VERSION}_SHA256SUMS.txt")
+          (cd rc-files && sha256sum -- "$setup" > "Traybay_${VERSION}_SHA256SUMS.txt" && cat "Traybay_${VERSION}_SHA256SUMS.txt")
           node scripts/verify-updater-signature.mjs --file "rc-files/$setup" --sig "rc-files/$setup.sig" \
             --pubkey-conf "$conf" --version "$VERSION"
           printf 'Release candidate %s of the native shell, built from commit %s.\n' "$VERSION" "$SHA" > notes.md
@@ -380,7 +388,7 @@ jobs:
             --url "https://github.com/$GITHUB_REPOSITORY/releases/download/beta/$setup" \
             --sig "rc-files/$setup.sig"
           cat "rc-feed/beta-$VERSION.json"
-          # The same bytes twice: beta-<version>.json is renamed to beta.json when
+          # The same bytes twice: beta-<version>.json is renamed to traybay-beta-windows.json when
           # the feed is swapped, feed-<version>.json stays as the lasting record.
           cp "rc-feed/beta-$VERSION.json" "rc-feed/feed-$VERSION.json"
           # A published candidate is never replaced: a file that is already on the
@@ -425,7 +433,7 @@ jobs:
     # A real run always skips sign-throwaway, and a skipped job anywhere up the
     # chain makes the default success() false, so name the results instead.
     # `real` is check's own verdict (not a dry run, on main), as for sign-real.
-    if: ${{ !cancelled() && needs.check.result == 'success' && needs.feed.result == 'success' && needs.check.outputs.real == 'true' }}
+    if: ${{ github.repository == 'n8watkins/traybay' && !cancelled() && needs.check.result == 'success' && needs.feed.result == 'success' && needs.check.outputs.real == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -447,7 +455,7 @@ jobs:
           elif printf '%s' "$out" | grep -qi 'release not found'; then
             gh release create beta --repo "$repo" --target "$GITHUB_SHA" --prerelease --latest=false \
               --title "Beta channel" \
-              --notes "Release candidates for the beta channel (Settings, Beta versions). This is not a release, and the tag beta does not mark the commit that was built: each feed's notes (beta.json) name it."
+              --notes "Release candidates for the beta channel (Settings, Beta versions). This is not a release, and the tag beta does not mark the commit that was built: each feed's notes (traybay-beta-windows.json) name it."
           else
             echo "::error::Could not read the beta release: $out"
             exit 1
@@ -456,10 +464,10 @@ jobs:
           # Never --clobber these: the feed job checked that a file that is already
           # there has the same bytes, so it is skipped; anything else is uploaded.
           # feed-<version>.json is the lasting copy of this candidate's feed;
-          # beta-<version>.json is renamed to beta.json below, so it is only
-          # needed (and only uploaded) while beta.json is not already this feed.
+          # beta-<version>.json is renamed to traybay-beta-windows.json below, so it is only
+          # needed (and only uploaded) while traybay-beta-windows.json is not already this feed.
           identical=false
-          if gh release download beta --repo "$repo" --pattern beta.json --output current.json 2> /dev/null \
+          if gh release download beta --repo "$repo" --pattern traybay-beta-windows.json --output current.json 2> /dev/null \
             && [ "$(sha256sum < current.json)" = "$(sha256sum < "rc-release/rc-feed/$feed")" ]; then
             identical=true
           fi
@@ -472,32 +480,32 @@ jobs:
               gh release upload beta "$file" --repo "$repo"
             fi
           done
-          # The swap: beta.json goes away and beta-<version>.json takes its name,
+          # The swap: traybay-beta-windows.json goes away and beta-<version>.json takes its name,
           # which is a metadata change, so the feed is missing for a moment only,
           # and nothing before this point touched it.
           asset_id() { gh api "repos/$repo/releases/tags/beta" --jq ".assets[] | select(.name == \"$1\") | .id"; }
           if [ "$identical" = "true" ]; then
-            echo "beta.json already is this candidate's feed."
+            echo "traybay-beta-windows.json already is this candidate's feed."
           else
-            old="$(asset_id beta.json)"
+            old="$(asset_id traybay-beta-windows.json)"
             new="$(asset_id "$feed")"
             test -n "$new"
             if [ -n "$old" ]; then gh api -X DELETE "repos/$repo/releases/assets/$old"; fi
             renamed=false
             for attempt in 1 2 3 4 5; do
-              if gh api -X PATCH "repos/$repo/releases/assets/$new" -f name=beta.json > /dev/null; then renamed=true; break; fi
+              if gh api -X PATCH "repos/$repo/releases/assets/$new" -f name=traybay-beta-windows.json > /dev/null; then renamed=true; break; fi
               echo "::warning::renaming the feed failed (attempt $attempt of 5)"; sleep 3
             done
             if [ "$renamed" != "true" ]; then
               # The old feed is gone: put the new one up the plain way.
-              cp "rc-release/rc-feed/$feed" beta.json
-              gh release upload beta beta.json --repo "$repo" --clobber
+              cp "rc-release/rc-feed/$feed" traybay-beta-windows.json
+              gh release upload beta traybay-beta-windows.json --repo "$repo" --clobber
             fi
           fi
           # The feed must name a file that is really there, and say this version
           # (GitHub's download address can lag a moment behind an upload).
           for attempt in 1 2 3 4 5 6; do
-            if curl -fsSL "https://github.com/$repo/releases/download/beta/beta.json" -o check.json \
+            if curl -fsSL "https://github.com/$repo/releases/download/beta/traybay-beta-windows.json" -o check.json \
               && [ "$(jq -r .version check.json)" = "$VERSION" ] \
               && curl -fsSL -r 0-0 -o /dev/null "$(jq -r '.platforms["windows-x86_64"].url' check.json)" > /dev/null; then
               echo "Published $(jq -r '.platforms["windows-x86_64"].url' check.json) from $SHA" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -505,5 +513,5 @@ jobs:
             fi
             echo "::warning::the published feed is not readable yet (attempt $attempt of 6)"; sleep 5
           done
-          echo "::error::The published beta.json does not name $VERSION or its file."
+          echo "::error::The published traybay-beta-windows.json does not name $VERSION or its file."
           exit 1

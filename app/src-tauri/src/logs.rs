@@ -9,7 +9,7 @@ pub fn init(dir: &Path) -> Option<WorkerGuard> {
     std::fs::create_dir_all(dir).ok()?;
     let appender = Builder::new()
         .rotation(Rotation::DAILY)
-        .filename_prefix("n8tray")
+        .filename_prefix("traybay")
         .filename_suffix("log")
         .max_log_files(7)
         .build(dir)
@@ -36,7 +36,7 @@ pub fn latest(dir: &Path) -> Option<PathBuf> {
         .filter(|p| {
             p.file_name()
                 .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with("n8tray") && n.ends_with(".log"))
+                .is_some_and(|n| n.starts_with("traybay") && n.ends_with(".log"))
         })
         .max_by_key(|p| p.metadata().and_then(|m| m.modified()).ok())
 }

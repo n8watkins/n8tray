@@ -7,7 +7,7 @@ export * from "about-model.slint";
 
 import { OpenItem } from "../widgets.slint";
 
-// One app's "Shown in N8 Tray" switch, matched by `id` when the model is
+// One app's "Shown in Traybay" switch, matched by `id` when the model is
 // updated in place.
 export struct SettingsApp {
     id: string,
@@ -61,14 +61,14 @@ export global SettingsModel {
     in-out property <bool> compact;
     in-out property <bool> window-enabled: true;
     in-out property <[SettingsHeight]> heights;
-    // "Shown in N8 Tray": one stable model updated in place by app id.
+    // "Shown in Traybay": one stable model updated in place by app id.
     in-out property <[SettingsApp]> apps;
     // The settings file, Reload, the tray folder and its log.
     in-out property <[OpenItem]> opens;
-    // "N8 Tray 0.2.0", the end of today's view.
+    // "Traybay 0.2.0", the end of today's view.
     in-out property <string> version-line;
 
-    // An N8 Tray setting's key (`notifications`, `checkUpdates`,
+    // An Traybay setting's key (`notifications`, `checkUpdates`,
     // `betaUpdates`, `compact`, `launchAtSignIn`) and the state it asks for.
     callback setting(key: string, on: bool);
     callback app-hosted(id: string, on: bool);
