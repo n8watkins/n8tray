@@ -10,7 +10,15 @@
     },
     {
       "path": "Cargo.lock",
-      "pattern": "^name = \"n8tray-conformance\"\\nversion = \"(.*)\"$"
+      "pattern": "^name = \"traybay-contract\"\\nversion = \"(.*)\"$"
+    },
+    {
+      "path": "Cargo.lock",
+      "pattern": "^name = \"traybay-conformance\"\\nversion = \"(.*)\"$"
+    },
+    {
+      "path": "Cargo.lock",
+      "pattern": "^name = \"n8tray-fake-module\"\\nversion = \"(.*)\"$"
     },
     {
       "path": "Cargo.lock",

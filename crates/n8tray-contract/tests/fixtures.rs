@@ -19,7 +19,7 @@ use n8tray_contract::{
 use serde_json::Value;
 
 fn spec_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../spec")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../spec/v2")
 }
 
 fn json_files(dir: &Path) -> Vec<PathBuf> {

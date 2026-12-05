@@ -138,6 +138,18 @@ jobs:
       - run: rustup toolchain install # the version in rust-toolchain.toml
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo test --workspace --locked
+      - name: The conformance kit installs and checks contract 3 only
+        shell: bash
+        run: |
+          cargo install --debug --locked --path crates/traybay-conformance --root target/kit-install
+          kit=target/kit-install/bin/traybay-contract
+          "$kit" check spec/examples
+          code=0
+          "$kit" check spec/v2/examples || code=$?
+          if [ "$code" -ne 1 ]; then
+            echo "::error::the kit should refuse contract 2 manifests with exit code 1, got $code"
+            exit 1
+          fi
       - name: The TypeScript bindings match the Rust types
         if: matrix.os == 'ubuntu-latest'
         shell: bash
@@ -234,7 +246,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: release
-      - run: cargo build --release --locked -p n8tray -p n8tray-conformance --bin n8tray --bin n8tray-fake-module
+      - run: cargo build --release --locked -p n8tray -p n8tray-fake-module --bin n8tray --bin n8tray-fake-module
       - name: Budget (enforced on Windows)
         shell: bash
         run: |
@@ -481,7 +493,7 @@ jobs:
       - name: Resolve the native lock for N8 Tray's own crates
         run: cargo fetch --manifest-path native/Cargo.toml
       - run: cargo build --manifest-path native/Cargo.toml --release --locked
-      - run: cargo build --release --locked -p n8tray-conformance --bin n8tray-fake-module
+      - run: cargo build --release --locked -p n8tray-fake-module --bin n8tray-fake-module
       - name: The window, end to end
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File native\tests\e2e\native-e2e.ps1 -Tray native\target\release\n8tray.exe -Fake target\release\n8tray-fake-module.exe -Out native-e2e-shots -Activate -TrayClick
@@ -529,7 +541,7 @@ jobs:
       - name: Resolve the native lock for N8 Tray's own crates
         run: cargo fetch --manifest-path native/Cargo.toml
       - name: The fake app a copy hosts while a setup closes it
-        run: cargo build --release --locked -p n8tray-conformance --bin n8tray-fake-module
+        run: cargo build --release --locked -p n8tray-fake-module --bin n8tray-fake-module
       - name: Two throwaway updater keys
         shell: bash
         run: |
@@ -758,7 +770,7 @@ jobs:
             echo "native4=$next.3"
           } >> "$GITHUB_OUTPUT"
       # Before any version change, while Cargo.lock still matches.
-      - run: cargo build --release --locked -p n8tray-conformance --bin n8tray-fake-module
+      - run: cargo build --release --locked -p n8tray-fake-module --bin n8tray-fake-module
       # Tauri downloads NSIS and its plugin from GitHub releases, which now and
       # then answers with something else: a failed download is tried again,
       # any other failure stops at once (as in job Update).
@@ -1168,7 +1180,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: bundles-linux
-      - run: cargo build --release --locked -p n8tray-conformance --bin n8tray-fake-module
+      - run: cargo build --release --locked -p n8tray-fake-module --bin n8tray-fake-module
       - name: A throwaway updater key, trusted by the test builds only
         run: |
           app/ui/node_modules/.bin/tauri signer generate --ci -w "$RUNNER_TEMP/throwaway.key"
@@ -1280,7 +1292,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: bundles-macos
-      - run: cargo build --release --locked -p n8tray-conformance --bin n8tray-fake-module
+      - run: cargo build --release --locked -p n8tray-fake-module --bin n8tray-fake-module
       - name: A throwaway updater key, trusted by the test builds only
         run: |
           app/ui/node_modules/.bin/tauri signer generate --ci -w "$RUNNER_TEMP/throwaway.key"

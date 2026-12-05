@@ -43,14 +43,17 @@ The PowerShell N8 Tray of the owner's earlier setup lives in an archived private
 
 ```text
 spec/
-  contract-v2.md     the contract: manifest, status protocol, vocabulary, resources, ownership, security, lease
+  contract-v3.md     the contract: manifest, status protocol, vocabulary, resources, ownership, security, lease
   schema/            its JSON Schemas (normative for the shape of every document)
   examples/          manifests for VoiceDock, Commentary, Hotkeys and Lead Scraper
   fixtures/          valid and invalid documents every implementation is tested against
+  v2/                contract 2 (the same contract under its earlier names), kept until the host stops reading it
 crates/
-  n8tray-contract/       the contract's Rust types and validation
-  n8tray-conformance/    the conformance kit: the n8tray-contract CLI (check, probe, the test tray)
-                         and n8tray-fake-module
+  traybay-contract/      the contract's Rust types and validation (contract 3)
+  traybay-conformance/   the conformance kit: the traybay-contract CLI (check, probe, the test tray)
+                         and traybay-fake-module (contract 3 only)
+  n8tray-contract/       contract 2's types, frozen: what the host reads until the rename lane
+  n8tray-fake-module/    the contract 2 fake module the host's tests run, frozen with it
   n8tray-platform/       the OS layer: process snapshots, Job Objects, memory, GPU counters,
                          start at sign-in
   n8tray-core/           the host without a window: discovery, intent, supervision, status,
@@ -68,8 +71,8 @@ tools/
   icons/             the n8builds logo and the script that makes every icon from it
 ```
 
-Start with [`spec/contract-v2.md`](spec/contract-v2.md).
-To make an app follow the contract, use the [conformance kit](crates/n8tray-conformance/README.md).
+Start with [`spec/contract-v3.md`](spec/contract-v3.md).
+To make an app follow the contract, use the [conformance kit](crates/traybay-conformance/README.md).
 
 ## Development
 
